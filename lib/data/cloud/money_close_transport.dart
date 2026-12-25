@@ -98,8 +98,14 @@ class MoneyCloseTransport {
   final Future<String?> Function()? onUnauthorized;
   final http.Client _http;
 
+  void close() => _http.close();
+
   Future<Object?> _rpc(String fn, Map<String, Object?> body) async {
-    Future<http.Response> call(String? token) => _http
+    Future<http.Response> call(String? token) {
+      if (token == null || token.isEmpty) {
+        throw const MoneyCloseException('unauthorized', statusCode: 401);
+      }
+      return _http
         .post(
           Uri.parse('${baseUrl.replaceFirst(RegExp(r'/$'), '')}/rest/v1/rpc/$fn'),
           headers: {
@@ -110,6 +116,7 @@ class MoneyCloseTransport {
           body: jsonEncode(body),
         )
         .timeout(const Duration(seconds: 60));
+    }
     http.Response r;
     try {
       r = await call(await accessToken());
@@ -125,7 +132,7 @@ class MoneyCloseTransport {
     if (r.statusCode >= 400) {
       final m = decoded is Map ? decoded : const {};
       throw MoneyCloseException(
-        '${m['message'] ?? m['code'] ?? 'rpc_error'}',
+        m['code'] == '57014' ? 'statement timeout' : 'rpc_error',
         statusCode: r.statusCode,
       );
     }
@@ -140,6 +147,22 @@ class MoneyCloseTransport {
     await _rpc('get_money_year', {'p_year': year}),
     ClosedMonthRow.fromJson,
   );
+
+  Future<Object?> treasury(String month) =>
+      _rpc('treasury_month_summary', {'p_month': month});
+
+  Future<List<ClosedMonthRow>> readMonth(String month) async {
+    try {
+      return _rows(await _rpc('read_profit_month', {'p_month': month}),
+          ClosedMonthRow.fromJson);
+    } on MoneyCloseException catch (e) {
+      // Older deployments and large cold months use the asynchronous queue.
+      if (e.statusCode != 404 && !e.code.contains('statement timeout')) {
+        rethrow;
+      }
+      return getMonths([month]);
+    }
+  }
 
   Future<List<ClosedMonthRow>> getMonths(List<String> months) async => _rows(
     await _rpc('get_money_months', {'p_months': months}),

@@ -100,9 +100,6 @@ class EngineStatus {
   final int? syncedTotal;
 }
 
-/// م475/و-3 — مفاتيحُ الملفات القديمة الجارية الآن (للمؤشّر وعدم التكرار).
-final Set<String> coldHistoryInFlight = <String>{};
-
 /// بادئةُ وسم آخر جلبٍ لملف مريض في `meta`، ونافذةُ صلاحيته (ساعة).
 const coldHistMetaPrefix = 'cold_hist.';
 const coldHistTtlMs = 60 * 60 * 1000;
@@ -188,7 +185,7 @@ class SyncEngine {
   }
 
   void emitChanged(String entity) {
-    for (final cb in changeListeners) {
+    for (final cb in changeListeners.toList(growable: false)) {
       try {
         cb(entity);
       } catch (_) {/* ignore */}
@@ -197,7 +194,7 @@ class SyncEngine {
   }
 
   void _emitStatus(EngineStatus s) {
-    for (final cb in statusListeners) {
+    for (final cb in statusListeners.toList(growable: false)) {
       try {
         cb(s);
       } catch (_) {/* ignore */}
@@ -211,7 +208,7 @@ class SyncEngine {
       reason: base.reason,
       entities: ctx.drainTouchedEntities(),
     );
-    for (final cb in projectionListeners) {
+    for (final cb in projectionListeners.toList(growable: false)) {
       try {
         cb(info);
       } catch (_) {/* ignore */}
@@ -286,6 +283,9 @@ class SyncEngine {
         return const CycleResult(
             ok: false, status: 'stopped', pushed: 0, merged: 0);
       }
+      // Multiple forced callers waiting for the same cycle share one follow-up.
+      final next = _runningFuture;
+      if (next != null) return next;
     }
     if (_pausedByLifecycle && !force && reason != 'manual') {
       return const CycleResult(
@@ -308,15 +308,17 @@ class SyncEngine {
     }
 
     _running = true;
-    final cycleFuture = Zone.current
+    // Listeners can re-enter runCycle synchronously on the start event.
+    final shared = Completer<CycleResult>();
+    final cycleFuture = _runningFuture = shared.future;
+    shared.complete(Zone.current
         .fork(zoneValues: {_inCycleZoneKey: true})
-        .run(() => _runCycleInner(reason, genAtEntry));
-    _runningFuture = cycleFuture;
+        .run(() => _runCycleInner(reason, genAtEntry)));
     try {
       return await cycleFuture;
     } finally {
-      _running = false;
       if (identical(_runningFuture, cycleFuture)) {
+        _running = false;
         _runningFuture = null;
       }
     }
@@ -662,7 +664,18 @@ class SyncEngine {
   /// S1 — كـ[fetchPatientHistoryNow] لكن يُفرّق بين «نجح» و«لم يُجلب»
   /// (بلا اتصال/مُطفأ/جارٍ/خطأ) و«بلغ سقف الصفوف» فلا يُعرض كشفٌ ناقصٌ كأنه
   /// كاملٌ. **لا يرمي أبداً.**
+  final _historyReads = <String, Future<PatientHistoryOutcome>>{};
+
   Future<PatientHistoryOutcome> fetchPatientHistoryOutcome(
+      {String? key, String? name}) {
+    final id = (key ?? '').trim();
+    final target = id.isEmpty ? 'name:${name?.trim()}' : 'id:$id';
+    return _historyReads.putIfAbsent(target, () =>
+        Future.microtask(() => _fetchHistory(key: key, name: name))
+            .whenComplete(() { _historyReads.remove(target); }));
+  }
+
+  Future<PatientHistoryOutcome> _fetchHistory(
       {String? key, String? name}) async {
     const fail = PatientHistoryOutcome(merged: 0, ok: false, capped: false);
     if (ctx.isStaleEpoch) return fail;
@@ -677,12 +690,10 @@ class SyncEngine {
       final memKey = (key ?? '').trim().isNotEmpty ? key!.trim() : name!.trim();
       // م475/و-3 — لا جلبَ مزدوجاً لمريضٍ جارٍ، ولا إعادةَ جلبٍ ضمن نافذة
       // الصلاحية (تُخزَّن محلياً في meta بوسمِ الوقت، فتبقى دون اتصال).
-      if (coldHistoryInFlight.contains(memKey)) return fail;
       if (_coldHistoryFresh(memKey)) {
         return const PatientHistoryOutcome(merged: 0, ok: true, capped: false);
       }
-      coldHistoryInFlight.add(memKey);
-      try {
+      {
         final found = await (t as ColdPatientReadTransport)
             .fetchPatientHistory(key: key, name: name);
         if (ctx.isStaleEpoch) return fail;
@@ -704,8 +715,6 @@ class SyncEngine {
           _notifyProjection((merged: merged, reason: 'cold-history'));
         }
         return PatientHistoryOutcome(merged: merged, ok: true, capped: capped);
-      } finally {
-        coldHistoryInFlight.remove(memKey);
       }
     } catch (_) {
       return fail;
@@ -750,7 +759,8 @@ class SyncEngine {
       final v = getMetaValue(ctx.db, '$coldHistMetaPrefix$memKey');
       final at = int.tryParse('${v ?? ''}');
       if (at == null) return false;
-      return DateTime.now().millisecondsSinceEpoch - at < coldHistTtlMs;
+      final age = DateTime.now().millisecondsSinceEpoch - at;
+      return age >= 0 && age < coldHistTtlMs;
     } catch (_) {
       return false;
     }
@@ -758,7 +768,8 @@ class SyncEngine {
 
   /// م475/و-3 — هل ملفُ المريض قيد الجلب الآن؟ (لمؤشّر التحميل في الواجهة).
   bool isColdHistoryLoading(String key) =>
-      coldHistoryInFlight.contains(key.trim());
+      _historyReads.containsKey('id:${key.trim()}') ||
+      _historyReads.containsKey('name:${key.trim()}');
 
   /// Re-arm quarantined rows then reconcile.
   ///

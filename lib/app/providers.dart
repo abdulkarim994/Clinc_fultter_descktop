@@ -388,12 +388,15 @@ final transportProvider = Provider<SyncTransport>((ref) {
   final cfg = ref.watch(cloudConfigProvider);
   final auth = ref.watch(supabaseAuthProvider);
   if (cfg != null && auth != null) {
-    return SupabaseTransport(
+    final transport = SupabaseTransport(
+      rankedSearch: true,
       baseUrl: cfg.supabaseUrl,
       anonKey: cfg.anonKey,
       accessToken: auth.validAccessToken,
       onUnauthorized: auth.forceRefresh,
     );
+    ref.onDispose(transport.close);
+    return transport;
   }
   return FakeSyncServer();
 });
@@ -418,15 +421,29 @@ final bookingAlertsTransportProvider =
 
 final moneyCloseTransportProvider = Provider<MoneyCloseTransport?>((ref) {
   final cfg = ref.watch(cloudConfigProvider);
+  if (cfg == null) return null;
   final auth = ref.watch(supabaseAuthProvider);
+  if (auth == null) return null;
   final session = ref.watch(authProvider);
-  if (cfg == null || auth == null || session is! SignedIn) return null;
-  return MoneyCloseTransport(
+  if (session is! SignedIn) return null;
+  var active = true;
+  Future<String?> checked(Future<String?> Function() obtain) async {
+    if (!active) return null;
+    final token = await obtain();
+    if (!active || !identical(ref.read(authProvider), session)) return null;
+    return token;
+  }
+  final client = MoneyCloseTransport(
     baseUrl: cfg.supabaseUrl,
     anonKey: cfg.anonKey,
-    accessToken: auth.validAccessToken,
-    onUnauthorized: auth.forceRefresh,
+    accessToken: () => checked(auth.validAccessToken),
+    onUnauthorized: () => checked(auth.forceRefresh),
   );
+  ref.onDispose(() {
+    active = false;
+    client.close();
+  });
+  return client;
 });
 
 final bookingAlertsRepositoryProvider = Provider<BookingAlertsRepository?>(

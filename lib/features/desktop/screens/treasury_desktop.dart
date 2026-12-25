@@ -15,6 +15,8 @@
 /// المالي كله من treasury_logic النقية بلا أي تعديل.
 library;
 
+import '../../finance/treasury_overview.dart';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -103,14 +105,19 @@ class _DesktopTreasuryScreenState
   @override
   Widget build(BuildContext context) {
     final month = ref.watch(selectedMonthProvider);
-    final tb = ref.watch(monthMoneyTablesProvider(month));
-    final s = TreasurySlice(
+    final overview = treasuryOverview(ref, month);
+    if (overview != null && (overview.isLoading || overview.hasError)) {
+      return treasuryPending(ref, month, overview.hasError);
+    }
+    final cloud = overview?.value;
+    late final tb = ref.watch(monthMoneyTablesProvider(month));
+    late final s = TreasurySlice(
       month,
       records: tb.records,
       prosthetics: tb.prosthetics,
       debts: tb.debts,
     );
-    final records = tb.records;
+    late final records = tb.records;
     // المصاريفُ جدولٌ خارجَ جداول المال الثلاثة، وقراءتُه مفهرسةٌ بالشهر
     // (`monthExpenseTotals`) لا مسحاً كاملاً — فتبقى كما هي.
     final repos = ref.watch(reposProvider);
@@ -118,23 +125,23 @@ class _DesktopTreasuryScreenState
     final clinics = ref.watch(clinicsProvider);
     final n = formatNumber;
     final det = staffAllowed('treasury.details');
-    final anal = monthAnalysesTotals(records, month: s.month);
-    final ex = repos.expenses.monthExpenseTotals(s.month);
-    final t = treasuryTotals(s);
+    late final anal = monthAnalysesTotals(records, month: month);
+    late final ex = repos.expenses.monthExpenseTotals(month);
+    late final t = treasuryTotals(s);
     // م168 — رؤية التحاليل لهذا الشهر: الأشهر التاريخية (حتى شهر
     // الإيقاف) تبقى ببندها وقيمها، والتالية تختفي كلياً بلا فراغ —
     // ولو كان بند التحاليل محدداً في شهرٍ مخفي يُعامل كلا تحديد.
     final cfg170 = ref.watch(appConfigProvider);
-    final triSee = triVisibleInMonth(cfg170, s.month);
+    final triSee = triVisibleInMonth(cfg170, month);
     // م170 — المؤرشفة ذات النشاط + لقطات المحذوفة المجمدة (عرضٌ فقط).
     final archivedActive = [
       for (final a in archivedClinicsOf(cfg170))
-        if (clinicCash(s, a) + clinicXfer(s, a) + clinicProsTotalPaid(s, a) !=
+        if ((cloud?.clinic(a) ?? (clinicCash(s, a) + clinicXfer(s, a) + clinicProsTotalPaid(s, a))) !=
             0)
           a,
     ];
-    final frozenRows = frozenRowsForMonth(cfg170, s.month);
-    final frozenTot = frozenTotalsForMonth(cfg170, s.month);
+    final frozenRows = frozenRowsForMonth(cfg170, month);
+    final frozenTot = frozenTotalsForMonth(cfg170, month);
     final effSel = (_sel == 'anal' && !triSee) ? null : _sel;
 
     final saved = ref.watch(desktopPrefsProvider)[_kViewKey];
@@ -152,7 +159,7 @@ class _DesktopTreasuryScreenState
             alignment: AlignmentDirectional.centerStart,
             child: FittedBox(
               fit: BoxFit.scaleDown,
-              child: Text('خزينة ${s.month}',
+              child: Text('خزينة $month',
               style: TextStyle(
                   fontSize: 14,
                   fontWeight: FontWeight.w900,
@@ -191,20 +198,20 @@ class _DesktopTreasuryScreenState
                   padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
                   itemCount: 1,
                   itemBuilder: (context, _) => TreasuryTotalsTable(
-                    month: s.month,
+                    month: month,
                     // م170 — مجاميع الشهر تشمل لقطات المحذوفة المجمدة.
-                    clinicsCash: t.cash + frozenTot.cash,
-                    clinicsXfer: t.xfer + frozenTot.xfer,
+                    clinicsCash: (cloud?.amount('clinicCash') ?? t.cash) + frozenTot.cash,
+                    clinicsXfer: (cloud?.amount('clinicXfer') ?? t.xfer) + frozenTot.xfer,
                     // م156 — التركيبات المدفوعة كاش/تحويل بصفٍّ مستقل.
-                    prosCash: prosPaidByMethod(s.pros, s.pdPays).cash +
+                    prosCash: (cloud?.amount('prosCash') ?? prosPaidByMethod(s.pros, s.pdPays).cash) +
                         frozenTot.prosCash,
-                    prosXfer: prosPaidByMethod(s.pros, s.pdPays).xfer +
+                    prosXfer: (cloud?.amount('prosXfer') ?? prosPaidByMethod(s.pros, s.pdPays).xfer) +
                         frozenTot.prosXfer,
-                    analCash: anal.cash + frozenTot.analCash,
-                    analXfer: anal.transfer + frozenTot.analXfer,
-                    expCash: ex.cash,
-                    expXfer: ex.xfer,
-                    expTotal: ex.total,
+                    analCash: (cloud?.amount('analCash') ?? anal.cash) + frozenTot.analCash,
+                    analXfer: (cloud?.amount('analXfer') ?? anal.transfer) + frozenTot.analXfer,
+                    expCash: (cloud?.amount('expCash') ?? ex.cash),
+                    expXfer: (cloud?.amount('expXfer') ?? ex.xfer),
+                    expTotal: (cloud?.expenses ?? ex.total),
                     det: det,
                     // م168 — إخفاء صف التحاليل للأشهر التالية للإيقاف.
                     showAnal: triSee,
@@ -244,7 +251,7 @@ class _DesktopTreasuryScreenState
                       : Icons.apartment_rounded,
                   label: archived ? '$name (مؤرشفة)' : name,
                   value: det
-                      ? '${n(clinicCash(s, name) + clinicXfer(s, name) + clinicProsTotalPaid(s, name))} $cur'
+                      ? '${n((cloud?.clinic(name) ?? (clinicCash(s, name) + clinicXfer(s, name) + clinicProsTotalPaid(s, name))))} $cur'
                       : '—',
                   selected: _sel == 'c:$name',
                   onTap: () => setState(() {
@@ -272,7 +279,7 @@ class _DesktopTreasuryScreenState
                   key: const Key('tr2-row-anal'),
                   icon: Icons.biotech_rounded,
                   label: 'إيراد التحاليل الثلاثية',
-                  value: det ? '${n(anal.cash + anal.transfer)} $cur' : '—',
+                  value: det ? '${n(cloud?.analyses ?? (anal.cash + anal.transfer))} $cur' : '—',
                   color: BrandColors.green,
                   selected: effSel == 'anal',
                   onTap: () => setState(() => _sel = 'anal'),
@@ -282,7 +289,7 @@ class _DesktopTreasuryScreenState
                 key: const Key('tr2-row-exp'),
                 icon: Icons.receipt_long_rounded,
                 label: 'المصروفات',
-                value: det ? '${n(ex.total)} $cur' : '—',
+                value: det ? '${n((cloud?.expenses ?? ex.total))} $cur' : '—',
                 color: BrandColors.redText,
                 selected: _sel == 'exp',
                 onTap: () => setState(() => _sel = 'exp'),

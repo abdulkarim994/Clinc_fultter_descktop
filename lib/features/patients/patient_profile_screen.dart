@@ -148,7 +148,7 @@ typedef PatientProfileHistoryFetcher = Future<PatientHistoryOutcome> Function(
 );
 final patientProfileHistoryFetcherProvider = Provider<PatientProfileHistoryFetcher>(
   (ref) => (patientId, patientName) => ref.read(syncEngineProvider)
-      .fetchPatientHistoryOutcome(key: patientId, name: patientName),
+      .fetchPatientHistoryOutcome(key: patientId),
 );
 
 typedef PatientProfileVisitSessionFactory = PatientVisitPageSession Function(
@@ -493,6 +493,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
   PatientProfileSession? _profileSession;
   Repositories? _historyRepositories;
   bool _historyRefreshScheduled = false;
+  bool _initialVisitPending = true;
   PatientVisitPageSession? _visitPageSession;
   bool _visitPageRefreshScheduled = false;
   int _printRequestGeneration = 0;
@@ -714,11 +715,6 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     super.initState();
     _profileSession = _createProfileSession()
       ?..addListener(_onProfileSessionChanged);
-    _visitPageSession = _createVisitPageSession()
-      ?..addListener(_onVisitPageSessionChanged);
-    if (_visitPageSession case final session?) {
-      unawaited(session.loadInitial());
-    }
     // م79 — تسجيل الاطّلاع. «من اطّلع على ملف هذا المريض؟» هو أكثر ما
     // يُسأل عنه في تحقيق تسريب بيانات صحية، ولم يكن يُسجَّل إطلاقاً.
     //
@@ -748,6 +744,12 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
           if (widget.identity.isNotEmpty) 'identity': widget.identity,
         },
       );
+      // The audit changes SQLite total_changes(), part of the read revision.
+      // Acquire the visit cursor after that write, never before it.
+      setState(() => _initialVisitPending = false);
+      if (activeSection == 'visits' && _visitPageSession == null) {
+        unawaited(_loadMoreProfileVisits());
+      }
       _profileSession?.startHistoryAfterFirstFrame();
     });
     if (widget.autoPrint) {
@@ -896,8 +898,8 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
       await session.loadInitial();
       return;
     }
-    if (session.items.isEmpty) {
-      await session.loadInitial();
+    if (session.pageError != null || session.items.isEmpty) {
+      await session.retryPage();
     } else {
       await session.loadMore();
     }
@@ -905,7 +907,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
 
   void _refreshVisitPageIfStale(Repositories repos) {
     final session = _visitPageSession;
-    if (session == null || _visitPageRefreshScheduled) {
+    if (activeSection != 'visits' || session == null || _visitPageRefreshScheduled) {
       return;
     }
     PatientReadScope? currentScope;
@@ -923,7 +925,10 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     _visitPageRefreshScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       _visitPageRefreshScheduled = false;
-      if (!mounted || !identical(session, _visitPageSession)) return;
+      if (!mounted || activeSection != 'visits' ||
+          !identical(session, _visitPageSession)) {
+        return;
+      }
       try {
         final currentRepos = ref.read(reposProvider);
         final scope = _patientProfileReadScope(currentRepos);
@@ -984,6 +989,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
         oldWidget.identity != widget.identity;
     if (!targetChanged) return;
     _printRequestGeneration++;
+    activeSection = 'visits';
     _profileSession
       ?..removeListener(_onProfileSessionChanged)
       ..dispose();
@@ -2027,6 +2033,12 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                                 'المعروض محلي فقط أو محدود؛ تعذّر تأكيد اكتمال السجل الخادمي.',
                                 key: Key('pp-history-limited'),
                               ),
+                            ),
+                          if (_historyLimited && _profileSession != null)
+                            TextButton(
+                              onPressed: _profileSession!.isHistoryLoading
+                                  ? null : _profileSession!.retryHistory,
+                              child: const Text('إعادة تحميل السجل الخادمي'),
                             ),
                           // م405 — العنوانان طرفان متكافئان بين زري التحكم:
                           // الاسم يبدأ من اليمين (اتجاه الملف RTL) والعيادة من اليسار.
@@ -3254,8 +3266,8 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                         contextError: visitPageSession?.contextError,
                         isLoadingContexts: visitPageSession?.isLoadingContexts ?? false,
                         onRetryContexts: visitPageSession?.retryContexts,
-                        isUnavailable: visitPageSession == null,
-                        isLoading: visitPageSession?.isLoading ?? false,
+                        isUnavailable: visitPageSession == null && !_initialVisitPending,
+                        isLoading: visitPageSession?.isLoading ?? _initialVisitPending,
                         isLoadingMore: visitPageSession?.isLoadingMore ?? false,
                         hasMore: visitPageSession?.hasMore ?? false,
                         onMore: _loadMoreProfileVisits,

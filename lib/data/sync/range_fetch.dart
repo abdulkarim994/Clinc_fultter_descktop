@@ -56,6 +56,13 @@ abstract interface class EntityRangeFetchTransport {
   });
 }
 
+/// A narrow dependency read is not proof of coverage for all earlier months.
+abstract interface class MoneyReferenceTransport {
+  Future<List<PullRow>> fetchDebtLinks(List<String> debts,
+      List<String> prosthetics, String? afterId, int limit);
+  Future<List<PullRow>> fetchAnalysisIncome(String month, String? afterId, int limit);
+}
+
 /// نتيجةُ تحميل نطاق.
 enum RangeLoadResult {
   /// جُلب ودُمج (حتى لو كان فارغاً) ⇒ يُسجَّل مجلوباً.

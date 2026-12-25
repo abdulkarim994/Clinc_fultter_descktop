@@ -2,12 +2,18 @@
 /// Ordinary search renders one ranked union; display never loads history.
 library;
 
+import 'dart:async';
+import 'package:flutter/rendering.dart' show ScrollDirection;
+import '../../data/cloud/supabase_transport.dart' show SupabaseTransport;
+import '../staff/staff_session.dart' show currentStaffProvider;
+import 'patient_view_only.dart';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart'
     show
-        clinicsProvider,
+        clinicsProvider, authProvider, SignedIn, membershipProvider,
         reposProvider,
         syncContextProvider,
         syncEngineProvider;
@@ -76,6 +82,29 @@ class UnifiedSearchServerSection extends ConsumerStatefulWidget {
 
 class _UnifiedSearchServerSectionState
     extends ConsumerState<UnifiedSearchServerSection> {
+  ScrollPosition? _scroll;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final next = Scrollable.maybeOf(context, axis: Axis.vertical)?.position;
+    if (!identical(next, _scroll)) {
+      _scroll?.removeListener(_continueSearch);
+      _scroll = next?..addListener(_continueSearch);
+    }
+  }
+
+  void _continueSearch() {
+    final s = widget.session;
+    final pos = _scroll;
+    if (pos == null || !pos.hasContentDimensions || pos.extentAfter > 180 ||
+        pos.userScrollDirection != ScrollDirection.reverse || pos.pixels <= 0 || s.loadingFirstPage || s.loadingMore ||
+        !s.hasMore || s.failure != null) {
+      return;
+    }
+    unawaited(s.loadMore());
+  }
+
   String? _opening;
   String? _openingClinic;
   int _openIntent = 0;
@@ -120,6 +149,7 @@ class _UnifiedSearchServerSectionState
 
   @override
   void dispose() {
+    _scroll?.removeListener(_continueSearch);
     _expireOpen();
     widget.session.removeListener(_sessionChanged);
     super.dispose();
@@ -146,6 +176,24 @@ class _UnifiedSearchServerSectionState
     // Lock before awaiting, including the already-local registry fast path.
     _opening = h.id;
     if (needsColdSearch) setState(() {});
+    final remote = contextAtStart.transport;
+    if (needsColdSearch && remote is SupabaseTransport &&
+        clinicName.trim().isNotEmpty && ref.read(currentStaffProvider) == null &&
+        ref.read(membershipProvider).isOwner) {
+      final actor = ref.read(authProvider);
+      if (actor is! SignedIn || actor.user.uid != repos.db.getOwnerUid()) {
+        if (mounted) setState(_expireOpen);
+        return;
+      }
+      final edit = await Navigator.of(context).push<bool>(MaterialPageRoute(
+        builder: (_) => PatientViewOnly(patientId:h.id, clinic:h.clinicId.trim(),
+          owner:actor.user.uid, source:contextAtStart, transport:remote),
+      ));
+      if (!isCurrent() || edit != true || contextAtStart.isStaleEpoch) {
+        if (mounted && intent == _openIntent) setState(_expireOpen);
+        return;
+      }
+    }
     final result = await ensurePatientRegistryIdentity(
       repos: repos,
       contextAtStart: contextAtStart,
@@ -154,8 +202,15 @@ class _UnifiedSearchServerSectionState
       currentRepos: () => ref.read(reposProvider),
       patientId: h.id,
       patientName: h.name,
-      searchCold: (name) =>
-          ref.read(syncEngineProvider).searchColdPatientsNow(name),
+      searchCold: (name) async {
+        final engine = ref.read(syncEngineProvider);
+        if (remote is SupabaseTransport) {
+          final outcome = await engine.fetchPatientHistoryOutcome(key:h.id);
+          if (!outcome.ok) throw StateError('Patient unavailable');
+        } else {
+          await engine.searchColdPatientsNow(name);
+        }
+      },
     );
     if (!mounted) return;
     if (!isCurrent()) {
@@ -350,25 +405,25 @@ class _UnifiedSearchServerSectionState
               ],
             ),
           ),
-        if (s.hasMore)
+        if (s.loadingMore)
+          Semantics(
+            label: 'جارٍ تحميل المزيد من النتائج',
+            child: const Padding(
+              key: Key('server-search-next-skeleton'),
+              padding: EdgeInsets.symmetric(vertical: 6),
+              child: AppSkeleton(
+                variant: AppSkeletonVariant.searchRow,
+                itemCount: 2,
+              ),
+            ),
+          )
+        else if (s.hasMore)
           Center(
-            child: s.loadingMore
-                ? const Padding(
-                    padding: EdgeInsets.all(10),
-                    child: SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        semanticsLabel: 'جارٍ تحميل المزيد من النتائج',
-                      ),
-                    ),
-                  )
-                : TextButton(
-                    key: const Key('server-search-more'),
-                    onPressed: () => s.loadMore(),
-                    child: const Text('عرض المزيد'),
-                  ),
+            child: TextButton(
+              key: const Key('server-search-more'),
+              onPressed: () => s.loadMore(),
+              child: const Text('عرض المزيد'),
+            ),
           ),
         if (showEmpty)
           Padding(

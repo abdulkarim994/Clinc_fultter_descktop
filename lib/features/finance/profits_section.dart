@@ -329,6 +329,13 @@ class _ProfitsSectionState extends ConsumerState<ProfitsSection> {
         child: switch (view) {
           'statement' => const StatementSection(),
           'yearly' => () {
+              final remote = serverProfitBody(ref, selectedYear, doctorPct, (months) {
+                final view = serverYearView(selectedYear, months,
+                    frozenRowsOf: (m) => frozenClinicProfitRows(cfg, m),
+                    lenient: true)!;
+                return _yearlyRender(view.report, null, view.clinicRows, cur, ratesOn);
+              });
+              if (remote != null) return remote;
               // السنويةُ تقرأ السنةَ المختارة **والسابقة** (مقارنةُ العام
               // بالعام) — فمدىً واحدٌ يغطّيهما.
               final prev = '${(int.tryParse(selectedYear) ?? 0) - 1}';
@@ -337,35 +344,6 @@ class _ProfitsSectionState extends ConsumerState<ProfitsSection> {
               // F2 — لقطاتُ المال: أشهرُ السنة من اللقطات (والأحدثُ حيّةٌ)؛ شهرٌ
               // ناقصٌ محلياً ⇒ المسارُ القديمُ الكاملُ أدناه (يُعلن المدى فتجلبه
               // لافتةُ التغطية). المفتاحُ مطفأ ⇒ null ⇒ القديمُ حرفياً.
-              // سنةٌ من فهرس الإقفال على الخادم أولاً (قبل أي مزوّد محلي): لا جلبَ
-              // ولا تسجيلَ مدىً ولا إعادةَ حساب. أشهرٌ تنتظر الإقفال ⇒ لوحةُ انتظار
-              // قصيرة (لا مسارَ محلياً ثقيلاً)؛ فشل/انتهاء مهلة ⇒ المسار القديم.
-              final srvAsync = ref.watch(serverClosedYearProvider(selectedYear));
-              if (srvAsync.isLoading && !srvAsync.hasValue) {
-                return const Center(child: CircularProgressIndicator());
-              }
-              final sy = srvAsync.value ?? ServerYear.none;
-              if (sy.waitingClose) {
-                return _closingPlaceholder(sy);
-              }
-              if (sy.months.isNotEmpty &&
-                  sy.months.values.every((m) => m.doctorPct == doctorPct)) {
-                final sv = serverYearView(
-                  selectedYear,
-                  sy.months,
-                  frozenRowsOf: (m) => frozenClinicProfitRows(cfg, m),
-                  lenient: sy.unclosed.isEmpty,
-                );
-                if (sv != null) {
-                  return _yearlyRender(
-                    sv.report,
-                    null,
-                    sv.clinicRows,
-                    cur,
-                    ratesOn,
-                  );
-                }
-              }
               final prevKey = (year: prev, pct: doctorPct);
               final curKey = (year: selectedYear, pct: doctorPct);
               final ys = ref.watch(yearServeProvider(curKey));
@@ -402,6 +380,9 @@ class _ProfitsSectionState extends ConsumerState<ProfitsSection> {
           _ => () {
               final month =
                   '$selectedYear-${'${monthIdx + 1}'.padLeft(2, '0')}';
+              final remote = serverProfitBody(ref, month, doctorPct, (months) =>
+                  _monthlyBodyFromSnapshot(month, months[month]!.money, cfg, cur, ratesOn));
+              if (remote != null) return remote;
               if (ref.watch(moneySnapshotsFlagProvider)) {
                 ref.watch(patientsRevProvider);
                 ref.watch(financeRevProvider);
@@ -422,26 +403,6 @@ class _ProfitsSectionState extends ConsumerState<ProfitsSection> {
                   }
                 }
               }
-              // مقفلٌ على الخادم (get_money_year) ⇒ يُعرض منه بلا إعادة حساب؛
-              // أي نقص/اختلاف نسبة/فشل ⇒ المسار المحلي القديم أدناه.
-              final srvAsync = ref.watch(serverClosedYearProvider(selectedYear));
-              if (srvAsync.isLoading && !srvAsync.hasValue) {
-                return const Center(child: CircularProgressIndicator());
-              }
-              final sy = srvAsync.value ?? ServerYear.none;
-              if (sy.waitingClose && sy.unclosed.contains(month)) {
-                return _closingPlaceholder(sy);
-              }
-              final sm = sy.months[month];
-              if (sm != null && sm.doctorPct == doctorPct) {
-                return _monthlyBodyFromSnapshot(
-                  month,
-                  sm.money,
-                  cfg,
-                  cur,
-                  ratesOn,
-                );
-              }
               final tb = ref.watch(monthMoneyTablesProvider(month));
               return _monthlyBody(tb.records, tb.prosthetics, tb.debts, cfg,
                   cur, clinics, doctorPct, ratesOn);
@@ -450,36 +411,6 @@ class _ProfitsSectionState extends ConsumerState<ProfitsSection> {
       ),
     ]);
   }
-
-  /// أولُ استعمالٍ لحسابٍ قديم: الأشهر المنتهية تُقفل على الخادم مرةً واحدة
-  /// (بتحقق مستقل وسجل تدقيق) ثم تُقرأ من الفهرس فوراً بلا إعادة حساب.
-  Widget _closingPlaceholder(ServerYear sy) {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const CircularProgressIndicator(),
-            const SizedBox(height: 16),
-            Text(
-              'جارٍ إقفال ${sy.unclosed.length} شهر وبناء فهرس الأرباح (مرة واحدة)…',
-              key: const Key('money-closing-placeholder'),
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: 6),
-            const Text(
-              'لن تتكرر هذه العملية؛ بعدها تُحمَّل الأرباح فوراً من الفهرس.',
-              textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 12),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  // ───────────────────────── الشهرية — جداول ─────────────────────────
 
   Widget _monthlyBodyFromSnapshot(
     String month,

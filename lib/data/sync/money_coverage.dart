@@ -53,9 +53,10 @@ import 'dart:convert';
 import '../../core/utils/js_compat.dart' show jsTruthy;
 import 'context.dart' show SyncContext;
 import 'db_sync.dart' show getMetaValue, setMetaValue;
-import 'pull.dart' show cursorKey;
+import 'pull.dart' show cursorKey, mergePageInBatches;
+import 'transport.dart' show PullRow;
 import 'range_fetch.dart'
-    show EntityRangeFetchTransport, RangeLoadResult, loadEntityRange;
+    show EntityRangeFetchTransport, MoneyReferenceTransport, RangeLoadResult, loadEntityRange;
 import 'local_window.dart' show pinMonthsFromEviction, markWindowMonthsFetched, windowFetchedKeys;
 import 'space_maintenance.dart' show evictedIndex, evictedIndexKey;
 
@@ -234,7 +235,7 @@ typedef MoneyCoverage = ({
 
 /// إشاراتُ ديونٍ ناقصة في المدى: دفعةٌ `debtId` لا دَينَ له محلياً، أو
 /// تركيبةٌ دَينيةٌ لا دَينَ يحمل معرّفَها. قراءةٌ مقصورةٌ على المدى.
-bool _debtRefsMissing(SyncContext ctx, MoneyMonths m) {
+({List<String> debts,List<String> prosthetics}) _missingLinks(SyncContext ctx, MoneyMonths m) {
   final from = m.first;
   final toExcl = _nextMonth(m.last);
   final repos = ctx.repos;
@@ -252,7 +253,7 @@ bool _debtRefsMissing(SyncContext ctx, MoneyMonths m) {
           .cast<Map<String, Object?>>())
         '${d['id']}',
     };
-    if (!have.containsAll(wantIds)) return true;
+    wantIds.removeAll(have);
   }
   final prosIds = <String>{
     for (final p in repos.prosthetics
@@ -267,9 +268,34 @@ bool _debtRefsMissing(SyncContext ctx, MoneyMonths m) {
           .cast<Map<String, Object?>>())
         '${d['prostheticId']}',
     };
-    if (!linked.containsAll(prosIds)) return true;
+    prosIds.removeAll(linked);
   }
-  return false;
+  return (debts: wantIds.toList(), prosthetics: prosIds.toList());
+}
+
+bool _debtRefsMissing(SyncContext ctx, MoneyMonths m) {
+  final missing = _missingLinks(ctx,m);
+  return missing.debts.isNotEmpty || missing.prosthetics.isNotEmpty;
+}
+
+Future<void> _readLinks(SyncContext ctx,
+    Future<List<PullRow>> Function(String?,int) read) async {
+  const limit = 100;
+  String? cursor;
+  final seen = <String>{};
+  for (var i = 0; i < kMoneyFetchMaxPages; i++) {
+    if (ctx.isStaleEpoch) throw StateError('Stale account');
+    final rows = await read(cursor, limit);
+    if (ctx.isStaleEpoch || rows.length > limit ||
+        rows.any((r) => !seen.add(r.id))) {
+      throw StateError('Invalid financial continuation');
+    }
+    if (rows.isNotEmpty) await mergePageInBatches(ctx,rows);
+    if (ctx.isStaleEpoch) throw StateError('Stale account');
+    if (rows.length < limit) return;
+    cursor = rows.last.id;
+  }
+  throw StateError('Incomplete financial dependencies');
 }
 
 /// 🔴 **هل يغطّي المحليُّ المدى [m] كلَّه؟** (نقيٌّ — قراءاتُ `sync_meta` وقراءةٌ
@@ -309,7 +335,7 @@ MoneyCoverage moneyCoverage(
     // The cursor certifies the hot window, not every debt it references.
     if (!full || floor.isNotEmpty) {
       final upTo = '${getMetaValue(ctx.db, kDebtsHistoryUpToKey) ?? ''}';
-      if (upTo.compareTo(m.last) < 0) refs = _debtRefsMissing(ctx, m);
+      if (fetcher is MoneyReferenceTransport || upTo.compareTo(m.last) < 0) refs = _debtRefsMissing(ctx, m);
     }
     return (
       covered: missing.isEmpty && !refs,
@@ -401,6 +427,12 @@ Future<RangeLoadResult> ensureMoneyMonthsLoaded(
         );
         if (ctx.isStaleEpoch) return RangeLoadResult.failed;
         if (res != RangeLoadResult.loaded) return res;
+        if (e == 'records' && fetcher is MoneyReferenceTransport) {
+          final remote = fetcher as MoneyReferenceTransport;
+          for (final month in span) {
+            await _readLinks(ctx,(after,limit) => remote.fetchAnalysisIncome(month,after,limit));
+          }
+        }
         markMoneyMonthsFetched(ctx, e, span);
         // H5 — ما جُلب لا يُعاد إخلاؤه 24 ساعة.
         try {
@@ -424,7 +456,17 @@ Future<RangeLoadResult> ensureMoneyMonthsLoaded(
     final floor = '${getMetaValue(ctx.db, 'sync.window.floor.v1') ?? ''}';
     if (!hasFullHistory(ctx) || floor.isNotEmpty) {
       final upTo = '${getMetaValue(ctx.db, kDebtsHistoryUpToKey) ?? ''}';
-      if (upTo.compareTo(m.last) < 0 && _debtRefsMissing(ctx, m)) {
+      if (fetcher is MoneyReferenceTransport) {
+        final remote = fetcher as MoneyReferenceTransport;
+        final missing = _missingLinks(ctx,m);
+        // The RPC caps the combined number of keys at 100.
+        for (var i=0; i<missing.debts.length || i<missing.prosthetics.length; i+=50) {
+          final debts = missing.debts.skip(i).take(50).toList();
+          final pros = missing.prosthetics.skip(i).take(50).toList();
+          await _readLinks(ctx,(after,limit) => remote.fetchDebtLinks(debts,pros,after,limit));
+        }
+        if (_debtRefsMissing(ctx,m)) return RangeLoadResult.failed;
+      } else if (upTo.compareTo(m.last) < 0 && _debtRefsMissing(ctx, m)) {
         final res =
             await _fetch(ctx, fetcher, 'debts', '', monthEndYmd(m.last));
         if (ctx.isStaleEpoch) return RangeLoadResult.failed;

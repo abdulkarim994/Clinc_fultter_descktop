@@ -22,6 +22,7 @@ import 'package:dental_clinic_flutter/data/sync/db_sync.dart'
     show setMetaValue;
 import 'package:dental_clinic_flutter/data/sync/money_coverage.dart';
 import 'package:dental_clinic_flutter/data/sync/range_fetch.dart';
+import 'package:dental_clinic_flutter/data/sync/transport.dart' show PullRow;
 import 'package:dental_clinic_flutter/data/sync/space_maintenance.dart'
     show evictedIndex, evictedIndexKey;
 import 'package:dental_clinic_flutter/features/finance/money_coverage_banner.dart';
@@ -89,7 +90,46 @@ Future<FakeServerBundle> _seeded() async {
   return b;
 }
 
+class _Links extends FakeEntityRangeFetch implements MoneyReferenceTransport {
+  _Links(super.server);
+  bool fail = true;
+  final requests = <String>[];
+
+  @override
+  Future<List<PullRow>> fetchAnalysisIncome(String month, String? afterId, int limit) async {
+    expect(month, _feb);
+    return [];
+  }
+
+  @override
+  Future<List<PullRow>> fetchDebtLinks(List<String> debts, List<String> prosthetics,
+      String? afterId, int limit) async {
+    requests.addAll(debts);
+    if (fail) throw StateError('interrupted');
+    final d = server.rows['debts']!['d1']!;
+    return [PullRow(entity: 'debts', id: 'd1', payload: d.payload,
+        clinicId: d.clinicId, hlc: d.hlc, deleted: false, origin: d.origin,
+        serverSeq: d.serverSeq, txid: d.txid)];
+  }
+}
+
 void main() {
+  test('retry resolves only missing debt IDs and never marks earlier months complete', () async {
+    final b = await _seeded();
+    addTearDown(b.dispose);
+    final links = _Links(b.server);
+    Future<RangeLoadResult> load() => ensureMoneyMonthsLoaded(b.b.ctx, links, _febOnly);
+    expect(await load(), RangeLoadResult.failed);
+    expect(moneyCoverage(b.b.ctx, links, _febOnly).covered, isFalse);
+    links.fail = false;
+    expect(await load(), RangeLoadResult.loaded);
+    expect(await load(), RangeLoadResult.loaded);
+    expect(links.requests, ['d1','d1']);
+    expect(links.calls.every((c) => c.from.startsWith(_feb)), isTrue);
+    expect(_febFp(b.b), _febFp(b.a));
+    expect(moneyCoverage(b.b.ctx, links, _janOnly).covered, isFalse);
+  });
+
   group('أمديةُ الأشهر', () {
     test('نصفُ مفتوح ومغلق وفاسد', () {
       expect(moneyMonthsOfHalfOpen('2025-02', '2025-03'),

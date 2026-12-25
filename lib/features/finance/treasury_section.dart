@@ -15,6 +15,8 @@
 /// كله من treasury_logic النقية بلا أي تعديل.
 library;
 
+import 'treasury_overview.dart';
+
 import '../../core/theme/phone_glass_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -75,31 +77,37 @@ class _TreasurySectionState extends ConsumerState<TreasurySection> {
 
   @override
   Widget build(BuildContext context) {
-    final s = _slice();
+    final month = ref.watch(selectedMonthProvider);
+    final overview = treasuryOverview(ref, month);
+    if (overview != null && (overview.isLoading || overview.hasError)) {
+      return treasuryPending(ref, month, overview.hasError);
+    }
+    final cloud = overview?.value;
+    late final s = _slice();
     final repos = ref.watch(reposProvider);
     // نفسُ المصدر المقصور — و`monthAnalysesTotals` تُصفّي بالشهر نفسِه.
-    final records = _tables.records;
+    late final records = _tables.records;
     final cur = ref.watch(currencyProvider);
     final clinics = ref.watch(clinicsProvider);
     final n = formatNumber;
     final det = staffAllowed('treasury.details');
-    final anal = monthAnalysesTotals(records, month: s.month);
-    final ex = repos.expenses.monthExpenseTotals(s.month);
-    final t = treasuryTotals(s);
+    late final anal = monthAnalysesTotals(records, month: month);
+    late final ex = repos.expenses.monthExpenseTotals(month);
+    late final t = treasuryTotals(s);
     // م168 — رؤية التحاليل لهذا الشهر: الأشهر التاريخية (حتى شهر
     // الإيقاف) تبقى ببطاقتها وقيمها، والتالية تختفي كلياً بلا فراغ.
     final cfg170 = ref.watch(appConfigProvider);
-    final triSee = triVisibleInMonth(cfg170, s.month);
+    final triSee = triVisibleInMonth(cfg170, month);
     // م170 — العيادات المؤرشفة ذات نشاطٍ بالشهر (صفوفها التاريخية باقية)
     // + صفوف العيادات المحذوفة من لقطاتها المجمدة (عرضٌ فقط).
     final archivedActive = [
       for (final a in archivedClinicsOf(cfg170))
-        if (clinicCash(s, a) + clinicXfer(s, a) + clinicProsTotalPaid(s, a) !=
+        if ((cloud?.clinic(a) ?? (clinicCash(s, a) + clinicXfer(s, a) + clinicProsTotalPaid(s, a))) !=
             0)
           a,
     ];
-    final frozenRows = frozenRowsForMonth(cfg170, s.month);
-    final frozenTot = frozenTotalsForMonth(cfg170, s.month);
+    final frozenRows = frozenRowsForMonth(cfg170, month);
+    final frozenTot = frozenTotalsForMonth(cfg170, month);
 
     return ListView(
       key: const Key('treasury-main'),
@@ -115,7 +123,7 @@ class _TreasurySectionState extends ConsumerState<TreasurySection> {
               alignment: AlignmentDirectional.centerStart,
               child: FittedBox(
                 fit: BoxFit.scaleDown,
-                child: Text('خزينة ${s.month}',
+                child: Text('خزينة $month',
                     style: TextStyle(
                         fontSize: 13.5,
                         fontWeight: FontWeight.w900,
@@ -133,19 +141,19 @@ class _TreasurySectionState extends ConsumerState<TreasurySection> {
         if (_totalsView)
           // ── وضع «الإجمالي»: الجدول الواحد ────────────────────────────
           TreasuryTotalsTable(
-            month: s.month,
+            month: month,
             // م170 — مجاميع الشهر تشمل لقطات العيادات المحذوفة المجمدة
             // (السجل المالي التاريخي يبقى بأرقامه حرفياً — قرار المالك).
-            clinicsCash: t.cash + frozenTot.cash,
-            clinicsXfer: t.xfer + frozenTot.xfer,
+            clinicsCash: (cloud?.amount('clinicCash') ?? t.cash) + frozenTot.cash,
+            clinicsXfer: (cloud?.amount('clinicXfer') ?? t.xfer) + frozenTot.xfer,
             // م156 — التركيبات المدفوعة موزعة كاش/تحويل بصفٍّ مستقل.
-            prosCash: prosPaidByMethod(s.pros, s.pdPays).cash + frozenTot.prosCash,
-            prosXfer: prosPaidByMethod(s.pros, s.pdPays).xfer + frozenTot.prosXfer,
-            analCash: anal.cash + frozenTot.analCash,
-            analXfer: anal.transfer + frozenTot.analXfer,
-            expCash: ex.cash,
-            expXfer: ex.xfer,
-            expTotal: ex.total,
+            prosCash: (cloud?.amount('prosCash') ?? prosPaidByMethod(s.pros, s.pdPays).cash) + frozenTot.prosCash,
+            prosXfer: (cloud?.amount('prosXfer') ?? prosPaidByMethod(s.pros, s.pdPays).xfer) + frozenTot.prosXfer,
+            analCash: (cloud?.amount('analCash') ?? anal.cash) + frozenTot.analCash,
+            analXfer: (cloud?.amount('analXfer') ?? anal.transfer) + frozenTot.analXfer,
+            expCash: (cloud?.amount('expCash') ?? ex.cash),
+            expXfer: (cloud?.amount('expXfer') ?? ex.xfer),
+            expTotal: (cloud?.expenses ?? ex.total),
             det: det,
             dense: true,
             // م168 — إخفاء صف التحاليل للأشهر التالية للإيقاف.
@@ -159,9 +167,9 @@ class _TreasurySectionState extends ConsumerState<TreasurySection> {
               icon: Icons.apartment_rounded,
               label: cli,
               value: det
-                  ? '${n(clinicCash(s, cli) + clinicXfer(s, cli) + clinicProsTotalPaid(s, cli))} $cur'
+                  ? '${n((cloud?.clinic(cli) ?? (clinicCash(s, cli) + clinicXfer(s, cli) + clinicProsTotalPaid(s, cli))))} $cur'
                   : '—',
-              onTap: () => _openDetail(context, s, 'c:$cli'),
+              onTap: () => _openDetail(context, month, 'c:$cli'),
             ),
             const SizedBox(height: 8),
           ],
@@ -173,9 +181,9 @@ class _TreasurySectionState extends ConsumerState<TreasurySection> {
               icon: Icons.history_rounded,
               label: '$cli (مؤرشفة)',
               value: det
-                  ? '${n(clinicCash(s, cli) + clinicXfer(s, cli) + clinicProsTotalPaid(s, cli))} $cur'
+                  ? '${n((cloud?.clinic(cli) ?? (clinicCash(s, cli) + clinicXfer(s, cli) + clinicProsTotalPaid(s, cli))))} $cur'
                   : '—',
-              onTap: () => _openDetail(context, s, 'c:$cli'),
+              onTap: () => _openDetail(context, month, 'c:$cli'),
             ),
             const SizedBox(height: 8),
           ],
@@ -200,9 +208,9 @@ class _TreasurySectionState extends ConsumerState<TreasurySection> {
               key: const Key('tr2-row-anal'),
               icon: Icons.biotech_rounded,
               label: 'إيراد التحاليل الثلاثية',
-              value: det ? '${n(anal.cash + anal.transfer)} $cur' : '—',
+              value: det ? '${n(cloud?.analyses ?? (anal.cash + anal.transfer))} $cur' : '—',
               color: GlassColors.of(context).green,
-              onTap: () => _openDetail(context, s, 'anal'),
+              onTap: () => _openDetail(context, month, 'anal'),
             ),
             const SizedBox(height: 8),
           ],
@@ -210,9 +218,9 @@ class _TreasurySectionState extends ConsumerState<TreasurySection> {
             key: const Key('tr2-row-exp'),
             icon: Icons.receipt_long_rounded,
             label: 'المصروفات',
-            value: det ? '${n(ex.total)} $cur' : '—',
+            value: det ? '${n((cloud?.expenses ?? ex.total))} $cur' : '—',
             color: GlassColors.of(context).red,
-            onTap: () => _openDetail(context, s, 'exp'),
+            onTap: () => _openDetail(context, month, 'exp'),
           ),
         ],
       ],
@@ -247,10 +255,10 @@ class _TreasurySectionState extends ConsumerState<TreasurySection> {
     );
   }
 
-  void _openDetail(BuildContext context, TreasurySlice s, String sel) {
+  void _openDetail(BuildContext context, String month, String sel) {
     Navigator.of(context).push(
       MaterialPageRoute(
-        builder: (_) => _TreasuryDetailScreen(sel: sel, month: s.month),
+        builder: (_) => _TreasuryDetailScreen(sel: sel, month: month),
       ),
     );
   }

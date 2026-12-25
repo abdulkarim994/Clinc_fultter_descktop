@@ -1,3 +1,5 @@
+import 'dart:async';
+import 'package:sqlite3/sqlite3.dart' show SqliteException;
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart' show ChangeNotifier;
@@ -132,6 +134,23 @@ class PatientVisitPageSession extends ChangeNotifier {
   bool _isLoadingContexts = false;
   bool _disposed = false;
   int _generation = 0;
+  bool _refreshFailed = false;
+  Future<void> retryPage() => _refreshFailed || _items.isEmpty ? loadInitial() : loadMore();
+
+  Future<T> _readWithRetry<T>(PatientReadScope scope, int generation,
+      Future<T> Function() read) async {
+    for (var attempt = 0; ; attempt++) {
+      try {
+        return await read();
+      } catch (e) {
+        final transient = e is TimeoutException ||
+            (e is SqliteException && (e.resultCode == 5 || e.resultCode == 6));
+        if (!transient || attempt == 2) rethrow;
+        await Future<void>.delayed(Duration(milliseconds: 100 << attempt));
+        if (!_accept(scope, generation)) rethrow;
+      }
+    }
+  }
   Object? _pageError;
   Object? _contextError;
   Future<void>? _initialFlight;
@@ -156,10 +175,9 @@ class PatientVisitPageSession extends ChangeNotifier {
     if (!_accept(_scope, _generation)) return Future<void>.value();
     final running = _initialFlight;
     if (running != null) return running;
-    _items.clear();
-    _contexts.clear();
-    _cursor = null;
-    _hasMore = false;
+    if (_moreFlight != null) return _moreFlight!;
+    if (_contextFlight != null) return _contextFlight!;
+    _refreshFailed = false;
     _pageError = null;
     _contextError = null;
     _isLoading = true;
@@ -176,6 +194,8 @@ class PatientVisitPageSession extends ChangeNotifier {
   Future<void> loadMore() {
     if (_disposed || !_hasMore || _isLoading) return Future<void>.value();
     if (!_accept(_scope, _generation)) return Future<void>.value();
+    if (_refreshFailed) return loadInitial();
+    if (_contextFlight != null) return _contextFlight!;
     final running = _moreFlight;
     if (running != null) return running;
     final cursor = _cursor;
@@ -221,6 +241,7 @@ class PatientVisitPageSession extends ChangeNotifier {
     if (_disposed || _sameScope(_scope, scope)) return;
     _generation++;
     _scope = scope;
+    _refreshFailed = false;
     _items.clear();
     _contexts.clear();
     _cursor = null;
@@ -243,8 +264,13 @@ class PatientVisitPageSession extends ChangeNotifier {
   ) async {
     try {
       if (!_accept(scopeAtStart, generationAtStart)) return;
-      final page = await _readPage(scopeAtStart, cursor);
+      final page = await _readWithRetry(scopeAtStart, generationAtStart,
+          () => _readPage(scopeAtStart, cursor));
       if (!_accept(scopeAtStart, generationAtStart)) return;
+      if (cursor == null) {
+        _items.clear();
+        _contexts.clear();
+      }
       _items.addAll(page.items);
       _cursor = page.cursor;
       _hasMore = page.hasMore;
@@ -261,7 +287,10 @@ class PatientVisitPageSession extends ChangeNotifier {
         await _loadContexts(scopeAtStart, generationAtStart, keys);
       }
     } catch (error) {
-      if (_accept(scopeAtStart, generationAtStart)) _pageError = error;
+      if (_accept(scopeAtStart, generationAtStart)) {
+        _refreshFailed = cursor == null;
+        _pageError = error;
+      }
     } finally {
       if (_accept(scopeAtStart, generationAtStart)) {
         _isLoading = false;
@@ -284,7 +313,8 @@ class PatientVisitPageSession extends ChangeNotifier {
         final batch = List<PatientVisitKey>.unmodifiable(
           keys.sublist(start, end),
         );
-        final loaded = await _readContexts(scope, batch);
+        final loaded = await _readWithRetry(scope, generation,
+            () => _readContexts(scope, batch));
         if (!_accept(scope, generation)) return;
         // Never publish unsolicited contexts, including from injected loaders.
         for (final key in batch) {

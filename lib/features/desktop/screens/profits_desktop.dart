@@ -21,6 +21,7 @@ import '../../appointments/appointments_tab.dart' show apptRevProvider;
 import '../../finance/finance_screen.dart'
     show financeRevProvider, financeSectionAllowed;
 import '../../finance/profits_logic.dart';
+import '../../finance/money_server_close.dart';
 import '../../finance/profits_section.dart'
     show buildHybridYearView, frozenClinicProfitRows;
 import '../../finance/money_snapshots.dart'
@@ -199,6 +200,13 @@ class _DesktopProfitsScreenState
         child: switch (view) {
           'statement' => const StatementSection(),
           'yearly' => () {
+              final remote = serverProfitBody(ref, selectedYear, doctorPct, (months) {
+                final view = serverYearView(selectedYear, months,
+                    frozenRowsOf: (m) => frozenClinicProfitRows(cfg, m),
+                    lenient: true)!;
+                return _yearlyRender(view.report, null, view.clinicRows, cur, ratesOn);
+              });
+              if (remote != null) return remote;
               final prev = '${(int.tryParse(selectedYear) ?? 0) - 1}';
               // م297 — المدى يُحسب مرّةً ويُمرَّر مع الصفوف (توأمُ الهاتف).
               // F2 — لقطاتُ المال: أشهرُ السنة من اللقطات (والأحدثُ حيّةٌ)؛ شهرٌ
@@ -242,6 +250,9 @@ class _DesktopProfitsScreenState
           _ => () {
               final month =
                   '$selectedYear-${'${monthIdx + 1}'.padLeft(2, '0')}';
+              final remote = serverProfitBody(ref, month, doctorPct, (months) =>
+                  _monthlyBodyFromSnapshot(month, months[month]!.money, cfg, cur, ratesOn));
+              if (remote != null) return remote;
               if (ref.watch(moneySnapshotsFlagProvider)) {
                 ref.watch(patientsRevProvider);
                 ref.watch(financeRevProvider);

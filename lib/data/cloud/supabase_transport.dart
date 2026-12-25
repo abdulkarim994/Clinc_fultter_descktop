@@ -76,11 +76,14 @@ class SupabaseTransport
     http.Client? httpClient,
     this.timeout = const Duration(seconds: 30),
     this.useV2 = true,
+    this.rankedSearch = false,
   }) : _http = httpClient ?? http.Client();
 
   /// S1 — جرّب دوال v2 (`pull_changes_v2`, `fetch_patient_history_v2`) أولاً.
   /// false = القديمة فقط (مفتاحُ طوارئ).
   final bool useV2;
+  final bool rankedSearch;
+  void close() => _http.close();
 
   /// S1 — دوالُّ v2 التي ردّ الخادمُ بأنها غير موجودة: تُحفظ **للجلسة** (عمر هذا
   /// الكائن) فلا نُعيد المحاولة في كلّ نداء. لا يُحفظ أيُّ فشلٍ عابر.
@@ -478,19 +481,51 @@ class SupabaseTransport
     ),
   ]);
 
-  /// Search alone uses request-scoped abort. Other RPCs retain their established
+  /// Read-only profile reads share the request abort machinery with search.
+  Future<Map<String,dynamic>> patientView({
+    required String id, required String clinic, required PatientSearchCancellation cancel,
+    String? section, int? txid, String? afterId,
+  }) async {
+    for (var attempt=0;;attempt++) {
+      try {
+        final value = await _searchRpc({
+          'p_patient_id': id,
+          'p_clinic_id': clinic,
+          if(section != null) ...{
+            'p_entity': section,'p_limit':20,'p_after_txid':txid,'p_after_id':afterId,
+          },
+        },cancel, endpoint: section == null ? 'fetch_patient_exact_view_summary' : 'fetch_patient_section_page');
+        if(value is! Map<String,dynamic> || value['identity_scope']!='exact_registry_id'){
+          throw const FormatException('Unverified profile');
+        }
+        return value;
+      } catch(e) {
+        if(cancel.isCancelled || attempt>=2 ||
+          !(e is TimeoutException || e is http.ClientException ||
+             (e is TransportException && const {408,429,502,503,504}.contains(e.statusCode)))) {
+          rethrow;
+        }
+        await _awaitSearch(Future<void>.delayed(Duration(milliseconds: 200 << attempt)), cancel);
+      }
+    }
+  }
+
+  /// Request-scoped abort. Other RPCs retain their established
   /// behavior. HTTP abort is best effort on supporting clients, not SQL cancel.
   Future<Object?> _searchRpc(
     Map<String, Object?> params,
-    PatientSearchCancellation cancellation,
+    PatientSearchCancellation cancellation, {String? endpoint}
   ) async {
+    const ranked = 'search_patients_ranked_v4';
+    var rpc = endpoint ?? (rankedSearch && !_missingFns.contains(ranked)
+        ? ranked : 'search_patients_v2');
     Future<http.Response> call(String? token) async {
       _checkSearchActive(cancellation);
       final timedOut = Completer<void>();
       final request =
           http.AbortableRequest(
               'POST',
-              Uri.parse('$baseUrl/rest/v1/rpc/search_patients_v2'),
+              Uri.parse('$baseUrl/rest/v1/rpc/$rpc'),
               abortTrigger: Future.any<void>([
                 cancellation.whenCancelled,
                 timedOut.future,
@@ -522,7 +557,7 @@ class SupabaseTransport
     }
 
     _checkSearchActive(cancellation);
-    final token = await _awaitSearch(accessToken(), cancellation);
+    var token = await _awaitSearch(accessToken(), cancellation);
     _checkSearchActive(cancellation);
     var res = await call(token);
     _checkSearchActive(cancellation);
@@ -532,10 +567,17 @@ class SupabaseTransport
       _checkSearchActive(cancellation);
       if (fresh != null && fresh.isNotEmpty) {
         _checkSearchActive(cancellation);
-        res = await call(fresh);
+        token = fresh;
+        res = await call(token);
       }
     }
     _checkSearchActive(cancellation);
+    if (rpc == ranked && res.statusCode == 404 &&
+        res.body.contains('PGRST202') && params['p_after_id'] == null) {
+      _missingFns.add(ranked);
+      rpc = 'search_patients_v2';
+      res = await call(token);
+    }
     if (res.statusCode >= 400) {
       throw TransportException(
         'patient search request failed',
@@ -604,12 +646,27 @@ class SupabaseTransport
   /// أقصى صفحاتٍ لملفّ مريضٍ واحد (200 × 1000). تجاوزُه ⇒ فشلٌ (لا اقتطاعٌ صامت).
   static const int _historyMaxPages = 200;
 
+  // Retry just the failed page, never replay earlier history pages.
+  Future<Object?> _historyPage(Map<String, Object?> params) async {
+    for (var attempt = 0; ; attempt++) {
+      try {
+        return await _rpc('fetch_patient_history_v2', params);
+      } catch (error) {
+        final retry = error is TimeoutException || error is http.ClientException ||
+            (error is TransportException &&
+             const {408, 429, 502, 503, 504}.contains(error.statusCode));
+        if (!retry || attempt == 2) rethrow;
+        await Future<void>.delayed(Duration(milliseconds: 250 << attempt));
+      }
+    }
+  }
+
   Future<List<PullRow>> _patientHistoryV2(String key, String name) async {
     final out = <PullRow>[];
     final seenCursors = <String>{};
     Map? cursor;
     for (var i = 0; i < _historyMaxPages; i++) {
-      final data = await _rpc('fetch_patient_history_v2', {
+      final data = await _historyPage({
         'p_key': key,
         'p_name': name,
         'p_after_txid': cursor?['txid'],

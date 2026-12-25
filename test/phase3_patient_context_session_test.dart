@@ -26,6 +26,31 @@ void main() {
   });
   tearDown(() => fixture.dispose());
 
+  test('transient page failures recover and failed refresh keeps existing visits', () async {
+    final scope = fixture.scope();
+    final page = fixture.repos.patientReads.readVisitPage(scope);
+    var calls = 0;
+    final session = PatientVisitPageSession(PatientProfileReads(fixture.repos), scope,
+      readPage: (_, cursor) async {
+        expect(cursor, isNull);
+        calls++;
+        if (calls <= 2) throw TimeoutException('temporary');
+        if (calls == 4) throw StateError('permanent');
+        return page;
+      });
+    addTearDown(session.dispose);
+    await Future.wait([session.loadInitial(), session.loadInitial()]);
+    expect(calls, 3);
+    expect(session.pageError, isNull);
+    expect(session.items, isNotEmpty);
+    await session.loadInitial();
+    expect(session.items, isNotEmpty);
+    expect(session.pageError, isNotNull);
+    await session.retryPage();
+    expect(calls, 5);
+    expect(session.pageError, isNull);
+  });
+
   for (final change in ['membership', 'owner', 'revision']) {
     test('suspended page clears state after live $change loss', () async {
       final scope = fixture.scope();

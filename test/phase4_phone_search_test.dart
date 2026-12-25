@@ -447,6 +447,49 @@ void main() {
   }
 
   testWidgets(
+    'clinic scroll keeps twenty cards and shows a skeleton only while page two waits',
+    (t) async {
+      enableRemote();
+      server.searchRows = [
+        for (var i = 0; i < 21; i++)
+          PatientSearchRow(
+            id: 'remote-${i.toString().padLeft(2, '0')}',
+            name: 'Search Person',
+            fileCode: '${100 + i}AB',
+            clinicId: 'Clinic A',
+            bucket: 1,
+            sortKey: 'search person',
+          ),
+      ];
+      await mount(t, const ClinicPatientsScreen(clinicName: 'Clinic A'));
+      await search(t, 'cp-search', 'Search');
+      final initial = renderedIds(t);
+      expect(initial, hasLength(20));
+      final pending = Completer<PatientSearchResult>();
+      server.pending = pending;
+      final footer = find.byKey(const Key('server-search-next-skeleton'));
+      expect(footer, findsNothing);
+      expect(server.queries, ['Search']);
+      final moreButton = find.byKey(const Key('server-search-more'));
+      await t.ensureVisible(moreButton);
+      await t.pumpAndSettle();
+      await t.drag(moreButton, const Offset(0, -90));
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 100));
+      expect(footer, findsOneWidget);
+      expect(renderedIds(t), initial);
+      expect(server.queries, ['Search', 'Search']);
+      pending.complete(PatientSearchResult.ok([server.searchRows.last]));
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 400));
+      expect(footer, findsNothing);
+      expect(renderedIds(t), [...initial, 'remote-20']);
+      expect(find.byKey(const Key('server-search-more')), findsNothing);
+      await t.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
     'query change while remote request waits cannot republish old rows',
     (t) async {
       seed('old', 'Old Person', '111AB');

@@ -194,6 +194,12 @@ class PatientProfileSession extends ChangeNotifier {
   /// Starts the remote history fetch at most once per target. Local summary
   /// and visit-page loading are independent of this future. Its outcome is
   /// source status, not proof of archive completeness.
+  void retryHistory() {
+    if (_disposed || _isHistoryLoading) return;
+    _historyStarted = false;
+    startHistoryAfterFirstFrame();
+  }
+
   void startHistoryAfterFirstFrame() {
     if (_disposed || _historyStarted) return;
     _historyStarted = true;

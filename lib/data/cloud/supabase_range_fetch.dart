@@ -19,12 +19,12 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 
-import '../sync/range_fetch.dart' show EntityRangeFetchTransport;
+import '../sync/range_fetch.dart' show EntityRangeFetchTransport, MoneyReferenceTransport;
 import '../sync/transport.dart' show PullRow;
 import 'supabase_transport.dart'
     show SupabaseTransport, TransportException, isMissingRpcFunction;
 
-class SupabaseEntityRangeFetch implements EntityRangeFetchTransport {
+class SupabaseEntityRangeFetch implements EntityRangeFetchTransport, MoneyReferenceTransport {
   SupabaseEntityRangeFetch(this.transport, {http.Client? httpClient})
       : _http = httpClient ?? http.Client();
 
@@ -120,7 +120,29 @@ class SupabaseEntityRangeFetch implements EntityRangeFetchTransport {
       'p_limit': limit,
     });
     // نفسُ تطبيع `SupabaseTransport._toPullRows` (شكلُ `SETOF sync_rows`).
-    final found = (data as List? ?? const []).whereType<Map>();
+    return _decode(data, entity);
+  }
+
+  @override
+  Future<List<PullRow>> fetchDebtLinks(List<String> debts,
+      List<String> prosthetics, String? afterId, int limit) async =>
+      _decode(await _rpc('fetch_money_debt_references', {
+        'p_debt_ids': debts, 'p_prosthetic_ids': prosthetics,
+        'p_after_id': afterId, 'p_limit': limit,
+      }), 'debts');
+
+  @override
+  Future<List<PullRow>> fetchAnalysisIncome(String month, String? afterId, int limit) async =>
+      _decode(await _rpc('fetch_money_analysis_income_month', {
+        'p_month': month, 'p_after_id': afterId, 'p_limit': limit,
+      }), 'records');
+
+  List<PullRow> _decode(Object? data, String entity) {
+    if (data is! List || data.any((r) => r is! Map || r['entity'] != entity ||
+        r['id'] is! String || (r['id'] as String).isEmpty || r['payload'] is! Map)) {
+      throw const FormatException('Invalid financial or calendar page');
+    }
+    final found = data.cast<Map>();
     return [
       for (final r in found)
         PullRow(

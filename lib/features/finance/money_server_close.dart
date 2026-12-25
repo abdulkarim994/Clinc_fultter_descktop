@@ -1,26 +1,16 @@
-/// ربط الأرباح الشهرية/السنوية بفهرس الإقفال على الخادم
-/// (`get_money_months` / `get_money_year`).
-///
-/// قواعد السلامة (المال أولاً):
-///  • لا يُخزَّن ولا يُعدَّل أي رقم: هذه قراءة فقط لعرض أشهر **مقفلة** وغير
-///    معلّقة بإعادة فتح.
-///  • الصيغة نفسها صيغة اللقطات (calc v3): يمرّ كل شهر على
-///    [parseMoneySnapshotRows] الصارم؛ أي فشل تحليل ⇒ الشهر يسقط إلى المسار
-///    المحلي القديم (احتياطي).
-///  • أي فرق في نسبة الطبيب عن المستعملة محلياً ⇒ المسار القديم.
-///  • فشل الخادم/انقطاع ⇒ المسار القديم، بلا رسالة خطأ.
-///  • مفتاح الإطفاء: `app.config.moneyServerClose = false`.
+/// Shared server reads for phone and desktop. Only an explicit empty
+/// marker can stand in for a zero month within the returned period.
 library;
 
-import 'dart:async' show Timer;
+import 'dart:async';
+import 'package:flutter/material.dart';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
-import '../../core/error_log.dart' show recordError;
+import 'finance_screen.dart' show financeRevProvider;
 import '../../core/money.dart' show fromCents, toCents;
 import '../../data/cloud/money_close_transport.dart';
-import '../../data/db/schema_sql.dart' show kMoneySnapshotCalcVersion;
 import '../../data/sync/transport.dart' show ServerSnapshotRow;
 import 'money_snapshots.dart';
 import 'profits_logic.dart';
@@ -109,16 +99,18 @@ Map<String, String> moneyParityDiff(MonthMoney server, MonthMoney local) =>
       // lenient: الخادم أجاب عن كل أشهر السنة وهذا الشهر «فارغ» (لا بيانات مالية)
       // أو لاحق للشهر الحالي ⇒ صفرٌ مؤكَّد لا تخمين.
       if (!lenient) return null;
-      months.add(MonthProfitRow(
-        month: m,
-        idx: i,
-        revenue: 0,
-        doctor: 0,
-        clinic: 0,
-        expenses: 0,
-        lab: 0,
-        analyses: 0,
-      ));
+      months.add(
+        MonthProfitRow(
+          month: m,
+          idx: i,
+          revenue: 0,
+          doctor: 0,
+          clinic: 0,
+          expenses: 0,
+          lab: 0,
+          analyses: 0,
+        ),
+      );
       continue;
     }
     final f = c.money.main;
@@ -147,16 +139,18 @@ Map<String, String> moneyParityDiff(MonthMoney server, MonthMoney local) =>
       a[2] += k.clinicShare;
       a[3] += k.lab;
     }
-    months.add(MonthProfitRow(
-      month: m,
-      idx: i,
-      revenue: fromCents(rv),
-      doctor: fromCents(dv),
-      clinic: fromCents(cv),
-      expenses: fromCents(ex),
-      lab: fromCents(lb),
-      analyses: fromCents(an),
-    ));
+    months.add(
+      MonthProfitRow(
+        month: m,
+        idx: i,
+        revenue: fromCents(rv),
+        doctor: fromCents(dv),
+        clinic: fromCents(cv),
+        expenses: fromCents(ex),
+        lab: fromCents(lb),
+        analyses: fromCents(an),
+      ),
+    );
     rev += rv;
     doc += dv;
     clin += cv;
@@ -189,7 +183,7 @@ Map<String, String> moneyParityDiff(MonthMoney server, MonthMoney local) =>
   return (report: report, clinicRows: clinicRows);
 }
 
-/// حالةُ سنةٍ من الخادم.
+/// Compatibility with callers inspecting legacy close status.
 class ServerYear {
   const ServerYear({
     required this.months,
@@ -198,68 +192,115 @@ class ServerYear {
     this.gaveUp = false,
   });
   static const none = ServerYear(months: {});
-
-  /// مقفلٌ (أو الشهر الحاليّ حيّاً من الخادم) ⇒ يُعرض بلا إعادة حساب.
   final Map<String, ServerClosedMonth> months;
-
-  /// أشهرٌ ماضيةٌ بياناتُها موجودةٌ وتنتظر الإقفال (طُلب إقفالُها).
-  final Set<String> unclosed;
-
-  /// أشهرٌ بلا بيانات مالية أصلاً.
-  final Set<String> empty;
-
-  /// استنفدنا مدةَ الانتظار ⇒ المسارُ المحلي القديم (لا حجبَ للأبد).
+  final Set<String> unclosed, empty;
   final bool gaveUp;
-
   bool get waitingClose => unclosed.isNotEmpty && !gaveUp;
 }
 
-final _closeAttempts = <String, int>{};
-const int kCloseMaxPolls = 15;
-const Duration kClosePollEvery = Duration(seconds: 20);
-
-/// سنةٌ من الخادم. الأشهر الماضية غير المقفلة تُطلَب للإقفال (مرةً واحدة لكل
-/// جهاز/شهر على الخادم) ثم تُستطلع كل 20ث حتى تُقفل — بعدها تُقرأ من الفهرس
-/// فوراً بلا حساب. أي خطأ ⇒ [ServerYear.none] (المسار القديم).
-final serverClosedYearProvider = FutureProvider.autoDispose
-    .family<ServerYear, String>((ref, year) async {
-  if (!moneyServerCloseEnabled(ref.watch(appConfigProvider))) {
-    return ServerYear.none;
-  }
-  final t = ref.watch(moneyCloseTransportProvider);
-  if (t == null) return ServerYear.none;
-  try {
-    final rows = await t.getYear(year);
-    final unclosed = {
-      for (final r in rows)
-        if (r.source == 'unclosed') r.month,
-    };
-    final empty = {
-      for (final r in rows)
-        if (r.source == 'empty') r.month,
-    };
-    final months = serverClosedMonthsOfYear(rows, allowLive: true);
-    if (unclosed.isEmpty) {
-      _closeAttempts.remove(year);
-      return ServerYear(months: months, empty: empty);
-    }
-    final n = (_closeAttempts[year] ?? 0) + 1;
-    _closeAttempts[year] = n;
-    if (n > kCloseMaxPolls) {
-      return ServerYear(months: months, unclosed: unclosed, empty: empty, gaveUp: true);
-    }
-    if (n == 1) {
-      try {
-        await t.requestClose(unclosed.toList()..sort());
-      } catch (e, st) {
-        recordError(e, st, context: 'requestMoneyClose');
+final profitPeriodProvider = StreamProvider.autoDispose
+    .family<({Map<String, ServerClosedMonth> months, int pending}), String>((
+      ref,
+      period,
+    ) async* {
+      final transport = ref.watch(moneyCloseTransportProvider);
+      if (transport == null) return;
+      ref.watch(financeRevProvider);
+      final membership = ref.watch(membershipProvider);
+      if (membership.revoked || membership.leaseExpired) {
+        throw StateError('Expired finance scope');
       }
-    }
-    final timer = Timer(kClosePollEvery, ref.invalidateSelf);
-    ref.onDispose(timer.cancel);
-    return ServerYear(months: months, unclosed: unclosed, empty: empty);
-  } catch (e, st) {
-    recordError(e, st, context: 'serverClosedYearProvider');
-    return ServerYear.none;
+      final monthly = period.length == 7;
+      for (var attempt = 0; attempt <= 15 && ref.mounted; attempt++) {
+        final rows = monthly
+            ? await transport.readMonth(period)
+            : await transport.getYear(period);
+        if (!ref.mounted) return;
+        final missing = {
+          for (final r in rows)
+            if (r.source == 'unclosed') r.month,
+        };
+        final pending = {
+          ...missing,
+          for (final r in rows)
+            if (r.pendingReclose) r.month,
+        };
+        if (pending.isEmpty) {
+          final months = serverClosedMonthsOfYear(rows, allowLive: true);
+          for (final row in rows.where(
+            (r) =>
+                r.source == 'empty' &&
+                r.fields['empty_verified'] == true &&
+                rows.where((x) => x.month == r.month).length == 1,
+          )) {
+            months[row.month] = ServerClosedMonth(
+              const MonthMoney({'exp/total': 0}, []),
+              row.doctorPct ?? 0,
+            );
+          }
+          if (monthly
+              ? months.length != 1 || !months.containsKey(period)
+              : months.length != 12 ||
+                    List.generate(
+                      months.length,
+                      (i) => '$period-${(i + 1).toString().padLeft(2, "0")}',
+                    ).any((m) => !months.containsKey(m))) {
+            throw StateError('Incomplete profit period');
+          }
+          yield (months: months, pending: 0);
+          return;
+        }
+        if (attempt == 15) throw StateError('Pending month close');
+        if (attempt == 0 && missing.isNotEmpty) {
+          await transport.requestClose(missing.toList()..sort());
+          if (!ref.mounted) return;
+        }
+        yield (months: <String, ServerClosedMonth>{}, pending: pending.length);
+        final wake = Completer<void>();
+        final timer = Timer(const Duration(seconds: 20), wake.complete);
+        ref.onDispose(() {
+          timer.cancel();
+          if (!wake.isCompleted) wake.complete();
+        });
+        await wake.future;
+      }
+    }, retry: (_, _) => null);
+
+/// Null selects the existing local-only configuration.
+Widget? serverProfitBody(
+  WidgetRef ref,
+  String period,
+  num pct,
+  Widget Function(Map<String, ServerClosedMonth>) render,
+) {
+  if (!moneyServerCloseEnabled(ref.watch(appConfigProvider)) ||
+      ref.watch(moneyCloseTransportProvider) == null) {
+    return null;
   }
-});
+  final provider = profitPeriodProvider(period);
+  final state = ref.watch(provider);
+  final data = state.value;
+  if (state.isLoading && !state.hasError) {
+    return const Center(child: CircularProgressIndicator());
+  }
+  if (!state.hasError && data != null) {
+    if (data.pending > 0) {
+      return Center(
+        child: Text(
+          'بانتظار إقفال الأشهر المتبقية (${data.pending})',
+          key: const Key('money-closing-placeholder'),
+        ),
+      );
+    }
+    if (data.months.values.every((m) => m.doctorPct == pct)) {
+      return render(data.months);
+    }
+  }
+  return Center(
+    child: TextButton.icon(
+      onPressed: () => ref.invalidate(provider),
+      icon: const Icon(Icons.refresh),
+      label: const Text('تعذر التحقق من ملخص الأرباح، إعادة تحميل'),
+    ),
+  );
+}

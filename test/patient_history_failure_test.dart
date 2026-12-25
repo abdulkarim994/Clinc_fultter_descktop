@@ -60,6 +60,21 @@ void main() {
       );
     }
 
+    test('simultaneous history opens share one retry sequence', () async {
+      var calls = 0;
+      final engine = engineFor((request) async {
+        calls++;
+        return calls == 1 ? _json({},503) : _json(_page());
+      });
+      final result = await Future.wait([
+        engine.fetchPatientHistoryOutcome(key: 'p1'),
+        engine.fetchPatientHistoryOutcome(key: 'p1'),
+      ]);
+      expect(calls, 2);
+      expect(result.every((item)=>item.ok), isTrue);
+      expect(engine.isColdHistoryLoading('p1'), isFalse);
+    });
+
     for (final laterPage in [false, true]) {
       test(
         '${laterPage ? 'later-page' : 'first-page'} HTTP failure is not cached',

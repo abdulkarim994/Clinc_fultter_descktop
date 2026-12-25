@@ -2,6 +2,7 @@ import 'dart:async' show unawaited;
 
 import 'package:flutter/material.dart';
 
+import '../../widgets/app_skeleton.dart';
 import '../../data/db/local_db.dart' as local_db;
 import '../../data/repositories/patient_read_repository.dart'
     show PatientVisitContext, PatientVisitKey;
@@ -185,17 +186,20 @@ class PatientVisitsList extends StatelessWidget {
             TextButton(
               key: const Key('pp-visit-retry'),
               onPressed: isLoadingMore ? null : () => unawaited(onMore()),
-              child: const Text('إعادة المحاولة'),
+              child: const Text('إعادة تحميل'),
             ),
           ],
         ),
       );
     }
     if (isLoading && items.isEmpty) {
-      return const Padding(
-        padding: EdgeInsets.all(16),
-        child: Center(
-          child: CircularProgressIndicator(key: Key('pp-visits-loading')),
+      return Semantics(
+        label: 'جارٍ تحميل الزيارات',
+        liveRegion: true,
+        child: AppSkeleton(
+          key: const Key('pp-visits-loading'),
+          variant: AppSkeletonVariant.patientCard,
+          itemCount: fullCount == 1 ? 1 : 2,
         ),
       );
     }
@@ -212,7 +216,7 @@ class PatientVisitsList extends StatelessWidget {
             TextButton(
               key: const Key('pp-visit-retry'),
               onPressed: isLoadingMore ? null : () => unawaited(onMore()),
-              child: const Text('إعادة المحاولة'),
+              child: const Text('إعادة تحميل'),
             ),
           ],
         ),

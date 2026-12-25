@@ -271,16 +271,6 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
 
   // م199 — حالة شاشة «التحقق/الاستعادة».
   String _verifyError = '';
-  // حسابٌ ضخم: أولُ دخولٍ قد يتجاوز مهلةَ الانتظار بينما التمهيدُ ما زال يتقدّم.
-  // نعيد الفحصَ تلقائياً مرّتين (المزامنةُ مستمرةٌ ومُحايدةٌ للتكرار) قبل إظهار
-  // الخطأ؛ ضغطُ المستخدم «إعادة المحاولة» يصفّر العدّاد.
-  int _slowLoadAutoRetries = 0;
-  bool _autoRetrySlowLoad() {
-    if (_slowLoadAutoRetries >= 2 || !mounted) return false;
-    _slowLoadAutoRetries++;
-    unawaited(Future<void>.microtask(_decide));
-    return true;
-  }
   String _verifyCenter = '';
   int _verifyClinics = 0;
   int _verifyAttempt = 0;
@@ -854,7 +844,11 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
     //
     // الآن: نراقب الإعدادات كل 250 مث، ثم يستهلك الترحيب العمل نفسه وينتظر
     // جاهزية النواة الحالية (أو سحباً كاملاً ناجحاً)، لا الإعدادات وحدها.
-    _startStartupLoad(attempt);
+    final startupLoad = _startStartupLoad(attempt);
+    // Wake the gate immediately when the current cycle settles. A completed
+    // failed cycle cannot make progress by polling SQLite for another 90s.
+    final settled = Completer<void>();
+    unawaited(startupLoad.ready.future.then((_) => settled.complete()));
     // م472/ب — عدّادُ الثواني **حقيقيٌّ** (وقتٌ منقضٍ على ساعة الجدار) لا
     // ضربَ نبضات: كلُّ 250 مث نبضةُ فحص، وكان `ticks ~/ 4` يفترض انتظامَها
     // فينحرف الرقمُ عن الزمن الفعلي إن تجمّد مؤقّتٌ أو تعطّل إطارٌ تحت الحمل.
@@ -871,7 +865,10 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
     var prevStamp = r.db.cfgStamp;
     try {
       while (_isCurrent(attempt) && !expired) {
-        await Future<void>.delayed(const Duration(milliseconds: 250));
+        if (!settled.isCompleted) {
+          await settled.future.timeout(const Duration(milliseconds: 250),
+              onTimeout: () {});
+        }
         if (!_isCurrent(attempt)) return false;
         final freshCfg = _configFresh();
         final freshStamp = r.db.cfgStamp;
@@ -886,6 +883,7 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
           await _runWelcome();
           return false;
         }
+        if (settled.isCompleted) break;
         // رقمٌ متزايدٌ = «التطبيقُ يعمل» لا انتظارُ صمّاء. نُحدِّث الإطار عند
         // تغيّر الثانية فقط (لا كلَّ نبضة) فلا نُثقله setState عبثاً.
         final secs = DateTime.now().difference(startedAt).inSeconds;
@@ -902,7 +900,6 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
         }
       }
       if (!_isCurrent(attempt)) return false;
-      if (_autoRetrySlowLoad()) return false;
       // انتهت المهلة ولم تصل: نصارح المستخدم ونتيح إعادة المحاولة. ولا معالجَ
       // إعدادٍ بحالٍ — حسابُه موجودٌ ومعروفٌ اسمُه وعددُ عياداته.
       setState(() {
@@ -1447,7 +1444,6 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
       });
     }
     if (!localReady && !await load.ready.future) {
-      if (currentWelcome() && _autoRetrySlowLoad()) return;
       if (currentWelcome()) {
         setState(() {
           _state = _GateState.verifying;
@@ -3346,7 +3342,6 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
                         setState(() {
                           _verifyError = '';
                           _verifyAttempt = 0;
-                          _slowLoadAutoRetries = 0;
                         });
                         unawaited(_decide());
                       },
