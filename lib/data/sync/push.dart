@@ -276,7 +276,11 @@ Future<PushResult?> _pushAppointmentCas(
     if (ctx.isStaleEpoch || ctx.db.getOwnerUid() != owner) {
       return const PushResult(pushed:0,failed:0,attempted:1,hasMore:false);
     }
-    if (ack.conflict || ack.serverSeq == null ||
+    if (ack.conflict) {
+      try { markAppointmentNoteConflict(ctx.db,request); } catch (_) { /* retain pending */ }
+      return reject();
+    }
+    if (ack.serverSeq == null ||
         ack.serverSeq! <= request.expectedSeq ||
         !sameLocal(getRowRaw(ctx.db,'appointments',request.appointmentId))) {
       return reject();
@@ -537,6 +541,7 @@ bool _isTransient(Object e) {
 Set<Object?> _allQuarantined(SyncContext ctx) => {
   ...getMetaJson<List>(ctx.db,quarantineKey,const []),
   ...sparseWriteBlockedKeys(ctx.db),
+  ...confirmedAppointmentNoteConflictKeys(ctx.db),
 };
 
 /// Count of rows waiting to sync (dirty, excluding quarantined).

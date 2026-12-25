@@ -170,7 +170,9 @@ class _DesktopTreasuryScreenState extends ConsumerState<DesktopTreasuryScreen> {
     }
     final summary = totals;
     final cur = ref.watch(currencyProvider);
-    final clinics = legacyScope?.toList() ?? ref.watch(clinicsProvider);
+    final List<String> clinics = restricted
+        ? (legacyScope?.toList() ?? const <String>[])
+        : ref.watch(clinicsProvider);
     final n = formatNumber;
     final det = staffAllowed('treasury.details');
     final archivedActive = [

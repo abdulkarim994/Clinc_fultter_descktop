@@ -12,6 +12,7 @@ import 'package:dental_clinic_flutter/data/sync/fake_server.dart';
 import 'package:dental_clinic_flutter/data/sync/push.dart';
 import 'package:dental_clinic_flutter/data/sync/transport.dart';
 import 'package:dental_clinic_flutter/features/appointments/cold_appointment_note_edit.dart';
+import 'package:dental_clinic_flutter/features/appointments/appointment_note_conflict_resolution.dart';
 import 'package:dental_clinic_flutter/features/auth/account_cleaner.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -131,6 +132,69 @@ void main(){
   Map<String,Object?>? marker()=>fixture.db.queryFirst(
     'SELECT * FROM sync_meta WHERE key=?',[appointmentCasKey(owner,appt)]);
   bool active()=>ActivePatientCache(fixture.db).isActive(clinicId:clinic,patientId:patient);
+
+
+  Future<AppointmentNoteRebasePreview> compare()=>prepareAppointmentNoteRebase(
+      context:ctx,owner:owner,patientId:patient,clinicId:clinic,appointmentId:appt,
+      mayCommitNow:()=>allowed,cancellation:cancellation);
+  Future<ColdAppointmentNoteCommit> rebase(AppointmentNoteRebasePreview preview)=>
+      confirmAppointmentNoteRebase(context:ctx,preview:preview,newMutationId:'edit-rebased',
+          mayCommitNow:()=>allowed,cancellation:cancellation);
+  Future<void> conflict() async {
+    await edit();
+    server.notes='other device note';server.hlc='1760000000100:0:remote';
+    server.version++;server.txid++;
+    expect((await pushOnce(ctx)).pushed,0);
+    expect(confirmedAppointmentNoteConflict(fixture.db,owner,appt),isNotNull);
+  }
+
+  test('confirmed notes-only conflict can be compared, kept, then explicitly rebased',() async {
+    await conflict();
+    final firstMarker=marker()!['value'];
+    final oldReceipt=fixture.db.queryFirst('SELECT value FROM sync_meta WHERE key=?',
+        [appointmentCasReceiptKey(owner,draft.mutationId)])!['value'];
+    final preview=await compare();
+    expect(preview.localNotes,next);expect(preview.serverNotes,'other device note');
+    expect(marker()!['value'],firstMarker);
+    expect(server.casCalls,1);
+    // A generic retry cannot silently rebase the confirmed conflict.
+    retryQuarantined(ctx);await pushOnce(ctx);
+    expect(server.casCalls,1);expect(getQuarantinedCount(ctx),1);
+    expect((await rebase(preview)).serverConfirmed,isFalse);
+    final pending=AppointmentNoteCasIntent.decode(jsonDecode(marker()!['value'] as String));
+    expect(pending.mutationId,'edit-rebased');expect(pending.expectedSeq,6);
+    expect(pending.expectedTxid,5);expect(pending.notes,next);
+    expect(confirmedAppointmentNoteConflict(fixture.db,owner,appt),isNull);
+    expect(fixture.db.queryFirst('SELECT value FROM sync_meta WHERE key=?',
+        [appointmentCasReceiptKey(owner,draft.mutationId)])!['value'],oldReceipt);
+    expect(fixture.repos.appointments.getById(appt)?['_dirty'],1);
+    expect((await pushOnce(ctx)).pushed,1);expect(server.legacyCalls,0);
+    expect(server.notes,next);expect(server.version,7);
+  });
+
+  test('unknown/timeout result does not permit a rebase',() async {
+    await edit();server.loseFirstAck=true;await pushOnce(ctx);
+    await expectLater(compare(),throwsStateError);
+    expect(fixture.repos.appointments.getById(appt)?['notes'],next);
+    expect(confirmedAppointmentNoteConflict(fixture.db,owner,appt),isNull);
+  });
+
+  test('new remote revision before confirmation keeps original pending operation',() async {
+    await conflict();final preview=await compare();final saved=marker()!['value'];
+    server.notes='newer note';server.version++;server.txid++;server.hlc='1760000000200:0:remote';
+    await expectLater(rebase(preview),throwsStateError);
+    expect(marker()!['value'],saved);expect(server.casCalls,1);
+    expect(fixture.repos.appointments.getById(appt)?['notes'],next);
+  });
+
+  test('different schedule or revoked permission retains pending and reveals no comparison',() async {
+    await conflict();final saved=marker()!['value'];
+    server.date='2026-12-26';
+    await expectLater(compare(),throwsStateError);
+    server.date='2026-12-25';allowed=false;
+    await expectLater(compare(),throwsStateError);
+    expect(marker()!['value'],saved);expect(server.casCalls,1);
+  });
 
   test('real HTTP transport exact PK read, capability handshake, specialized CAS only',() async{
     final paths=<String>[];

@@ -30,9 +30,11 @@ class _Server extends FakeSyncServer implements AppointmentNoteCasTransport,
   @override
   Future<List<ApplyAck>> applyChanges(List<WireOp> ops) async {
     ordinary += ops.length;
-    if (wrongAck) return [for (final op in ops)
-      ApplyAck(opId:op.opId,id:'${op.row['id']}',serverSeq:123,
-          applied:false,appliedHlc:newer)];
+    if (wrongAck) {
+      return [for (final op in ops)
+        ApplyAck(opId:op.opId,id:'${op.row['id']}',serverSeq:123,
+            applied:false,appliedHlc:newer)];
+    }
     return super.applyChanges(ops);
   }
 
@@ -73,7 +75,7 @@ void main() {
     'patient_name':'Synthetic','date':'2026-12-01','amount':25,
     '_dirty':1,'_hlc':hlc,'_origin':'local','server_seq':seq,
   };
-  Future<PushResult> send() => pushOnce(ctx,eligible:(_,__)=>true);
+  Future<PushResult> send() => pushOnce(ctx,eligible:(_,_)=>true);
 
   for(final hlc in [older,newer]) {
     test('newer server revision preserves dirty values independent of HLC $hlc',() async {

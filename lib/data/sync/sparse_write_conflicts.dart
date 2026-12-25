@@ -73,7 +73,9 @@ bool preserveSparseDirtyRow(SyncContext ctx, String entity, Row? local, Row remo
   final owner = ctx.db.getOwnerUid();
   if (entity == 'appointments' && owner != null && ctx.db.queryFirst(
       'SELECT 1 FROM sync_meta WHERE key=? AND user_id=?',
-      [appointmentCasKey(owner,id),owner]) != null) return true;
+      [appointmentCasKey(owner,id),owner]) != null) {
+    return true;
+  }
   final localSeq = int.tryParse('${row['server_seq'] ?? ''}');
   final remoteSeq = int.tryParse('${remote['server_seq'] ?? ''}');
   if (entity == 'settings' || remoteSeq == null ||

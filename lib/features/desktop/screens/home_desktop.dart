@@ -49,6 +49,7 @@ import '../../records/analysis_actions.dart' show promptAddAnalysisToVisit;
 import '../../records/day_close_store.dart'
     show DayCloseStore, confirmClosedDayWrite;
 import '../../records/home_logic.dart' hide JMap;
+import '../../records/sparse_day_activity_dashboard.dart';
 import '../../records/pay_breakdown_dialog.dart' show MixedPayCell;
 // م168 — حارسا الرؤية المركزيان للتحاليل الثلاثية (اختفاء شامل عند الإيقاف).
 import '../../settings/analyses3.dart'
@@ -220,6 +221,9 @@ class _DesktopHomeScreenState extends ConsumerState<DesktopHomeScreen> {
 
   @override
   Widget build(BuildContext context) {
+    if (ref.watch(sparseReplicationProvider)) {
+      return SparseDayActivityDashboard(initialDay: ref.watch(ledgerDayProvider));
+    }
     ref.watch(patientsRevProvider);
     ref.watch(expensesRefreshProvider);
     // م-إصلاح — تراقب النبض المالي أيضاً: تعديل دفعة/دين (ينبض financeRev)

@@ -295,7 +295,9 @@ PendingCounts _count(LocalDb db, bool Function(Row row) include) {
   // projection removed the dirty row. Never certify a clean account then.
   for (final marker in sparseMarkers.entries) {
     if (!countedSparse.contains(marker.key) &&
-        include({'owner_uid':marker.value})) quarantined++;
+        include({'owner_uid':marker.value})) {
+      quarantined++;
+    }
   }
   var uploads = 0;
   try {

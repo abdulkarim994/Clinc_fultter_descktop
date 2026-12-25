@@ -69,7 +69,9 @@ class ScopedCalendarPage {
     if (raw is! Map || raw.containsKey('error') || raw['protocol'] != 1 || raw['actor'] != request.owner ||
         raw['clinic'] != request.clinic || raw['from'] != request.from ||
         raw['to'] != request.to || raw['scope'] != 'exact_assigned_server_rows' ||
-        raw['has_more'] is! bool || raw['rows'] is! List) malformed();
+        raw['has_more'] is! bool || raw['rows'] is! List) {
+      malformed();
+    }
     final values = raw['rows'] as List;
     if (values.length > scopedCalendarLimit) malformed();
     final rows = <CalendarRow>[];
@@ -79,12 +81,16 @@ class ScopedCalendarPage {
       if (v is! Map || v['clinic_id'] != request.clinic ||
           v.keys.any((k) => !const {'id','date','clinic_id','patient_name',
             'time','service','status'}.contains(k)) ||
-          v['id'] is! String || v['date'] is! String) malformed();
+          v['id'] is! String || v['date'] is! String) {
+        malformed();
+      }
       final id = v['id'] as String, date = v['date'] as String;
       final cursor = (id: id, date: date);
       if (id.trim().isEmpty || !ids.add(id) || _date(date) == null ||
           date.compareTo(request.from) < 0 || date.compareTo(request.to) >= 0 ||
-          (previous != null && _compare(cursor, previous) <= 0)) malformed();
+          (previous != null && _compare(cursor, previous) <= 0)) {
+        malformed();
+      }
       for (final key in const ['patient_name','time','service','status']) {
         if (v[key] != null && v[key] is! String) malformed();
       }
@@ -97,7 +103,9 @@ class ScopedCalendarPage {
     final next = raw['next'];
     if (more) {
       if (rows.length != scopedCalendarLimit || next is! Map ||
-          next['date'] != previous?.date || next['id'] != previous?.id) malformed();
+          next['date'] != previous?.date || next['id'] != previous?.id) {
+        malformed();
+      }
     } else if (next != null) {
       malformed();
     }

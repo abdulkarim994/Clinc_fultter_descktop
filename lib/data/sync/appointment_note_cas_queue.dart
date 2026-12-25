@@ -102,3 +102,53 @@ abstract interface class AppointmentNoteCasTransport {
   Future<bool> verifyAppointmentNoteCasProtocol(String actorId, PatientSearchCancellation cancellation);
   Future<AppointmentNoteCasAck> applyAppointmentNoteCas(AppointmentNoteCasIntent request);
 }
+
+/// A dedicated server rejection is different from an unknown/failed request.
+/// Only this durable bit permits an explicitly confirmed rebase. It is stored
+/// on the still-pending intent, never on a generic LWW operation.
+AppointmentNoteCasIntent? confirmedAppointmentNoteConflict(
+    LocalDb db, String owner, String appointmentId) {
+  if (db.getOwnerUid() != owner || owner.isEmpty) return null;
+  final row = db.queryFirst('SELECT value,user_id FROM sync_meta WHERE key=?',
+      [appointmentCasKey(owner,appointmentId)]);
+  if (row == null || row['user_id'] != owner) return null;
+  try {
+    final value = jsonDecode('${row['value']}');
+    if (value is! Map || value['conflict_confirmed'] != true) return null;
+    final request = AppointmentNoteCasIntent.decode(value);
+    return request.ownerUid == owner && request.appointmentId == appointmentId
+        ? request : null;
+  } catch (_) { return null; }
+}
+
+void markAppointmentNoteConflict(LocalDb db, AppointmentNoteCasIntent request) {
+  if (db.getOwnerUid() != request.ownerUid) return;
+  final key=appointmentCasKey(request.ownerUid,request.appointmentId);
+  db.transaction(() {
+    final row=db.queryFirst('SELECT value,user_id FROM sync_meta WHERE key=?',[key]);
+    if(row==null || row['user_id']!=request.ownerUid)return;
+    final decoded=jsonDecode('${row['value']}');
+    final current=AppointmentNoteCasIntent.decode(decoded);
+    if(jsonEncode(current.toJson())!=jsonEncode(request.toJson()))return;
+    db.execute('UPDATE sync_meta SET value=? WHERE key=? AND user_id=?',
+        [jsonEncode({...current.toJson(),'conflict_confirmed':true}),key,request.ownerUid]);
+  });
+}
+
+Set<String> confirmedAppointmentNoteConflictKeys(LocalDb db) {
+  final owner=db.getOwnerUid();
+  if(owner==null)return {};
+  final keys=<String>{};
+  for(final row in db.query('SELECT key,value FROM sync_meta WHERE user_id=? AND key LIKE ?',
+      [owner,'$appointmentCasPrefix%'])) {
+    try {
+      final value=jsonDecode('${row['value']}');
+      if(value is! Map || value['conflict_confirmed']!=true)continue;
+      final request=AppointmentNoteCasIntent.decode(value);
+      if(request.ownerUid==owner && row['key']==appointmentCasKey(owner,request.appointmentId)) {
+        keys.add('appointments:${request.appointmentId}');
+      }
+    }catch(_){/* malformed pending intent stays blocked by the generic CAS guard */}
+  }
+  return keys;
+}

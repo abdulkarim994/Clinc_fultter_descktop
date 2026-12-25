@@ -17,6 +17,7 @@ import 'package:dental_clinic_flutter/data/db/active_patient_cache.dart';
 import 'package:dental_clinic_flutter/data/sync/fake_server.dart';
 import 'package:dental_clinic_flutter/data/sync/transport.dart';
 import 'package:dental_clinic_flutter/features/patients/cloud_patient_profile.dart';
+import 'package:dental_clinic_flutter/features/appointments/appointments_tab.dart' show apptRevProvider;
 import 'package:dental_clinic_flutter/features/patients/patient_profile_screen.dart';
 import 'package:dental_clinic_flutter/widgets/app_skeleton.dart';
 import 'package:dental_clinic_flutter/features/xrays/cold_exact_xray_action.dart';
@@ -208,6 +209,8 @@ class _AppointmentNotePreviewServer extends _AppointmentPreviewServer
   int capabilityReads=0;
   int exactReads=0;
   int casCalls=0;
+  int noteVersion=5,noteTxid=4;
+  String noteHlc='1760000000000:0:synthetic',noteText='synthetic old note';
   static const payload=<String,Object?>{
     'id':'a','patient_id':'p','uid':Phase3PatientFixture.owner,
     'clinic_id':Phase3PatientFixture.clinic,'clinic':Phase3PatientFixture.clinic,
@@ -249,8 +252,9 @@ class _AppointmentNotePreviewServer extends _AppointmentPreviewServer
     validateScope((actorId,patientId,clinicId)==_expectedRegistryScope && appointmentId=='a');
     return PatientAppointmentEditProof.decode([{
       'user_id':Phase3PatientFixture.owner,'entity':'appointments','id':'a',
-      'clinic_id':Phase3PatientFixture.clinic,'_hlc':'1760000000000:0:synthetic',
-      '_origin':'synthetic','_deleted':false,'server_seq':5,'txid':4,'payload':payload,
+      'clinic_id':Phase3PatientFixture.clinic,'_hlc':noteHlc,
+      '_origin':'synthetic','_deleted':false,'server_seq':noteVersion,'txid':noteTxid,
+      'payload':{...payload,'notes':noteText},
     }],actorId:actorId,patientId:patientId,clinicId:clinicId,appointmentId:appointmentId);
   }
   @override
@@ -986,6 +990,37 @@ void main({void Function(Map<String, Object?>)? onQaMetric}) {
     expect(server.casCalls,0);
     expect(server.visits,0);
     expect(server.invalidScopes,0);
+    final markerKey=appointmentCasKey(Phase3PatientFixture.owner,'a');
+    final marker=fixture.db.queryFirst('SELECT value FROM sync_meta WHERE key=?',[markerKey])!;
+    markAppointmentNoteConflict(fixture.db,AppointmentNoteCasIntent.decode(jsonDecode(marker['value'] as String)));
+    server.noteVersion=6;server.noteTxid=6;server.noteHlc='1760000000100:0:synthetic';
+    server.noteText='synthetic server note';
+    final container=ProviderScope.containerOf(tester.element(find.byKey(const Key('pp-active-cached-pane'))),listen:false);
+    container.read(apptRevProvider.notifier).state++;
+    await tester.pump();
+    final compare=find.byKey(const ValueKey('pp-note-conflict-open-a'));
+    await _waitForWidget(tester,compare,server:server);
+    await _tapVisible(tester,compare);
+    final keep=find.byKey(const Key('pp-note-conflict-keep'));
+    await _waitForWidget(tester,keep,server:server);
+    expect(find.byKey(const Key('pp-note-conflict-local')),findsOneWidget);
+    expect(find.text('synthetic new note'),findsOneWidget);
+    expect(find.text('synthetic server note'),findsOneWidget);
+    final before=fixture.db.queryFirst('SELECT value FROM sync_meta WHERE key=?',[markerKey])!['value'];
+    await _tapVisible(tester,keep);
+    await _waitFor(tester,()=>keep.evaluate().isEmpty,'Close comparison without save');
+    expect(fixture.db.queryFirst('SELECT value FROM sync_meta WHERE key=?',[markerKey])!['value'],before);
+    expect(server.casCalls,0);
+    await _tapVisible(tester,compare);
+    final rebase=find.byKey(const Key('pp-note-conflict-confirm'));
+    await _waitForWidget(tester,rebase,server:server);
+    await _tapVisible(tester,rebase);
+    await _waitFor(tester,()=>confirmedAppointmentNoteConflict(fixture.db,Phase3PatientFixture.owner,'a')==null,
+        'Local confirmed rebase',server:server);
+    final replacement=AppointmentNoteCasIntent.decode(jsonDecode(fixture.db.queryFirst(
+      'SELECT value FROM sync_meta WHERE key=?',[markerKey])!['value'] as String));
+    expect(replacement.expectedSeq,6);expect(replacement.notes,'synthetic new note');
+    expect(server.casCalls,0);
     await tester.pumpWidget(const SizedBox.shrink());
     expect(tester.takeException(),isNull);
   });

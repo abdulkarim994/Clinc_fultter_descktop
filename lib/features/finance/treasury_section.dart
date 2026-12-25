@@ -110,7 +110,9 @@ class _TreasurySectionState extends ConsumerState<TreasurySection> {
     }
     final summary = totals;
     final cur = ref.watch(currencyProvider);
-    final clinics = legacyScope?.toList() ?? ref.watch(clinicsProvider);
+    final List<String> clinics = restricted
+        ? (legacyScope?.toList() ?? const <String>[])
+        : ref.watch(clinicsProvider);
     final n = formatNumber;
     final det = staffAllowed('treasury.details');
     // م168 — رؤية التحاليل لهذا الشهر: الأشهر التاريخية (حتى شهر

@@ -141,7 +141,9 @@ void main(){
       {'id':'global','date':'2027-01-02','amount':1000,'payment':'كاش'},
       {'id':'a2','date':'2027-01-03','clinic_id':'A','amount':1.23,'payment':'تحويل'},
       {'id':'old','date':'2026-01-03','clinic_id':'A','amount':10000,'payment':'كاش'},
-    ]) g.repos.expenses.upsert(r);
+    ]) {
+      g.repos.expenses.upsert(r);
+    }
     final e=g.repos.expenses.monthExpenseTotals(month,clinics:{'A'});
     expect(e.total,11.38);
     expect(e.cash,10.15);
@@ -158,7 +160,7 @@ void main(){
     ),{'A'},db:g.db);
     expect(tb.records.map((r)=>r['id']).toList(),['a']);
     g.repos.records.upsert({'id':'forged','date':'2027-01-02','clinic_id':'B','clinic':'A'});
-    g.db.execute("UPDATE records SET clinic_id='B', data=json_set(data,'$.clinic_id','A') WHERE id='forged'");
+    g.db.execute("UPDATE records SET clinic_id='B', data=json_set(data,'\$.clinic_id','A') WHERE id='forged'");
     final forged=g.repos.records.getById('forged')!;
     expect(forged['clinic_id'],'A'); // historical blob overwrites display column
     expect(treasuryStoredScopeRows(g.db,'records',[forged],{'A'}),isEmpty);

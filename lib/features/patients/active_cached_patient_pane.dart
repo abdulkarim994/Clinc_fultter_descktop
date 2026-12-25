@@ -6,6 +6,7 @@ import '../../data/db/active_patient_cache.dart';
 import '../../data/repositories/active_patient_local_reader.dart';
 import '../appointments/appointments_tab.dart' show apptRevProvider;
 import '../appointments/cold_appointment_action.dart';
+import '../appointments/appointment_note_conflict_action.dart';
 import '../finance/finance_screen.dart' show financeRevProvider;
 import '../records/cold_review_action.dart';
 import '../xrays/cold_exact_xray_action.dart';
@@ -187,6 +188,14 @@ class _ActiveCachedPatientPaneState extends ConsumerState<ActiveCachedPatientPan
                       key: ValueKey('pp-active-pending-${row.id}'))
                 else if (!row.revision.hasLocalAcknowledgement)
                   const Text('إصدار الخادم غير مؤكد'),
+                if (_section == ActiveLocalSection.appointments && row.revision.dirty &&
+                    widget.allowScopedAppend)
+                  AppointmentNoteConflictAction(
+                    key:ValueKey(('note-conflict',row.id)),owner:_reader.ownerUid,
+                    clinicId:_reader.clinicId,patientId:_reader.patientId,appointmentId:row.id,
+                    isScopeCurrent:()=>mounted && _reader.current,
+                    onRebased:()=>_onAppended('appointment-note'),
+                  ),
               ],
             ),
           ),
