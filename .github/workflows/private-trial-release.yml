@@ -1,4 +1,4 @@
-# Retry 2: generate a single verified arm64-v8a APK using Flutter ABI splits.
+# Retry 3: explicitly sign the aligned ARM64 split and verify exact DER certificate.
 # One authorized side-by-side owner preview. No public release/tag, original
 # signing key, plaintext APK artifact, deployment, or database mutation.
 name: Private encrypted Android release trial
@@ -47,6 +47,13 @@ jobs:
           set -euo pipefail
           git clone --depth 1 --branch "$FLUTTER_VERSION" https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
           echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - name: Cache public Gradle dependencies only
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper/dists
+          key: native-qa-gradle-${{ runner.os }}-${{ runner.arch }}-jdk17-flutter${{ env.FLUTTER_VERSION }}-${{ hashFiles('android/**/*.gradle*', 'android/gradle.properties', 'android/**/gradle-wrapper.properties', 'pubspec.yaml', 'pubspec.lock') }}
       - name: Resolve Android SDK and Flutter dependencies
         shell: bash
         run: |

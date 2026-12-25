@@ -84,7 +84,7 @@ keytool -genkeypair -storetype PKCS12 -keystore "$scratch/trial.p12" \
 keytool -exportcert -storetype PKCS12 -keystore "$scratch/trial.p12" \
   -storepass:env TRIAL_KEY_PASSWORD -alias trial -file "$scratch/trial-cert.der" \
   > "$scratch/keytool-export.log" 2>&1 || { echo "::error::Trial signing certificate export failed."; exit 1; }
-expected_signer=$(openssl dgst -sha256 -r "$scratch/trial-cert.der" | awk '{print tolower($1)}')
+printf '%s\n' "$TRIAL_KEY_PASSWORD" > "$scratch/signing-password.txt"
 printf 'storeFile=%s\nstorePassword=%s\nkeyAlias=trial\nkeyPassword=%s\n' \
   "$scratch/trial.p12" "$TRIAL_KEY_PASSWORD" "$TRIAL_KEY_PASSWORD" > android/key.properties
 # Remove the source secrets from the child-process environment. Gradle receives
@@ -116,7 +116,7 @@ apk=build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
 test -s "$apk" || { echo "::error::Expected release APK missing."; exit 1; }
 # The SDK build recently installed by Flutter supplies the Android tooling.
 build_tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
-test -x "$build_tools/aapt" && test -x "$build_tools/apksigner" || {
+test -x "$build_tools/aapt" && test -x "$build_tools/apksigner" && test -x "$build_tools/zipalign" || {
   echo "::error::Android APK verification tools missing."
   exit 1
 }
@@ -136,12 +136,67 @@ with ZipFile(sys.argv[1]) as archive:
     assert "lib/arm64-v8a/libapp.so" in archive.namelist(), "Release Flutter AOT missing"
     assert "lib/arm64-v8a/libflutter.so" in archive.namelist(), "ARM64 Flutter engine missing"
 PY
-"$build_tools/apksigner" verify --verbose --print-certs "$apk" > "$scratch/signer.log" 2>&1
-actual_signer=$(awk -F ': ' '/Signer #1 certificate SHA-256 digest:/ {print tolower($2)}' "$scratch/signer.log")
-[[ "$actual_signer" == "$expected_signer" && "$actual_signer" =~ ^[0-9a-f]{64}$ ]] || {
-  echo "::error::APK signature did not match the newly generated trial signer."
-  exit 1
+# The split artifact may be signed differently by the build system. Align
+# when needed, then explicitly apply our fresh private trial signer. Never
+# upload an APK whose actual signer cannot be independently verified.
+aligned="$apk"
+if ! "$build_tools/zipalign" -c -P 16 4 "$apk" > "$scratch/align.log" 2>&1; then
+  aligned="$scratch/aligned.apk"
+  "$build_tools/zipalign" -f -P 16 4 "$apk" "$aligned" > "$scratch/align.log" 2>&1 || {
+    echo "::error::APK alignment failed."; exit 1;
+  }
+fi
+signed="$scratch/verified-release.apk"
+"$build_tools/apksigner" sign --ks "$scratch/trial.p12" --ks-type PKCS12 \
+  --ks-key-alias trial --ks-pass "file:$scratch/signing-password.txt" \
+  --key-pass "file:$scratch/signing-password.txt" --out "$signed" "$aligned" \
+  > "$scratch/sign.log" 2>&1 || { echo "::error::Explicit release signing failed."; exit 1; }
+"$build_tools/zipalign" -c -P 16 4 "$signed" > "$scratch/final-align.log" 2>&1 || {
+  echo "::error::Final signed APK alignment failed."; exit 1;
 }
+# Verify the exact certificate DER bytes instead of a formatting-dependent
+# human-readable fingerprint. If PEM is unsupported, parse the exact digest
+# from a separately successful cryptographic verification.
+if "$build_tools/apksigner" verify --verbose --print-certs --print-certs-pem "$signed" > "$scratch/signer.log" 2>&1; then
+  mode=pem
+else
+  "$build_tools/apksigner" verify --verbose --print-certs "$signed" > "$scratch/signer.log" 2>&1 || {
+    echo "::error::Final APK signature verification failed."; exit 1;
+  }
+  mode=digest
+fi
+python3 - "$scratch/trial-cert.der" "$scratch/signer.log" "$mode" <<'PYVERIFY'
+import base64, hashlib, re, sys
+from pathlib import Path
+expected = hashlib.sha256(Path(sys.argv[1]).read_bytes()).hexdigest()
+report = Path(sys.argv[2]).read_text()
+mode = sys.argv[3]
+if mode == "pem":
+    certs = re.findall(r"-----BEGIN CERTIFICATE-----\s*([\s\S]*?)-----END CERTIFICATE-----", report)
+    actual = [hashlib.sha256(base64.b64decode("".join(x.split()), validate=True)).hexdigest() for x in certs]
+else:
+    digests = re.findall(r"(?im)^\s*Signer\s+#\d+\s+certificate\s+SHA-256\s+digest:\s*([0-9a-f:]+)\s*$", report)
+    actual = [x.replace(":", "").lower() for x in digests]
+if actual != [expected]:
+    print("::error::Signer count/fingerprint mismatch; expected one trial signer. Expected " + expected + "; observed " + ",".join(actual))
+    raise SystemExit(1)
+PYVERIFY
+apk="$signed"
+# Keep final package+ABI/AOT assertions after explicit signing as well.
+"$build_tools/aapt" dump badging "$apk" > "$scratch/final-badging.log" 2>&1
+grep -Eq "^package: name='com\.dental\.clinic\.debug'([[:space:]]|$)" "$scratch/final-badging.log"
+if grep -Eq '^application-debuggable($|[[:space:]])' "$scratch/final-badging.log"; then
+  echo "::error::Final APK is debuggable.";
+  exit 1
+fi
+python3 - "$apk" <<'PYABI'
+from zipfile import ZipFile
+import sys
+with ZipFile(sys.argv[1]) as archive:
+    paths=set(archive.namelist())
+    assert {name.split("/")[1] for name in paths if name.startswith("lib/") and name.endswith(".so")} == {"arm64-v8a"}
+    assert {"lib/arm64-v8a/libapp.so", "lib/arm64-v8a/libflutter.so"} <= paths
+PYABI
 echo 'Verified side-by-side package, non-debuggable release, ARM64 AOT, valid APK signature.'
 # Only encrypted authenticated CMS content leaves the runner.
 openssl cms -encrypt -binary -aes-256-gcm -in "$apk" -outform DER -out "$scratch/artifact.cms" \
