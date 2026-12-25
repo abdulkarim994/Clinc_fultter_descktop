@@ -59,11 +59,12 @@ cleanup_failure() {
 }
 trap cleanup_failure EXIT
 
-# swiftshader_indirect is deprecated since emulator 36.4.9. Android's
-# recommended software graphics mode supports headless hosts without a GPU.
+# Native QA #7 showed software mode selected Lavapipe/llvmpipe Vulkan
+# before the emulator exited during its first widget test. Try Android's
+# documented SwiftShader GLES compatibility mode, not deprecated indirect.
 # VM CPU acceleration remains on, with KVM checked before launch.
 nohup "$emulator" -avd clinic_qa -port 5554 -no-window -no-audio \
-  -no-boot-anim -no-snapshot -wipe-data -gpu software -accel on \
+  -no-boot-anim -no-snapshot -wipe-data -gpu swiftshader -feature -Vulkan -accel on \
   -memory 2048 -cores 2 > "$log" 2>&1 &
 pid=$!
 printf '%s\n' "$pid" > "$pid_file"

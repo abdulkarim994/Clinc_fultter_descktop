@@ -87,6 +87,14 @@ bool isXrayDeleted(LocalDb db, String key) =>
     _readList(db, _deletedGuardKey).contains(key) ||
     _readList(db, _supersededKey).contains(key);
 
+/// A bounded, point-in-time union of the existing deleted/superseded guards.
+/// Batch callers must keep the snapshot inside a synchronous DB transaction;
+/// never retain it across an await, account switch, or a later operation.
+Set<String> xrayDeletionGuardSnapshot(LocalDb db) => {
+  ..._readList(db, _deletedGuardKey),
+  ..._readList(db, _supersededKey),
+};
+
 /// filterDeletedKeys — تصفية القراءة ضد الحارسين (لا يُبعث محذوف أبداً).
 List<String> filterDeletedKeys(LocalDb db, List<String> keys) {
   final deleted = _readList(db, _deletedGuardKey).toSet();

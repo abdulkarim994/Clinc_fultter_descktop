@@ -52,7 +52,7 @@ sdkmanager --sdk_root="$ANDROID_HOME" --install "platform-tools" "emulator" "sys
 echo no | avdmanager create avd --force --name clinic_qa --package "system-images;android-35;google_apis;x86_64" --device pixel_2
 # Local emulator start (same supported rendering/CPU flags as CI):
 emulator -accel-check
-emulator -avd clinic_qa -port 5554 -wipe-data -no-snapshot -gpu software -accel on
+emulator -avd clinic_qa -port 5554 -wipe-data -no-snapshot -gpu swiftshader -feature -Vulkan -accel on
 # In a separate terminal after boot:
 adb -s emulator-5554 shell cmd connectivity airplane-mode enable
 adb -s emulator-5554 shell svc wifi disable
@@ -140,3 +140,5 @@ emulator RSS, host free memory, and cgroup memory events. It fails if the
 emulator exits or stays offline; it does not reconnect or retry tests.
 Flutter 3.44.8's test command has no prebuilt application binary flag,
 so the warm build is not a substitute for the final test wrapper.
+
+Native QA #7 lost the API 35 emulator after startup, with no host OOM evidence and Lavapipe/llvmpipe active. A single controlled GLES compatibility run uses documented `-gpu swiftshader -feature -Vulkan`; all tests, KVM and radio isolation remain unchanged. If that run also loses the emulator, report the hosted-device blocker rather than repeat speculative attempts. This is not a production graphics setting.

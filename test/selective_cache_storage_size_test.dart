@@ -32,11 +32,29 @@ void main() {
     final walBefore = fileBytes('$path-wal');
     expect(walBefore, greaterThan(0));
     final changesBefore = db.queryFirst('SELECT total_changes() AS n')?['n'];
+    // Corroborate SQLite's open path against the actual synthetic file. Do
+    // not emit the path in the test failure reason.
+    final mainRows = db.query('PRAGMA database_list')
+        .where((row) => row['name'] == 'main').toList();
+    expect(mainRows, hasLength(1));
+    final reportedPath = mainRows.single['file'];
+    expect(reportedPath is String && reportedPath.isNotEmpty, isTrue,
+        reason: 'SQLCipher has a verifiable main file');
+    expect(File(reportedPath as String).resolveSymbolicLinksSync() ==
+        File(path).resolveSymbolicLinksSync(), isTrue,
+        reason: 'SQLCipher main path corroborates storage fixture');
+    // In WAL mode the rollback journal is absent; typed path absence must
+    // measure as zero without trusting a platform-specific error code.
+    expect(FileSystemEntity.typeSync('$path-journal', followLinks: false),
+        FileSystemEntityType.notFound);
     final before = measureSelectiveCacheStorage(db, targetBytes: 1);
+    expect(before.database, isNotNull,
+        reason: 'Storage sample unavailable: ${before.unknownReason}');
     final size = before.database!;
     expect(size.mainFileBytes, fileBytes(path));
     expect(size.walFileBytes, walBefore);
     expect(size.shmFileBytes, fileBytes('$path-shm'));
+    expect(size.journalFileBytes, 0);
     expect(size.journalFileBytes, fileBytes('$path-journal'));
     expect(size.databaseFamilyFileBytes,
         fileBytes(path) + walBefore + fileBytes('$path-shm') +
@@ -73,10 +91,32 @@ void main() {
     );
     final sample = dry.measureStoragePressure();
     expect(sample.targetBytes, 250 * 1024 * 1024);
-    expect(sample.status, CacheStoragePressureStatus.databaseAtOrBelowTarget);
+    expect(sample.status, CacheStoragePressureStatus.databaseAtOrBelowTarget,
+        reason: 'Storage sample unavailable: ${sample.unknownReason}');
     expect(sample.databaseOverTargetBytes, 0);
     expect(sample.activeCacheBytes, isNull);
     expect(sample.cacheBudgetCertified, isFalse);
+    expect(sample.mayEvict, isFalse);
+  });
+
+  test('a non-file optional sidecar is unknown, not zero bytes', () {
+    final directory = Directory.systemTemp.createTempSync('qa_invalid_sidecar_');
+    final path = p.join(directory.path, 'synthetic.db');
+    final db = LocalDb.open(path, encryptionKey: 'c' * 64)
+      ..setOwnerUid('synthetic-storage-account');
+    final journalDirectory = Directory('$path-journal');
+    addTearDown(() {
+      if (journalDirectory.existsSync()) journalDirectory.deleteSync();
+      db.close();
+      directory.deleteSync(recursive: true);
+    });
+    expect(FileSystemEntity.typeSync(journalDirectory.path, followLinks: false),
+        FileSystemEntityType.notFound);
+    journalDirectory.createSync();
+    final sample = measureSelectiveCacheStorage(db);
+    expect(sample.status, CacheStoragePressureStatus.unknown);
+    expect(sample.unknownReason, CacheStorageUnknownReason.optionalSidecar);
+    expect(sample.database, isNull);
     expect(sample.mayEvict, isFalse);
   });
 
@@ -86,6 +126,8 @@ void main() {
     expect(measureSelectiveCacheStorage(memory).status,
         CacheStoragePressureStatus.unknown);
     expect(measureSelectiveCacheStorage(memory).databaseOverTargetBytes, isNull);
+    expect(measureSelectiveCacheStorage(memory).unknownReason,
+        CacheStorageUnknownReason.mainPath);
 
     final directory = Directory.systemTemp.createTempSync('qa_cache_unknown_');
     final file = LocalDb.open(p.join(directory.path, 'synthetic.db'));
@@ -100,6 +142,7 @@ void main() {
       final report = measureSelectiveCacheStorage(file);
       expect(report.status, CacheStoragePressureStatus.unknown);
       expect(report.database, isNull);
+      expect(report.unknownReason, CacheStorageUnknownReason.accountOrTransaction);
       expect(report.mayEvict, isFalse);
     });
     expect(() => measureSelectiveCacheStorage(file, targetBytes: 0),

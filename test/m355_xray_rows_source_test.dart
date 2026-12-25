@@ -19,6 +19,7 @@
 library;
 
 import 'dart:io';
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:dental_clinic_flutter/app/providers.dart';
@@ -27,6 +28,9 @@ import 'package:dental_clinic_flutter/data/cloud/r2_client.dart'
 import 'package:dental_clinic_flutter/data/repositories/patients_repository.dart'
     show patientKeyFor;
 import 'package:dental_clinic_flutter/data/sync/feature_flags.dart' show syncFlags;
+import 'package:dental_clinic_flutter/data/sync/db_sync.dart' show setMetaValue;
+import 'package:dental_clinic_flutter/data/db/local_db.dart' show LocalDb, Row;
+import 'package:dental_clinic_flutter/data/repositories/repositories.dart' show Repositories;
 import 'package:dental_clinic_flutter/features/patients/profile_actions.dart'
     show deletePatientData;
 import 'package:dental_clinic_flutter/features/xrays/xray_gallery_keys.dart';
@@ -41,6 +45,24 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 
 import 'staff_test_session.dart' show staffAdminSession;
+import 'perf/m222_counting_db.dart' show CountingDb;
+
+class _GuardCountingDb extends CountingDb {
+  _GuardCountingDb(LocalDb inner) : super(inner);
+  int guardReads = 0;
+
+  @override
+  Row? queryFirst(String sql, [List<Object?> params = const []]) {
+    if (params.length == 1 && const {
+      'dental_deleted_xray_keys', 'dental_superseded_xray_keys',
+    }.contains(params.single)) {
+      guardReads++;
+      expect(isInTransaction, isTrue,
+          reason: 'read both deletion guards inside the same write transaction');
+    }
+    return super.queryFirst(sql, params);
+  }
+}
 
 Uint8List _png() => Uint8List.fromList(
   img.encodePng(img.Image(width: 8, height: 8)..clear(img.ColorRgb8(90, 60, 30))),
@@ -201,6 +223,60 @@ void main() {
       expect((r2.created, r2.named), (0, 0), reason: 'التكرارُ لا يكتب شيئاً');
       // (بصمةُ الدخول من صفوف الإعدادات النائمة — تحرسها m355c.)
       expect(kE, isNotEmpty);
+    });
+
+    test('legacy backfill reads bounded deletion guards once, preserves tombstones and rechecks next run',
+        () async {
+      final c = await boot();
+      addTearDown(c.dispose);
+      final inner = c.read(localDbProvider);
+      final db = _GuardCountingDb(inner);
+      final repos = Repositories(db);
+      final keys = List.generate(1200, (i) => 'synthetic/legacy-$i.jpg');
+      setMetaValue(inner, 'dental_deleted_xray_keys',
+          jsonEncode(keys.take(600).toList()));
+      setMetaValue(inner, 'dental_superseded_xray_keys',
+          jsonEncode(keys.skip(600).toList()));
+      const live = 'synthetic/retained.jpg';
+      const tombstone = 'synthetic/tombstone.jpg';
+      const missing = 'synthetic/new.jpg';
+      repos.xrays.addXray('Synthetic', live);
+      repos.xrays.addXray('Synthetic', tombstone);
+      repos.xrays.delete(tombstone);
+      var kicks = 0;
+      var kickInsideTransaction = false;
+      db.setSyncKicker(() {
+        kicks++;
+        kickInsideTransaction = kickInsideTransaction || db.isInTransaction;
+      });
+      final cfg = <String, Object?>{
+        'patientXrays': {'Synthetic': [...keys, live, tombstone, missing]},
+        'xrayMeta': {live: {'name': 'Retained'}, missing: {'name': 'New'}},
+      };
+      final first = backfillXrayRows(db: db, repos: repos, cfg: cfg);
+      expect(first, (created: 1, named: 1, skipped: 1201));
+      expect(db.guardReads, 2,
+          reason: '1203 keys must not re-read serialized guards per image');
+      expect(kicks, 1, reason: 'defer the sync kick until the transaction commits');
+      expect(kickInsideTransaction, isFalse);
+      expect(repos.xrays.getById(live)?['name'], 'Retained');
+      expect(repos.xrays.getById(missing)?['upload_status'], 'uploaded');
+      expect(repos.xrays.getById(tombstone), isNull);
+      expect(repos.xrays.getById(keys.first), isNull);
+      expect(repos.xrays.getById(keys.last), isNull);
+
+      // A later transaction must see a newly superseded key, not retain the
+      // previous snapshot across invocations.
+      const later = 'synthetic/later.jpg';
+      setMetaValue(inner, 'dental_superseded_xray_keys',
+          jsonEncode([...keys.skip(600), later]));
+      db.guardReads = 0;
+      final second = backfillXrayRows(db: db, repos: repos, cfg: {
+        'patientXrays': {'Synthetic': [later]},
+      });
+      expect(second, (created: 0, named: 0, skipped: 1));
+      expect(db.guardReads, 2);
+      expect(repos.xrays.getById(later), isNull);
     });
 
     test('فهرسُ file_key موجود', () async {

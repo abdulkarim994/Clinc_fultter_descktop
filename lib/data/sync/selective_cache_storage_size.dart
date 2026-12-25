@@ -16,6 +16,19 @@ enum CacheStoragePressureStatus {
   databaseAboveTarget,
 }
 
+/// Fixed diagnostic categories only: never an exception message, file name,
+/// patient identifier or database payload.
+enum CacheStorageUnknownReason {
+  accountOrTransaction,
+  databaseLayout,
+  mainPath,
+  pageMetadata,
+  mainFile,
+  optionalSidecar,
+  unstableSample,
+  readFailure,
+}
+
 /// Sampled file *lengths*, not filesystem allocated-block counts. WAL/SHM
 /// and rollback journal are included separately; logical page bytes and
 /// reusable freelist bytes are informative, never added to the file total.
@@ -43,6 +56,7 @@ class CacheStoragePressure {
   const CacheStoragePressure({
     required this.targetBytes,
     required this.database,
+    this.unknownReason,
   });
 
   final int targetBytes;
@@ -50,6 +64,7 @@ class CacheStoragePressure {
   /// Null means unmeasurable, not zero (memory-only DB, file access failure,
   /// concurrent change, stale account, or unsupported storage layout).
   final CacheDatabaseSize? database;
+  final CacheStorageUnknownReason? unknownReason;
 
   CacheStoragePressureStatus get status {
     final sample = database;
@@ -88,15 +103,16 @@ CacheStoragePressure measureSelectiveCacheStorage(
   int targetBytes = selectiveCacheTargetBytes,
 }) {
   if (targetBytes <= 0) throw ArgumentError.value(targetBytes, 'targetBytes');
-  CacheStoragePressure unknown() =>
-      CacheStoragePressure(targetBytes: targetBytes, database: null);
+  CacheStoragePressure unknown(CacheStorageUnknownReason reason) =>
+      CacheStoragePressure(targetBytes: targetBytes, database: null,
+          unknownReason: reason);
 
   final owner = db.getOwnerUid();
   final epoch = currentAccountEpoch;
   bool current() => owner != null && owner.isNotEmpty &&
       db.getOwnerUid() == owner && currentAccountEpoch == epoch &&
       !db.isInTransaction;
-  if (!current()) return unknown();
+  if (!current()) return unknown(CacheStorageUnknownReason.accountOrTransaction);
 
   try {
     // main is the already-open SQLCipher/SQLite file, not a reconstructed
@@ -106,12 +122,13 @@ CacheStoragePressure measureSelectiveCacheStorage(
     final main = databases.where((row) => row['name'] == 'main').toList();
     if (main.length != 1 ||
         databases.any((row) => row['name'] != 'main' &&
-            (row['name'] != 'temp' || row['file'] != ''))) {
-      return unknown();
+            (row['name'] != 'temp' ||
+                (row['file'] != '' && row['file'] != null)))) {
+      return unknown(CacheStorageUnknownReason.databaseLayout);
     }
     final path = main.single['file'];
     if (path is! String || path.isEmpty || path == ':memory:') {
-      return unknown();
+      return unknown(CacheStorageUnknownReason.mainPath);
     }
 
     _Pages? pages() {
@@ -119,7 +136,14 @@ CacheStoragePressure measureSelectiveCacheStorage(
         final result = db.queryFirst('PRAGMA $pragma');
         if (result == null || result.length != 1) return null;
         final value = result.values.single;
-        return value is int ? value : null;
+        if (value is int) return value;
+        // Some native adapters expose an exact integral numeric pragma as
+        // a double. Do not round fractional or invalid results.
+        if (value is num && value.isFinite && value >= 0 &&
+            value <= 0xffffffff && value == value.toInt()) {
+          return value.toInt();
+        }
+        return null;
       }
       final size = read('page_size');
       final count = read('page_count');
@@ -132,25 +156,40 @@ CacheStoragePressure measureSelectiveCacheStorage(
       return (size: size, count: count, free: free);
     }
 
+    CacheStorageUnknownReason fileFailure = CacheStorageUnknownReason.mainFile;
     _Lengths? lengths() {
       final mainBytes = _fileLength(path, mustExist: true);
+      if (mainBytes == null) {
+        fileFailure = CacheStorageUnknownReason.mainFile;
+        return null;
+      }
       final wal = _fileLength('$path-wal');
       final shm = _fileLength('$path-shm');
       final journal = _fileLength('$path-journal');
-      if (mainBytes == null || mainBytes <= 0 || wal == null || shm == null ||
-          journal == null) {
+      if (wal == null || shm == null || journal == null) {
+        fileFailure = CacheStorageUnknownReason.optionalSidecar;
+        return null;
+      }
+      // A newly opened file-backed database can still have all logical
+      // pages in the WAL before its first checkpoint. A stable empty main
+      // file is valid only with actual nonempty WAL bytes, not with no file.
+      if (mainBytes == 0 && wal == 0) {
+        fileFailure = CacheStorageUnknownReason.mainFile;
         return null;
       }
       return (main: mainBytes, wal: wal, shm: shm, journal: journal);
     }
 
     final beforePages = pages();
+    if (beforePages == null) return unknown(CacheStorageUnknownReason.pageMetadata);
     final beforeFiles = lengths();
+    if (beforeFiles == null) return unknown(fileFailure);
     final afterFiles = lengths();
+    if (afterFiles == null) return unknown(fileFailure);
     final afterPages = pages();
-    if (!current() || beforePages == null || beforeFiles == null ||
-        beforeFiles != afterFiles || beforePages != afterPages) {
-      return unknown();
+    if (afterPages == null) return unknown(CacheStorageUnknownReason.pageMetadata);
+    if (!current() || beforeFiles != afterFiles || beforePages != afterPages) {
+      return unknown(CacheStorageUnknownReason.unstableSample);
     }
     return CacheStoragePressure(
       targetBytes: targetBytes,
@@ -166,7 +205,7 @@ CacheStoragePressure measureSelectiveCacheStorage(
     );
   } catch (_) {
     // No exception/path logging for patient-storage diagnostics.
-    return unknown();
+    return unknown(CacheStorageUnknownReason.readFailure);
   }
 }
 
@@ -174,16 +213,27 @@ int? _fileLength(String path, {bool mustExist = false}) {
   try {
     final type = FileSystemEntity.typeSync(path, followLinks: false);
     // Do not follow a sidecar symlink, directory, socket or special file.
-    if (type != FileSystemEntityType.file &&
-        type != FileSystemEntityType.notFound) {
-      return null;
+    if (type == FileSystemEntityType.notFound) {
+      if (mustExist) return null;
+      // typeSync reports notFound for BOTH absence and lookup errors. Do
+      // not infer zero from that ambiguous result or platform errno. Ask
+      // the native path resolver for a typed absence. A resolved path means
+      // it changed between probes; a generic/access error stays unknown.
+      try {
+        File(path).resolveSymbolicLinksSync();
+        return null;
+      } on PathNotFoundException {
+        return 0;
+      } on FileSystemException {
+        return null;
+      }
     }
+    if (type != FileSystemEntityType.file) return null;
     final bytes = File(path).lengthSync();
     return bytes < 0 ? null : bytes;
-  } on FileSystemException catch (error) {
-    // ENOENT/ERROR_FILE_NOT_FOUND is the expected absent sidecar. Access
-    // denied, unsupported metadata and other I/O errors are UNKNOWN.
-    if (!mustExist && error.osError?.errorCode == 2) return 0;
+  } on FileSystemException {
+    // Even an optional sidecar that disappeared after being observed is an
+    // inconsistent sample, not proof it was absent throughout the probe.
     return null;
   }
 }
