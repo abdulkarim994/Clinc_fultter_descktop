@@ -184,6 +184,7 @@ class _CloudPatientProfileState extends ConsumerState<CloudPatientProfile> {
                 isScopeCurrent: () => isCurrent(),
                 financeAllowed: financeAllowed,
                 xraysAllowed: !membership.isClinicScoped,
+                reviewNotesAllowed: reviewNoteAllowed,
               )
             : null;
         if (reader == null) {

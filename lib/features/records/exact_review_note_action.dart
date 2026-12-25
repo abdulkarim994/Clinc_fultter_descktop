@@ -20,13 +20,14 @@ final exactReviewNotePreviewProvider=Provider<bool>((ref)=>
 class ExactReviewNoteAction extends ConsumerStatefulWidget {
   const ExactReviewNoteAction({super.key,required this.actor,required this.patient,
       required this.clinic,required this.recordId,required this.isScopeCurrent,
-      required this.onCommitted,this.coldRow});
+      required this.onCommitted,this.coldRow,this.canonicalNotes});
   final String actor,patient,clinic,recordId;
   final bool Function() isScopeCurrent;
   final void Function(ReviewNoteCommit) onCommitted;
   /// Absent for an active local row: consult one exact record only when the
   /// edit form opens. The actual server proof still waits until confirmation.
   final PatientVisitViewRow? coldRow;
+  final String? canonicalNotes;
   @override
   ConsumerState<ExactReviewNoteAction> createState()=>_ExactReviewNoteActionState();
 }
@@ -151,10 +152,18 @@ class _ExactReviewNoteActionState extends ConsumerState<ExactReviewNoteAction>{
         ]);
       }
     }
+    // Acknowledged notes remain visible after the overlay is removed, even
+    // offline. Opening the form still requires the same exact mutation proof.
+    final notes = widget.coldRow?.payload['notes'] ?? widget.canonicalNotes;
+    final noteText = notes is String && notes.isNotEmpty
+        ? Text(notes, key: ValueKey('pp-review-canonical-${widget.recordId}'),
+            maxLines: 4, overflow: TextOverflow.ellipsis)
+        : null;
     if(!_allowed()) {
-      return const SizedBox.shrink();
+      return noteText ?? const SizedBox.shrink();
     }
     return Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+      if (noteText != null) noteText,
       TextButton(key:ValueKey('pp-review-note-edit-${widget.recordId}'),
         onPressed:_request!=null||_opening||_draft!=null?null:()=>unawaited(_open()),
         child:Text(_request==null?'تعديل ملاحظة المراجعة':'جارٍ حفظ الملاحظة…')),

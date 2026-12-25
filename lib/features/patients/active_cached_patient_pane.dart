@@ -204,7 +204,8 @@ class _ActiveCachedPatientPaneState extends ConsumerState<ActiveCachedPatientPan
                     row.fields['service']==kReviewService)
                   ExactReviewNoteAction(key:ValueKey(('active-review-note',row.id)),
                     actor:_reader.ownerUid,patient:_reader.patientId,clinic:_reader.clinicId,
-                    recordId:row.id,isScopeCurrent:()=>mounted&&_reader.current,
+                    recordId:row.id,canonicalNotes:row.fields['review_note'] as String?,
+                    isScopeCurrent:()=>mounted&&_reader.current,
                     onCommitted:(_)=>_onAppended('review-note')),
                 if (_section == ActiveLocalSection.appointments && row.revision.dirty &&
                     widget.allowScopedAppend)

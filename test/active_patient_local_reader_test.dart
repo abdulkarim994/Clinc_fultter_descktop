@@ -32,6 +32,7 @@ void main() {
 
   ActivePatientLocalReader? open({
     bool financeAllowed = true, bool xraysAllowed = true,
+    bool reviewNotesAllowed = false,
     String? generation, String clinic = _clinic,
   }) => ActivePatientLocalReader.open(
     db: db, ownerUid: _owner, clinicId: clinic, patientId: _patient,
@@ -39,18 +40,19 @@ void main() {
         (cache.activity(clinicId: clinic, patientId: _patient)?['generation']
             as String? ?? 'missing'),
     isScopeCurrent: () => permitted, financeAllowed: financeAllowed,
-    xraysAllowed: xraysAllowed,
+    xraysAllowed: xraysAllowed, reviewNotesAllowed: reviewNotesAllowed,
   );
 
   void visit(String id, {
     String pid = _patient, String? clinic = _clinic,
     String owner = _owner, bool dirty = false,
+    String service = 'فحص', String notes = 'do-not-project',
   }) {
     final row = <String, Object?>{
       'id': id, 'patient_id': pid, 'patient_name': 'مريض اختباري',
       'clinic_id': clinic, 'clinic': clinic, 'owner_uid': owner,
-      'date': '2026-12-01', 'service': 'فحص',
-      'amount': 40, 'payment': 'cash', 'notes': 'do-not-project',
+      'date': '2026-12-01', 'service': service,
+      'amount': 40, 'payment': 'cash', 'notes': notes,
       'medicalDetails': {'secret': 'do-not-project'},
       if (!dirty) 'server_seq': 10,
       if (!dirty) '_hlc': '1700000000000:10:server',
@@ -88,6 +90,31 @@ void main() {
     // A read cannot extend retention or advance any pending server version.
     expect(cache.activity(clinicId: _clinic, patientId: _patient), activity);
     expect(repos.records.getById('pending')?['_dirty'], 1);
+  });
+
+  test('review note projection is opt-in, bounded and exact scoped', () {
+    visit('active', dirty: true);
+    visit('review', service: 'مراجعة', notes: 'synthetic confirmed note');
+    visit('long', service: 'مراجعة', notes: List.filled(2001, 'x').join());
+    visit('foreign', pid: 'other-patient', service: 'مراجعة', notes: 'foreign private');
+    visit('other-clinic', clinic: 'clinic-b', service: 'مراجعة', notes: 'foreign clinic');
+    final normal = open()!;
+    expect(normal.readPage(ActiveLocalSection.records)!.visibleRows
+      .every((row) => !row.fields.containsKey('review_note')), isTrue);
+    normal.close();
+    final allowed = open(reviewNotesAllowed: true)!;
+    final rows = {
+      for (final row in allowed.readPage(ActiveLocalSection.records)!.visibleRows)
+        row.id: row.fields,
+    };
+    expect(rows.keys.toSet(), {'active','review','long'});
+    expect(rows['active']!.containsKey('review_note'), isFalse);
+    expect(rows['review']!['review_note'], 'synthetic confirmed note');
+    expect(rows['long']!['review_note'], '${List.filled(2000, 'x').join()}…');
+    expect(rows['review']!.containsKey('data'), isFalse);
+    expect(rows['review']!.containsKey('medicalDetails'), isFalse);
+    permitted = false;
+    expect(allowed.readPage(ActiveLocalSection.records), isNull);
   });
 
   test('bounded exact pages isolate clinic, account and aliases', () {

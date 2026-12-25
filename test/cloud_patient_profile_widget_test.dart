@@ -24,6 +24,7 @@ import 'package:dental_clinic_flutter/data/sync/fake_server.dart';
 import 'package:dental_clinic_flutter/data/sync/transport.dart';
 import 'package:dental_clinic_flutter/features/patients/cloud_patient_profile.dart';
 import 'package:dental_clinic_flutter/features/appointments/appointments_tab.dart' show apptRevProvider;
+import 'package:dental_clinic_flutter/features/finance/finance_screen.dart' show financeRevProvider;
 import 'package:dental_clinic_flutter/features/patients/patient_profile_screen.dart';
 import 'package:dental_clinic_flutter/widgets/app_skeleton.dart';
 import 'package:dental_clinic_flutter/features/xrays/cold_exact_xray_action.dart';
@@ -212,6 +213,7 @@ class _AppointmentPreviewServer extends _PreviewServer
 
 class _ReviewNotePreviewServer extends _PreviewServer implements ExactReviewNoteTransport{
   int preflights=0,patches=0;
+  bool acknowledgePatch=false;
   final proof=Completer<ExactReviewNoteProof>();
   static const reviewPayload=<String,Object?>{
     'id':'r','patient_id':'p','name':'Synthetic Target','clinic_id':Phase3PatientFixture.clinic,
@@ -231,7 +233,10 @@ class _ReviewNotePreviewServer extends _PreviewServer implements ExactReviewNote
   @override
   Future<ExactReviewNoteAck> patchExactReviewNote(ExactReviewNoteIntent intent)async{
     patches++;
-    throw StateError('Widget acceptance only verifies local overlay');
+    if (acknowledgePatch) {
+      return const ExactReviewNoteAck(conflict:false,serverSeq:4);
+    }
+    throw StateError('Unexpected review patch');
   }
 }
 
@@ -882,6 +887,8 @@ void main({void Function(Map<String, Object?>)? onQaMetric}) {
     await _tapVisible(tester,find.byKey(const Key('pp-cloud-open-visits')));
     final edit=find.byKey(const ValueKey('pp-review-note-edit-r'));
     await _waitForWidget(tester,edit,server:server);
+    expect(find.byKey(const ValueKey('pp-review-canonical-r')),findsOneWidget);
+    expect(find.text('Synthetic old review note'),findsOneWidget);
     await _tapVisible(tester,edit);
     await _waitForWidget(tester,find.byKey(const Key('pp-review-note-text')));
     await tester.pumpAndSettle(const Duration(milliseconds:100),
@@ -930,6 +937,21 @@ void main({void Function(Map<String, Object?>)? onQaMetric}) {
     expect(server.preflights,1);expect(server.patches,0);expect(server.visits,1);
     expect(server.summaries,1);expect(server.sectionCalls,isEmpty);
     expect(fixture.repos.debts.getAll(),isEmpty);
+    // The same view shows canonical text after exact server acknowledgement,
+    // not only in the editor or in an unresolved overlay.
+    server.acknowledgePatch=true;
+    expect(await dispatchOneReviewNote(sync), ReviewNoteDispatchState.applied);
+    final container=ProviderScope.containerOf(tester.element(
+      find.byKey(const Key('pp-active-cached-pane'))),listen:false);
+    container.read(financeRevProvider.notifier).state++;
+    await tester.pumpAndSettle(const Duration(milliseconds:100),
+      EnginePhase.sendSemanticsUpdate,const Duration(seconds:5));
+    expect(find.byKey(const ValueKey('pp-review-overlay-r')),findsNothing);
+    expect(find.byKey(const ValueKey('pp-review-canonical-r')),findsOneWidget);
+    expect(find.text('Synthetic new review note'),findsOneWidget);
+    expect(fixture.repos.records.getById('r')!['notes'],'Synthetic new review note');
+    expect(fixture.repos.records.getById('r')!['amount'],0);
+    expect(server.patches,1);expect(server.visits,1);
     server.assertScopes();
     await tester.pumpWidget(const SizedBox.shrink());expect(tester.takeException(),isNull);
   });

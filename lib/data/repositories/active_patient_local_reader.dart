@@ -3,6 +3,7 @@
 /// neither an edit repository nor an authorization/completeness proof.
 library;
 
+import '../../core/locked_services.dart' show kReviewService;
 import '../db/local_db.dart';
 import '../sync/account_epoch.dart';
 import '../sync/independent_runtime_fence.dart';
@@ -85,12 +86,13 @@ class ActivePatientLocalReader {
     required this.isScopeCurrent,
     required this.financeAllowed,
     required this.xraysAllowed,
+    required this.reviewNotesAllowed,
   });
 
   final LocalDb db;
   final String ownerUid, clinicId, patientId, generation;
   final bool Function() isScopeCurrent;
-  final bool financeAllowed, xraysAllowed;
+  final bool financeAllowed, xraysAllowed, reviewNotesAllowed;
   final int _accountEpoch = currentAccountEpoch;
   bool _closed = false;
   IndependentActivityToken? _activity;
@@ -112,6 +114,7 @@ class ActivePatientLocalReader {
     required bool Function() isScopeCurrent,
     required bool financeAllowed,
     required bool xraysAllowed,
+    bool reviewNotesAllowed = false,
   }) {
     if ([ownerUid, clinicId, patientId, generation].any(
         (part) => part.isEmpty || part.trim() != part)) {
@@ -121,6 +124,7 @@ class ActivePatientLocalReader {
       db, ownerUid: ownerUid, clinicId: clinicId, patientId: patientId,
       generation: generation, isScopeCurrent: isScopeCurrent,
       financeAllowed: financeAllowed, xraysAllowed: xraysAllowed,
+      reviewNotesAllowed: reviewNotesAllowed,
     );
     if(!reader.current) return null;
     reader._activity=IndependentMaintenanceRuntime.of(db).beginActivity();
@@ -243,8 +247,22 @@ class ActivePatientLocalReader {
     // Pin the existing phase-4.1 patient-link index: even without fresh
     // SQLite statistics the query cannot scan another patient's history.
     // A missing migration/index fails closed (null), with no scan fallback.
-    final projection = columns.map((column) =>
-        'CASE WHEN _deleted = 0 THEN $column END AS $column').join(', ');
+    // Only the separately authorized review-note preview adds one bounded
+    // text projection to the existing exact page; never return the data blob.
+    final reviewNotes = section == ActiveLocalSection.records && reviewNotesAllowed;
+    final projection = [
+      ...columns.map((column) =>
+        'CASE WHEN _deleted = 0 THEN $column END AS $column'),
+      if (reviewNotes) r'''
+        CASE WHEN _deleted = 0 AND service = ? AND json_valid(data) THEN
+          CASE WHEN json_type(data, '$.notes') = 'text' THEN
+            CASE WHEN length(json_extract(data, '$.notes')) > 2000 THEN
+              substr(json_extract(data, '$.notes'), 1, 2000) || '…'
+            ELSE json_extract(data, '$.notes') END
+          END
+        END AS review_note
+      ''',
+    ].join(', ');
     try {
       final rows = db.query('''
         SELECT id, _dirty, _deleted, server_seq, _hlc, $projection
@@ -254,13 +272,15 @@ class ActivePatientLocalReader {
           ${cursor == null ? '' : 'AND id > ?'}
         ORDER BY id LIMIT ?
       ''', [
+        if (reviewNotes) kReviewService,
         patientId, ownerUid, clinicId, ..._scopeArgs,
         if (cursor != null) cursor.afterId,
         limit,
       ]);
       if (!current) return null;
       return ActiveLocalPage(
-        [for (final row in rows) _project(row, columns)],
+        [for (final row in rows) _project(row,
+          [...columns, if (reviewNotes) 'review_note'])],
         rows.length == limit
             ? ActiveLocalCursor._(this, section, rows.last['id'] as String)
             : null,
