@@ -98,12 +98,16 @@ class ReviewNoteOutbox {
 }
 bool exactReviewRowMatches(Row? raw,ExactReviewNoteIntent r,{required bool applied,int? serverSeq}){
   if(raw==null||raw['owner_uid']!=r.actor||raw['clinic_id']!=r.clinic||
-      raw['patient_id']!=r.patient||raw['_deleted']!=0||raw['_dirty']!=0)return false;
+      raw['patient_id']!=r.patient||raw['_deleted']!=0||raw['_dirty']!=0) {
+    return false;
+  }
   final row=parseRowDataInPlace(Map<String,Object?>.from(raw));
   if(row['id']!=r.record||row['owner_uid']!=r.actor||row['clinic_id']!=r.clinic||
       row['patient_id']!=r.patient||
       (row['clinic']!=null&&row['clinic']!=''&&row['clinic']!=r.clinic)||
-      !isExactEditableReview(row))return false;
+      !isExactEditableReview(row)) {
+    return false;
+  }
   final notes='${row['notes']??''}';
   if(applied){
     final seq=raw['server_seq'];
@@ -184,7 +188,9 @@ Future<ReviewNoteDispatchState?> dispatchOneReviewNote(SyncContext ctx)async{
   // revision. Park the original overlay on a mismatch; it stays recoverable.
   final after=_row(db,'records',r.record);
   if(!exactReviewRowMatches(after,r,applied:false)&&
-      !exactReviewRowMatches(after,r,applied:true,serverSeq:seq))return block();
+      !exactReviewRowMatches(after,r,applied:true,serverSeq:seq)) {
+    return block();
+  }
   try{
     db.transaction((){
       if(!stillSame()) {
@@ -210,7 +216,9 @@ Future<ReviewNoteDispatchState?> dispatchOneReviewNote(SyncContext ctx)async{
       }
       final data=jsonDecode('${saved['value']}');
       if(data is! Map||data['state']!='pending'||data['record']!=r.record||
-          data['new_digest']!=reviewTextDigest(r.notes))throw StateError('Review receipt mismatch');
+          data['new_digest']!=reviewTextDigest(r.notes)) {
+        throw StateError('Review receipt mismatch');
+      }
       db.execute('UPDATE sync_meta SET value=? WHERE key=? AND user_id=?',
         [jsonEncode({...data,'state':'applied','server_seq':seq}),receipt,owner]);
       db.execute('DELETE FROM sync_meta WHERE key=? AND user_id=?',[key,owner]);

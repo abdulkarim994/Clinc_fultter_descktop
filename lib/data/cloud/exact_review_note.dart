@@ -24,7 +24,9 @@ class ExactReviewNoteProof {
   }){
     Never malformed()=>throw const FormatException('Invalid exact review proof');
     if(raw is! Map || raw['protocol']!=1 || raw['actor']!=actor ||
-        raw['tenant']!=actor || raw['record'] is! Map)malformed();
+        raw['tenant']!=actor || raw['record'] is! Map) {
+      malformed();
+    }
     final registry=PatientAppointmentRegistryProof.decode({
       'version':1,'actor':actor,'tenant':actor,'scope':'exact_owner_registry',
       'registry':raw['registry'],
@@ -41,7 +43,9 @@ class ExactReviewNoteProof {
     bool optional(String key,String expected)=>map[key]==null||map[key]==''||map[key]==expected;
     if(map['patient_id']!=patient || !optional('id',recordId) ||
         !optional('clinic',clinic)||!optional('clinic_id',clinic)||
-        !optional('owner_uid',actor)||!isExactEditableReview(map))malformed();
+        !optional('owner_uid',actor)||!isExactEditableReview(map)) {
+      malformed();
+    }
     return ExactReviewNoteProof(registry,PullRow(entity:'records',id:recordId,
       clinicId:clinic,payload:Map.unmodifiable(map),hlc:hlc,origin:origin as String?,
       deleted:false,serverSeq:seq,txid:txid));

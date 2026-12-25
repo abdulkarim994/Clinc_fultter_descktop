@@ -915,6 +915,11 @@ void main({void Function(Map<String, Object?>)? onQaMetric}) {
     },actor:Phase3PatientFixture.owner,patient:'p',clinic:Phase3PatientFixture.clinic,recordId:'r'));
     await _waitForWidget(tester,find.byKey(const Key('pp-active-cached-pane')),server:server);
     await _waitForWidget(tester,find.byKey(const ValueKey('pp-review-overlay-r')),server:server);
+    // The dismissed dialog can still contain its EditableText during the
+    // reverse animation, even though the active pane has already appeared.
+    await tester.pumpAndSettle(const Duration(milliseconds:100),
+      EnginePhase.sendSemanticsUpdate,const Duration(seconds:5));
+    expect(find.byKey(const Key('pp-review-note-text')),findsNothing);
     expect(find.text('Synthetic new review note'),findsOneWidget);
     expect(find.byKey(const Key('pp-review-note-committed')),findsOneWidget);
     final record=fixture.repos.records.getById('r')!;

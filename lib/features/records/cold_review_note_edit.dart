@@ -90,7 +90,9 @@ Future<ReviewNoteCommit> submitExactReviewNoteEdit({
       newHlc:context.tick(),origin:context.deviceId,oldDigest:reviewTextDigest(draft.oldNotes),
       notes:draft.newNotes);
     if(!exactReviewRowMatches(record,operation,applied:false)||
-        operation.newHlc==operation.expectedHlc)throw StateError('Local review mismatch');
+        operation.newHlc==operation.expectedHlc) {
+      throw StateError('Local review mismatch');
+    }
     outbox.stage(draft,operation);
     ActivePatientCache(db).recordMutation(clinicId:draft.clinic,patientId:draft.patient,
       atMs:DateTime.now().millisecondsSinceEpoch);
@@ -101,7 +103,9 @@ Future<ReviewNoteCommit> submitExactReviewNoteEdit({
     recordAudit(db,action:'review.note.edit',entity:'records',entityId:draft.record,
       detail:{'length':draft.newNotes.length});
     if(audits()!=before+1||!ActivePatientCache(db).isActive(
-       clinicId:draft.clinic,patientId:draft.patient))throw StateError('Review edit evidence missing');
+       clinicId:draft.clinic,patientId:draft.patient)) {
+      throw StateError('Review edit evidence missing');
+    }
     requireCurrent();
     db.kickSync();
     return ReviewNoteCommit(draft.record,alreadySaved:false);

@@ -11,7 +11,9 @@ bool hasUnresolvedReviewNotes(LocalDb db){
   try{
     for(final table in const ['sync_meta','metadata']){
       if(db.queryFirst('SELECT 1 FROM $table WHERE key LIKE ? OR key LIKE ? LIMIT 1',
-          ['$reviewNotePendingPrefix%','$reviewNoteBlockedPrefix%'])!=null)return true;
+          ['$reviewNotePendingPrefix%','$reviewNoteBlockedPrefix%'])!=null) {
+        return true;
+      }
     }
     return false;
   }catch(_){return true;}
@@ -25,7 +27,9 @@ Set<String>? protectedReviewNoteRecords(LocalDb db){
         for(final row in db.query('SELECT key FROM $table WHERE key LIKE ?',['$prefix%'])){
           final raw=jsonDecode((row['key'] as String).substring(prefix.length));
           if(raw is! List||raw.length!=2||raw[0] is! String||raw[1] is! String||
-             (raw[0] as String).isEmpty||(raw[1] as String).isEmpty)return null;
+             (raw[0] as String).isEmpty||(raw[1] as String).isEmpty) {
+            return null;
+          }
           ids.add(raw[1] as String);
         }
       }
