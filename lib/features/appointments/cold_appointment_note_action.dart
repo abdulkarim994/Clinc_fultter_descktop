@@ -80,7 +80,9 @@ class _ColdAppointmentNoteActionState extends ConsumerState<ColdAppointmentNoteA
       );
       if(entered==null || !mounted || !_allowed() ||
           shown.id!=widget.row.id || shown.txid!=widget.row.txid ||
-          entered.trim()==old.trim())return;
+          entered.trim()==old.trim()) {
+        return;
+      }
       _draft=ColdAppointmentNoteEdit(
         mutationId:genId(),actorId:widget.actorId,patientId:widget.patientId,
         clinicId:widget.clinicId,appointmentId:shown.id,displayedTxid:shown.txid,

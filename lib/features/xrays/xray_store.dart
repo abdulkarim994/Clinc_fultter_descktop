@@ -15,6 +15,7 @@ import 'dart:typed_data';
 
 // م217 — `compute` لتشغيل ضغط الصور في عزلة (خارج خيط الواجهة).
 import 'package:flutter/foundation.dart' show compute;
+import 'package:crypto/crypto.dart' show sha256;
 import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as p;
 
@@ -239,11 +240,13 @@ class XrayCompressed {
     required this.full,
     required this.thumb,
     required this.thumbDataUrl,
+    required this.checksum,
   });
 
   final Uint8List full;
   final Uint8List thumb;
   final String thumbDataUrl;
+  final String checksum;
 }
 
 const int kXrayThumbMaxDim = 240;
@@ -330,6 +333,7 @@ XrayCompressed compressXray(Uint8List bytes) {
     full: fullBytes,
     thumb: thumbBytes,
     thumbDataUrl: 'data:image/jpeg;base64,${base64Encode(thumbBytes)}',
+    checksum: sha256.convert(fullBytes).toString(),
   );
 }
 
@@ -492,6 +496,7 @@ class XrayStore {
       phone: phone,
       // م197 — حجمُ ما كُتب فعلاً بعد الضغط (لا حجم الأصل) — هو ما يُرفع.
       bytes: fullBytes.length,
+      checksum: out.checksum,
       name: xrayDisplayName(fileName), // م355/أ
     );
     return XrayIngestResult(
@@ -540,6 +545,7 @@ class XrayStore {
       clinic: clinic,
       phone: phone,
       bytes: out.full.length,
+      checksum: out.checksum,
       name: xrayDisplayName(fileName), // م355/أ
     );
     return XrayIngestResult(

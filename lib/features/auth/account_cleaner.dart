@@ -272,7 +272,9 @@ PendingCounts _count(LocalDb db, bool Function(Row row) include) {
     'SELECT key,user_id FROM sync_meta WHERE key LIKE ?', ['$appointmentCasPrefix%'],
   )) {
     if (!include({'owner_uid':marker['user_id']}) ||
-        countedCas.contains(marker['key'])) continue;
+        countedCas.contains(marker['key'])) {
+      continue;
+    }
     quarantined++;
   }
   var uploads = 0;

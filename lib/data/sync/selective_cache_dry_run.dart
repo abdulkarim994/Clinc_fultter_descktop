@@ -14,6 +14,7 @@ import '../db/local_db.dart';
 import 'account_epoch.dart';
 import 'selective_cache_policy.dart';
 import 'selective_cache_proof.dart';
+import 'selective_cache_storage_size.dart';
 
 typedef ActiveCacheScope = ({String clinic, String patient, String generation});
 typedef CacheProofReader = Future<List<CacheRowRevision>?> Function({
@@ -84,6 +85,11 @@ class SelectiveCacheDryRun {
 
   int overTarget(int measuredBytes) =>
       selectiveCacheBytesOverTarget(measuredBytes, targetBytes: targetBytes);
+
+  /// Actual sampled database-family pressure, not JSON bytes or a cleanup
+  /// authorization. No active-cache-only byte allocation is currently proven.
+  CacheStoragePressure measureStoragePressure() =>
+      measureSelectiveCacheStorage(db, targetBytes: targetBytes);
 
   /// Bounded candidate sweep, oldest mutation first. Viewing does not extend
   /// age. This diagnostic reads only the first bounded candidate set; an

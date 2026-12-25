@@ -220,7 +220,9 @@ Future<PushResult?> _pushAppointmentCas(
       continue;
     }
     if (request.ownerUid != owner ||
-        key != appointmentCasKey(owner, request.appointmentId)) continue;
+        key != appointmentCasKey(owner, request.appointmentId)) {
+      continue;
+    }
     final rowKey = _keyOf('appointments', request.appointmentId);
     if (quarantined.contains(rowKey)) continue;
     final local = getRowRaw(ctx.db, 'appointments', request.appointmentId);

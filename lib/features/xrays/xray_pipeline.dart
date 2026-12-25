@@ -278,8 +278,25 @@ class XrayPipeline {
       return true;
     }
 
-    final bytes = store.fileBytes(id) ?? store.thumbnailBytes(id);
-    if (bytes == null) return false; // لا بايتات محلية — يبقى معلقاً
+    // A preview exists independently from the original (especially on a new
+    // device or after an interrupted restart). Never upload that preview as
+    // the full-resolution X-ray. Keep the pending row, thumbnail and any
+    // upload reservation intact when the original is absent or damaged.
+    final bytes = store.fileBytes(id);
+    if (bytes == null || bytes.isEmpty) return false;
+    final expectedSize = num.tryParse('${current['bytes'] ?? ''}');
+    if (expectedSize != null && expectedSize.isFinite &&
+        expectedSize > 0 && expectedSize != bytes.length) {
+      return false;
+    }
+    final expectedChecksum = '${current['checksum'] ?? ''}'.trim().toLowerCase();
+    final checksum = _sha256Hex(bytes);
+    // Older pending rows have no hash/length. A real local full file still
+    // follows their legacy path; only known integrity evidence may block it.
+    if (RegExp(r'^[0-9a-f]{64}$').hasMatch(expectedChecksum) &&
+        expectedChecksum != checksum) {
+      return false;
+    }
 
     final patient = '${current['patient_name'] ?? ''}';
 
@@ -374,7 +391,6 @@ class XrayPipeline {
       }
     }
 
-    final checksum = _sha256Hex(bytes);
     if (storageKey != id) {
       // بايتات ومصغرة (.thumb.jpg) وصف تحت المفتاح الفعلي.
       store.writeFileBytes(storageKey, bytes);

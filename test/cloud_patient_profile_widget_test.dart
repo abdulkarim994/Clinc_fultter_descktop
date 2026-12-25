@@ -217,9 +217,12 @@ class _AppointmentNotePreviewServer extends _AppointmentPreviewServer
     final scope=(patientId,tenantId,clinicId,after,limit);
     sectionScopes.add(scope);
     validateScope(scope==_expectedPageScope && section==PatientViewSection.appointments);
-    return PatientVisitViewPage(rows:const [
-      PatientVisitViewRow(id:'a',txid:4,deleted:false,payload:payload),
-      PatientVisitViewRow(id:'timed',txid:5,deleted:false,payload:{...payload,'time':'09:00'}),
+    final timedPayload = Map<String, Object?>.of(payload)
+      ..['id'] = 'timed'
+      ..['time'] = '09:00';
+    return PatientVisitViewPage(rows:[
+      const PatientVisitViewRow(id:'a',txid:4,deleted:false,payload:payload),
+      PatientVisitViewRow(id:'timed',txid:5,deleted:false,payload:timedPayload),
     ],next:null,hasUnlinkedNameMatches:false);
   }
   @override

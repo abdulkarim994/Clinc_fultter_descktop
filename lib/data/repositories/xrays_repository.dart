@@ -203,6 +203,7 @@ class XraysRepository extends BaseRepository {
     String patientId = '',
     Object? phone,
     int? bytes,
+    String? checksum,
     // م355/أ — اسمُ العرض (اسمُ الملف بلا لاحقة) يسكن الصفَّ أيضاً.
     String name = '',
   }) {
@@ -222,6 +223,8 @@ class XraysRepository extends BaseRepository {
       // `data` فيسافر مع الحِمل، والخادم يجمع الصفوف بدل الوثوق بتقرير
       // آخرِ جهاز.
       if (bytes != null && bytes > 0) 'bytes': bytes,
+      // SHA-256 of the stored full-resolution payload (not the preview).
+      if (checksum != null && checksum.isNotEmpty) 'checksum': checksum,
       if (name.trim().isNotEmpty) 'name': name.trim(),
     };
     upsertLocal(xray);
