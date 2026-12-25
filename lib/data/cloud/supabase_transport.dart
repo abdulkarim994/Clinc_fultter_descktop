@@ -1097,7 +1097,7 @@ class SupabaseTransport
       // Only a definitive missing RPC means an older compatible server.
       // Network/auth errors and malformed replies must not choose full sync.
       if (!isMissingRpcFunction(error)) rethrow;
-      return SelectiveServerCapability(ownerUid: ownerUid, supported: false);
+      return SelectiveServerCapability(ownerUid: ownerUid, supported: false,serverVerified:false);
     }
     if (data is! Map || data['protocol'] != 1 ||
         data['actor'] != ownerUid || data['supported'] is! bool) {

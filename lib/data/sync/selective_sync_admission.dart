@@ -15,9 +15,13 @@ class SelectiveServerCapability {
   const SelectiveServerCapability({
     required this.ownerUid,
     required this.supported,
+    this.serverVerified = true,
   });
   final String ownerUid;
   final bool supported;
+  /// A synthesized compatibility response from a missing RPC is not a
+  /// verified policy denial, or a diagnostic capability proof.
+  final bool serverVerified;
 }
 
 abstract interface class SelectiveSyncCapabilityTransport {
@@ -113,7 +117,8 @@ Future<SelectiveSyncMode> negotiateSelectiveSync({
     }
     final response = await transport.selectiveSyncCapability(ownerUid)
         .timeout(timeout);
-    if (!current() || response.ownerUid != ownerUid) {
+    if (!current() || response.ownerUid != ownerUid ||
+        (response.supported && !response.serverVerified)) {
       return SelectiveSyncMode.blocked;
     }
     if (!response.supported) {

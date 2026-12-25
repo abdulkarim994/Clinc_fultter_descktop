@@ -15,10 +15,12 @@ class ClinicStabilizationBuildFlags {
     this.clinicalNotes = false,
     this.exactXray = false,
     this.independentAppointments = false,
+    this.multiClinicStartupDiagnostic = false,
     this.unnegotiatedSparseFixture = false,
   }) : _matchedPreview = false;
 
-  const ClinicStabilizationBuildFlags._active(this.previewOwnerUid,this.previewOwnerUidSha256)
+  const ClinicStabilizationBuildFlags._active(this.previewOwnerUid,this.previewOwnerUidSha256,
+      this.multiClinicStartupDiagnostic)
       : preview = true, _matchedPreview = true,
         exactProfile = false, clinicalNotes = false, exactXray = false,
         independentAppointments = false, unnegotiatedSparseFixture = false;
@@ -26,7 +28,7 @@ class ClinicStabilizationBuildFlags {
   final String previewOwnerUid, previewOwnerUidSha256;
   final bool _matchedPreview;
   final bool preview, exactProfile, clinicalNotes, exactXray;
-  final bool independentAppointments, unnegotiatedSparseFixture;
+  final bool independentAppointments, unnegotiatedSparseFixture, multiClinicStartupDiagnostic;
 
   /// Exactly one selector is allowed. In particular an invalid digest cannot
   /// fall back to a supplied plaintext UID, and whitespace is never normalized.
@@ -50,12 +52,17 @@ class ClinicStabilizationBuildFlags {
           : sha256.convert(utf8.encode(uid)).toString() == previewOwnerUidSha256;
       if (matched) {
         // In digest mode the effective flag does not retain the plaintext UID.
-        return ClinicStabilizationBuildFlags._active(previewOwnerUid,previewOwnerUidSha256);
+        return ClinicStabilizationBuildFlags._active(previewOwnerUid,previewOwnerUidSha256,
+            multiClinicStartupDiagnostic);
       }
     }
     return ClinicStabilizationBuildFlags(preview:true,previewOwnerUid:previewOwnerUid,
-        previewOwnerUidSha256:previewOwnerUidSha256);
+        previewOwnerUidSha256:previewOwnerUidSha256,
+        multiClinicStartupDiagnostic:multiClinicStartupDiagnostic);
   }
+
+  /// Diagnostic mode never grants admission or enters a normal app shell.
+  bool get multiClinicStartupDiagnosticRequested => _matchedPreview && multiClinicStartupDiagnostic;
 
   bool get exactProfileRequested => _matchedPreview || (!preview && exactProfile);
   bool get clinicalNotesRequested => _matchedPreview || (!preview && clinicalNotes);
@@ -83,5 +90,6 @@ const clinicStabilizationBuildFlags = ClinicStabilizationBuildFlags(
   clinicalNotes: bool.fromEnvironment('PATIENT_EXACT_CLINICAL_NOTE_PREVIEW'),
   exactXray: bool.fromEnvironment('PATIENT_EXACT_XRAY_PREVIEW'),
   independentAppointments: bool.fromEnvironment('CLINIC_EXPERIMENTAL_INDEPENDENT_APPOINTMENT_CACHE'),
+  multiClinicStartupDiagnostic: bool.fromEnvironment('CLINIC_STABILIZATION_MULTI_CLINIC_STARTUP_DIAGNOSTIC'),
   unnegotiatedSparseFixture: bool.fromEnvironment('CLINIC_EXPERIMENTAL_SPARSE_SYNC'),
 );

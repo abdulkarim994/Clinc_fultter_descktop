@@ -23,7 +23,8 @@ import 'xray_store.dart' show maxXrayFileSizeMb;
 /// Separate developer-only opt-in until the conditional worker protocol and
 /// actual mobile/desktop acceptance are verified. No manual patient mode toggle.
 final exactXrayAppendPreviewProvider = Provider<bool>((ref) =>
-    ref.watch(clinicStabilizationRuntimeFlagsProvider).exactXrayRequested);
+    !ref.watch(multiClinicStartupDiagnosticProvider) &&
+        ref.watch(clinicStabilizationRuntimeFlagsProvider).exactXrayRequested);
 
 typedef ExactXrayPick = Future<(String, Uint8List)?> Function();
 

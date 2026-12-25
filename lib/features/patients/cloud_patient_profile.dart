@@ -68,6 +68,12 @@ class _CloudPatientProfileState extends ConsumerState<CloudPatientProfile> {
 
   @override
   Widget build(BuildContext context) {
+    if (ref.watch(multiClinicStartupDiagnosticProvider)) {
+      return Scaffold(
+        appBar:AppBar(title:const Text('ملف المريض')),
+        body:const Center(child:Text('الملف غير متاح أثناء تشخيص الإقلاع للقراءة فقط.')),
+      );
+    }
     final patientId = widget.patientId;
     final clinicId = widget.clinicId;
     final preview = ref.watch(patientExactReadOnlyPreviewProvider);

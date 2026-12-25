@@ -40,6 +40,7 @@ import '../../data/sync/account_epoch.dart' show currentAccountEpoch;
 import '../../data/sync/recovery_reset.dart' show resetSyncReadPositions;
 import '../../data/sync/sparse_sync.dart' show resetSparseReadPositions;
 import '../../data/sync/selective_sync_admission.dart';
+import '../../data/sync/multiclinic_startup_diagnostic.dart';
 import 'account_cleaner.dart' show countAccountPending;
 import '../../data/sync/engine.dart' show SyncEngine, EngineStatus, CycleResult;
 import '../../data/sync/db_sync.dart' show getMetaValue;
@@ -158,6 +159,7 @@ enum _GateState {
   // وإظهارُ المعالج على حسابٍ مهيَّأ يجعل المستخدم يكتب عياداته من جديد
   // فتُستبدَل قائمةُ الحساب الحقيقية بما كتبه (بلاغ المالك).
   verifying,
+  selectiveDiagnostic,
   activation,
   clinicsPick, // م192/ب — اختيار العيادات النشطة إلزامياً بعد تخفيض الخطة
   // م273/و-3 — نسخةٌ أقدمُ من الحدِّ الأدنى المُلزَم: **حجبٌ لا تنبيه**.
@@ -304,6 +306,7 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
 
   // م199 — حالة شاشة «التحقق/الاستعادة».
   String _verifyError = '';
+  MultiClinicStartupDiagnosticResult? _multiClinicDiagnostic;
   // A failed or incomplete restore is not evidence of readiness. Show a
   // real retry instead of restarting security probes and pulling three
   // consecutive budgets without any user action.
@@ -357,8 +360,9 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
     // تجعل العودة من الخلفية تركل مزامنة فورية (انظر أدناه).
     WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
       _decide();
-      _attachLicenseWatch();
+      if (!ref.read(multiClinicStartupDiagnosticProvider)) _attachLicenseWatch();
     });
   }
 
@@ -368,6 +372,7 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed && mounted) {
+      if (ref.read(multiClinicStartupDiagnosticProvider)) return;
       kickPresenceSync(ref);
       // م135 — إعادة التحقق من الترخيص عند العودة: حظرٌ/تجميدٌ من اللوحة
       // أو انتهاءُ صلاحيةٍ يُغلق الوصول عند «التحقق التالي» (مطلب المالك).
@@ -652,6 +657,23 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
     final initial = _r;
     final revision = _decisionRevision;
     final epoch = currentAccountEpoch;
+    if (ref.read(multiClinicStartupDiagnosticProvider)) {
+      bool current()=>mounted && revision==_decisionRevision &&
+          currentAccountEpoch==epoch && _r.uid==initial.uid &&
+          identical(_r.db,initial.db) && initial.db.getOwnerUid()==initial.uid &&
+          ref.read(multiClinicStartupDiagnosticProvider);
+      setState(() {
+        _state=_GateState.selectiveDiagnostic;
+        _multiClinicDiagnostic=null;
+      });
+      // Run only the dedicated read-only probe. No _StartupAttempt, engine,
+      // account admission marker, setup mutation or global fallback.
+      final result=await runMultiClinicStartupDiagnostic(ownerUid:initial.uid,
+          transport:ref.read(transportProvider),
+          membership:ref.read(membershipTransportProvider),isCurrent:current);
+      if(current())setState(()=>_multiClinicDiagnostic=result);
+      return;
+    }
     final mode = ref.read(selectiveSyncModeProvider);
     final negotiatedSparse = mode == SelectiveSyncMode.sparse &&
         ref.read(selectiveSessionAdmissionProvider)?.mode == SelectiveSyncMode.sparse;
@@ -2636,7 +2658,8 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
   Widget build(BuildContext context) {
     // م79 — قفل الخمول يلفّ الصدفة: الشجرة تحت الغطاء تبقى حيّة
     // فلا يُفقد عمل غير محفوظ عند القفل.
-    if (_state == _GateState.done) {
+    final diagnostic=ref.watch(multiClinicStartupDiagnosticProvider);
+    if (_state == _GateState.done && !diagnostic) {
       // م-عزل — قفلُ حساب العيادة (انتهاء العقد/الإيقاف) داخل قفل الخمول:
       // يحجب الصدفة ويُبقي حالتها حيّة، هاتفاً وسطح مكتب.
       return const IdleLockScope(
@@ -2692,7 +2715,7 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
                   vertical: 24,
                   horizontal: 16,
                 ),
-                child: switch (_state) {
+                child: diagnostic ? _multiClinicDiagnosticCard() : switch (_state) {
                   _GateState.mustUpdate => _mustUpdateCard(),
                   _GateState.activation => _activationCard(),
                   _GateState.clinicsPick => _clinicsPickCard(),
@@ -2705,6 +2728,7 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
                     _ => _setupCard(),
                   },
                   _GateState.verifying => _verifyCard(),
+                  _GateState.selectiveDiagnostic => _spinnerCard('يرجى الانتظار قليلاً...'),
                   _GateState.welcome => _welcomeCard(),
                   _GateState.preparing => _spinnerCard(
                     'يرجى الانتظار قليلاً...',
@@ -3431,6 +3455,44 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
         ' · عيادات $clinics'
         ' · علم ${isSetupFlagSet(r.db, r.uid) ? '✓' : '—'}'
         ' · خطوة $step';
+  }
+
+  Widget _multiClinicDiagnosticCard() {
+    final result=_multiClinicDiagnostic;
+    final description=switch(result?.status) {
+      null=>'جارٍ فحص إعدادات الحساب المحدودة فقط…',
+      MultiClinicStartupDiagnosticStatus.verifiedControlPolicyDenied=>
+          'تطابقت إعدادات التحكم للعيادات المتعددة. عقد المزامنة الحالي لا يسمح بهذا الحساب؛ لم يُفتح التطبيق.',
+      MultiClinicStartupDiagnosticStatus.unexpectedPolicySupport=>
+          'ردّ قبول غير متوقع لعقد العيادة الواحدة. لم يُفتح التطبيق.',
+      MultiClinicStartupDiagnosticStatus.notMultiClinic=>'الحساب ليس متعدد العيادات.',
+      MultiClinicStartupDiagnosticStatus.ownerPermissionDenied=>'لم تُثبت صلاحية مالك الحساب الحالية.',
+      MultiClinicStartupDiagnosticStatus.capabilityUnavailable=>'عقد الخادم غير متاح أو لم يُتحقق من هويته.',
+      MultiClinicStartupDiagnosticStatus.configurationIncomplete=>'لم تتطابق تهيئة الحساب مع شروط الاختبار.',
+      MultiClinicStartupDiagnosticStatus.controlUnsupported=>'الخادم لا يدعم إعدادات التحكم لهذا الحساب.',
+      MultiClinicStartupDiagnosticStatus.incompleteControl=>'تعذر إثبات اكتمال إعدادات التحكم في الحد المحدود.',
+      MultiClinicStartupDiagnosticStatus.invalidResponse=>'رد غير مطابق لعقد التشخيص.',
+      MultiClinicStartupDiagnosticStatus.interrupted=>'انتهت صلاحية جلسة الفحص.',
+      MultiClinicStartupDiagnosticStatus.requestFailed=>'تعذر إكمال طلب القراءة المحدود.',
+    };
+    return _glass(child:Column(mainAxisSize:MainAxisSize.min,children:[
+      const Text('تشخيص إقلاع متعدد العيادات — قراءة فقط',key:Key('gate-multiclinic-diagnostic'),
+          textAlign:TextAlign.center,style:TextStyle(fontWeight:FontWeight.bold)),
+      const SizedBox(height:12),
+      if(result==null)_pgSpinner(),
+      Text(description,key:const Key('gate-multiclinic-result'),textAlign:TextAlign.center),
+      if(result!=null)...[
+        const SizedBox(height:8),
+        Text('الإصدار ${result.version} · الطلبات ${result.requests} · العيادات ${result.clinicCount} '
+            '· صفوف التحكم ${result.controlRows} · ${result.elapsedMs} ms',
+            key:const Key('gate-multiclinic-counts'),textAlign:TextAlign.center),
+        FilledButton(key:const Key('gate-multiclinic-retry'),
+            onPressed:()=>unawaited(_decide(userRetry:true)),child:const Text('إعادة الفحص المحدود')),
+      ],
+      const Text('لم تُدمج أو تُدفع سجلات؛ لا يوجد تنزيل عام أو إذن دخول للمزامنة الانتقائية.',
+          textAlign:TextAlign.center),
+      TextButton(onPressed:_logoutFromActivation,child:const Text('تسجيل الخروج')),
+    ]));
   }
 
   Widget _verifyCard() {

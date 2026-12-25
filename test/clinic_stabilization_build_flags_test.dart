@@ -175,6 +175,8 @@ void main(){
       ownerUid:otherOwner,epoch:c.read(accountEpochProvider),mode:mode);
     expect(c.read(selectiveSyncModeProvider),SelectiveSyncMode.legacy);
     expect(c.read(syncContextProvider).independentAppointmentCache,isFalse);
+    expect(c.read(exactClinicalNotePreviewProvider),isFalse);
+    expect(c.read(exactXrayAppendPreviewProvider),isFalse);
     final auth=c.read(authProvider.notifier) as _PreviewAuth;
     auth.switchTo(owner); // local owner still differs: fail closed.
     expect(c.read(patientExactReadOnlyPreviewProvider),isFalse);
@@ -204,6 +206,21 @@ void main(){
     auth.switchTo(otherOwner);
     expect(c.read(selectiveProfileReadyProvider),isFalse);
     expect(c.read(patientExactReadOnlyPreviewProvider),isFalse);
+  });
+
+  test('diagnostic requires matching umbrella UID and blocks actual sync admission',(){
+    final c=create(const ClinicStabilizationBuildFlags(preview:true,previewOwnerUid:owner,
+        multiClinicStartupDiagnostic:true),_CapabilityServer());
+    expect(c.read(multiClinicStartupDiagnosticProvider),isTrue);
+    expect(c.read(selectiveProfileReadyProvider),isFalse);
+    expect(c.read(selectiveSyncModeProvider),SelectiveSyncMode.blocked);
+    expect(c.read(syncContextProvider).replicationAdmitted,isFalse);
+    expect(c.read(syncContextProvider).independentAppointmentCache,isFalse);
+    final auth=c.read(authProvider.notifier) as _PreviewAuth;
+    auth.switchTo(otherOwner);
+    expect(c.read(multiClinicStartupDiagnosticProvider),isFalse);
+    expect(c.read(patientExactReadOnlyPreviewProvider),isFalse);
+    expect(c.read(selectiveSyncModeProvider),SelectiveSyncMode.undecided);
   });
 
   test('missing build UID does not enable any umbrella runtime preview',(){

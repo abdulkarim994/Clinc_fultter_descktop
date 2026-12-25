@@ -938,14 +938,26 @@ final clinicStabilizationRuntimeFlagsProvider = Provider<ClinicStabilizationBuil
   return flags.forSignedInOwner(uid == owner ? uid : null);
 });
 
+/// Separate explicit diagnostic build route. It is inert for every other UID,
+/// including production accounts signed into the same APK.
+final multiClinicStartupDiagnosticProvider = Provider<bool>((ref) {
+  final raw=ref.watch(clinicStabilizationBuildFlagsProvider);
+  if(!raw.preview || !raw.multiClinicStartupDiagnostic || !raw.hasPreviewOwner) {
+    return false;
+  }
+  return ref.watch(clinicStabilizationRuntimeFlagsProvider).multiClinicStartupDiagnosticRequested;
+});
+
 final selectiveProfileReadyProvider = Provider<bool>((ref) =>
-    ref.watch(clinicStabilizationRuntimeFlagsProvider).exactProfileRequested);
+    !ref.watch(multiClinicStartupDiagnosticProvider) &&
+        ref.watch(clinicStabilizationRuntimeFlagsProvider).exactProfileRequested);
 
 final selectiveSessionAdmissionProvider = StateProvider<SelectiveSessionAdmission?>(
     (ref) => null);
 
 final selectiveSyncModeProvider = Provider<SelectiveSyncMode>((ref) {
   if (ref.watch(cloudConfigProvider) == null) return SelectiveSyncMode.legacy;
+  if (ref.watch(multiClinicStartupDiagnosticProvider)) return SelectiveSyncMode.blocked;
   final transport = ref.watch(transportProvider);
   final flags = ref.watch(clinicStabilizationBuildFlagsProvider);
   if (flags.sparseFixtureAllowed(syntheticScopedTransport:
@@ -1502,9 +1514,12 @@ final syncEngineProvider = Provider<SyncEngine>((ref) {
 /// متفائلة فلا يستطيع قارئ شبكة مخطئ منع المزامنة. لا يُبنى إلا في وضع
 /// السحابة؛ تفعيله كسول من الصدفة بعد أول إطار.
 final reconnectKickProvider = Provider<ReconnectKick?>((ref) {
-  if (ref.watch(cloudConfigProvider) == null) return null;
+  if (ref.watch(cloudConfigProvider) == null || ref.watch(multiClinicStartupDiagnosticProvider)) {
+    return null;
+  }
   final engine = ref.watch(syncEngineProvider);
   final kick = ReconnectKick(() {
+    if (ref.read(multiClinicStartupDiagnosticProvider)) return;
     engine.kickSync(0);
     // تصريف صور الأشعة بعد عودة الاتصال — عبر الطابور أحادي الرحلة
     // (توأم مستمع online في الأصل: نفس التشغيلة يتشاركها الجميع).
@@ -1527,6 +1542,8 @@ final reconnectKickProvider = Provider<ReconnectKick?>((ref) {
 /// انتقال المسارات فترمي تأكيد Riverpod). تُستدعى بعد الإطار من الصدفة
 /// وبعد كل تغيير إعدادات — startEngine idempotent فالتكرار آمن.
 void applyAutoSync(dynamic ref) {
+  // This gate must precede queue construction/backfill, not just the engine.
+  if (ref.read(multiClinicStartupDiagnosticProvider) == true) return;
   // تفعيل خدمة الشبكة الموحدة (هيدر «متصل الآن» وبوابة المحرك) كسولاً —
   // في كل الأوضاع؛ ومحفز إعادة الاتصال (وضع السحابة فقط).
   ref.read(networkStatusProvider);
@@ -1575,6 +1592,7 @@ void applyAutoSync(dynamic ref) {
 /// applyAutoSync نفسها (دخول + سحابة + مزامنة تلقائية مفعلة) فلا تعمل
 /// في الوضع المحلي ولا لمن أوقف المزامنة التلقائية (له زر «مزامنة»).
 void kickPresenceSync(dynamic ref) {
+  if (ref.read(multiClinicStartupDiagnosticProvider) == true) return;
   final signedIn = ref.read(authProvider) is SignedIn;
   final cloud = ref.read(cloudConfigProvider) != null;
   final cfg = ref.read(appConfigProvider) as Map;
@@ -1698,6 +1716,7 @@ class SyncUiController extends Notifier<SyncUiState> {
       return const CycleResult(ok: false, status: 'stopped', pushed: 0, merged: 0);
     }
     state = SyncUiState.fromStatus(engine.getEngineStatus(), terminal: result.status);
+    if (ref.read(multiClinicStartupDiagnosticProvider)) return result;
     // Images have their own queue and do not keep the database-sync spinner
     // active after the real cycle has ended.
     try {
@@ -2049,6 +2068,15 @@ class AuthController extends Notifier<AuthState> {
   /// نسخُ هذه الكتلة هو بالضبط كيف يفترق التوأمان (§17-٣): لو سها أحدُ
   /// المسارين عن `_handleAccountSwitch` لبقيت بياناتُ حسابٍ سابقٍ ظاهرةً
   /// للحساب الجديد — وهي العلّةُ التي وُضعت هذه الكتلة أصلاً لمنعها.
+  bool _diagnosticOwner(String uid) {
+    // Avoid reading the downstream auth-dependent provider while assigning
+    // auth state. The same exact signed-in/local-owner conditions apply.
+    final flags=ref.read(clinicStabilizationBuildFlagsProvider);
+    return flags.multiClinicStartupDiagnostic && ref.read(cloudConfigProvider)!=null &&
+        ref.read(localDbProvider).getOwnerUid()==uid &&
+        flags.forSignedInOwner(uid).multiClinicStartupDiagnosticRequested;
+  }
+
   void _afterSignIn(AuthUser user, String password) {
     _handleAccountSwitch(user.uid);
     final db = ref.read(localDbProvider);
@@ -2067,7 +2095,9 @@ class AuthController extends Notifier<AuthState> {
     state = SignedIn(user);
     // م-عزل — عند الدخول: تجديدُ العضوية فوراً (قسرياً). لا ينتظره أحد ولا
     // يرمي؛ بلا سحابة/بلا الدالة على الخادم لا شيء يحدث.
-    unawaited(ref.read(membershipProvider.notifier).renewIfDue(force: true));
+    if (!_diagnosticOwner(user.uid)) {
+      unawaited(ref.read(membershipProvider.notifier).renewIfDue(force: true));
+    }
   }
 
   Future<RegisterOutcome> register(String email, String password) =>
@@ -2132,7 +2162,9 @@ class AuthController extends Notifier<AuthState> {
       state = SignedIn(
         AuthUser(uid: res.uid, email: res.email, displayName: res.displayName),
       );
-      unawaited(ref.read(membershipProvider.notifier).renewIfDue(force: true));
+      if (!_diagnosticOwner(res.uid)) {
+        unawaited(ref.read(membershipProvider.notifier).renewIfDue(force: true));
+      }
     });
     _refreshBookingPushAfterAuthChange(pushPaused);
   }

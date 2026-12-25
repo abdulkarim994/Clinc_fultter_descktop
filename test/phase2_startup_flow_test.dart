@@ -5,6 +5,9 @@ import 'dart:io';
 import 'package:dental_clinic_flutter/app/providers.dart';
 import 'package:dental_clinic_flutter/core/auth/auth_contracts.dart';
 import 'package:dental_clinic_flutter/core/app_version.dart';
+import 'package:dental_clinic_flutter/core/clinic_stabilization_flags.dart';
+import 'package:dental_clinic_flutter/data/cloud/clinic_permissions.dart';
+import 'package:dental_clinic_flutter/data/cloud/membership_transport.dart';
 import 'package:dental_clinic_flutter/data/cloud/cloud_config.dart';
 import 'package:dental_clinic_flutter/data/license/clinic_access.dart';
 import 'package:dental_clinic_flutter/data/license/license_state.dart';
@@ -194,6 +197,7 @@ class _SelectiveServer extends _Server
     implements SelectiveSyncCapabilityTransport, SparseSyncTransport {
   bool enrolled = true;
   bool capabilityFails = false;
+  bool multiControl = false;
   int capabilities = 0;
   final scopedPatients = <String?>[];
 
@@ -222,6 +226,8 @@ class _SelectiveServer extends _Server
           (1, 'cfg:s:centerName', 'Restored'),
           (2, 'cfg:l:clinics:one', 'one'),
           (3, 'cfg:s:setupStep', 3),
+          if(multiControl) (4, 'cfg:l:clinics:two', 'two'),
+          if(multiControl) (5, 'cfg:s:bookingSystem', 'traditional'),
         ])
           PullRow(entity: 'settings', id: id,
               payload: {'id':id, 'value': {'v':value}},
@@ -229,6 +235,21 @@ class _SelectiveServer extends _Server
               serverSeq:i, txid:i),
       ],
     );
+  }
+}
+
+class _DiagnosticMembership implements MembershipTransport {
+  int reads=0,writes=0;
+  @override
+  Future<Membership> myMembership()async {
+    reads++;
+    return const Membership(tenantId:'startup-user',role:'owner',clinics:[],active:true,
+        leaseDays:7,lastRenewedAt:null,epoch:1,isOwner:true,
+        permissions:ClinicPermissions(patientsRecords:true));
+  }
+  @override
+  Future<Membership> renewMembership()async {
+    writes++;throw StateError('Unexpected renewal');
   }
 }
 
@@ -264,6 +285,8 @@ void main() {
   var engineCreated = false;
   var cloudMode = false;
   var noProbe = false;
+  var diagnosticMode = false;
+  late _DiagnosticMembership diagnosticMembership;
   late List<String> cycles;
 
   setUp(() {
@@ -276,10 +299,16 @@ void main() {
     server = _Server();
     license = _License();
     pokes = _Pokes();
+    diagnosticMembership = _DiagnosticMembership();
     container = ProviderContainer(
       overrides: [
         staffAdminSession(),
         selectiveProfileReadyProvider.overrideWithValue(true),
+        clinicStabilizationBuildFlagsProvider.overrideWith((ref)=>diagnosticMode
+            ? const ClinicStabilizationBuildFlags(preview:true,previewOwnerUid:'startup-user',
+                multiClinicStartupDiagnostic:true)
+            : const ClinicStabilizationBuildFlags()),
+        membershipTransportProvider.overrideWith((ref)=>diagnosticMode?diagnosticMembership:null),
         dbDirProvider.overrideWithValue(dir.path),
         localDbProvider.overrideWithValue(db),
         authProvider.overrideWith(_Auth.new),
@@ -308,6 +337,7 @@ void main() {
     engineCreated = false;
     cloudMode = false;
     noProbe = false;
+    diagnosticMode = false;
   });
   tearDown(() async {
     if (engineCreated) await engine.stopEngine();
@@ -343,8 +373,8 @@ void main() {
     }
   }
 
-  Future<void> mount(WidgetTester tester, {bool explicit = false}) async {
-    prepareEngine();
+  Future<void> mount(WidgetTester tester, {bool explicit = false,bool prepare = true}) async {
+    if(prepare)prepareEngine();
     tester.view.physicalSize = const Size(1100, 1800);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -422,6 +452,43 @@ void main() {
     expect(getMetaValue(db, cursorKey), isNull);
     await tester.pumpWidget(const SizedBox());
     await container.read(syncEngineProvider).stopEngine();
+  });
+
+  testWidgets('UID-bound two-clinic diagnostic blocks shell, engine and global transfer', (tester) async {
+    cloudMode=true;
+    diagnosticMode=true;
+    final selective=_SelectiveServer()..enrolled=false..multiControl=true..probePayload={
+      'configured':true,'center_name':'Restored','clinics':['one','two'],
+      'clinic_count':2,'setup_step':'3',
+    };
+    server=selective;
+    setMetaValue(db,'sync.unrelated','keep');
+    db.execute('INSERT INTO records(id,patient_name,_dirty) VALUES(?,?,1)',['pending','Synthetic']);
+    await mount(tester,prepare:false);
+    await tick(tester,1500);
+    expect(find.byKey(const Key('gate-multiclinic-diagnostic')),findsOneWidget);
+    expect(find.byKey(const Key('gate-multiclinic-counts')),findsOneWidget);
+    expect(find.textContaining('تطابقت إعدادات التحكم'),findsOneWidget);
+    expect(find.byType(AppShellScreen),findsNothing);
+    expect(find.byKey(const Key('gate-verify-repair')),findsNothing);
+    expect(container.read(selectiveSyncModeProvider),SelectiveSyncMode.blocked);
+    final diagnosticContext=container.read(syncContextProvider);
+    expect(diagnosticContext.replicationAdmitted,isFalse);
+    final blockedEngine=SyncEngine(diagnosticContext);
+    expect((await blockedEngine.syncNow()).status,'admission-pending');
+    await blockedEngine.stopEngine();
+    expect(selective.capabilities,1);expect(selective.probes,2);
+    expect(diagnosticMembership.reads,2);expect(diagnosticMembership.writes,0);
+    expect(selective.scopedPatients,[null]);
+    expect(selective.pulls,0);expect(selective.windows,0);
+    expect(getMetaValue(db,cursorKey),isNull);
+    expect(db.query('SELECT key FROM sync_meta WHERE key LIKE ?', ['sync.sparse.%']),isEmpty);
+    expect(hasPriorSelectiveAdmission(db,'startup-user'),isFalse);
+    expect(db.query('SELECT id,_dirty FROM records'),[{'id':'pending','_dirty':1}]);
+    expect(getMetaValue(db,'sync.unrelated'),'keep');
+    expect(license.calls,0);
+    expect(selective.versionCalls,0);
+    await tester.pumpWidget(const SizedBox());
   });
 
   testWidgets('unknown capability keeps gate closed and never starts a legacy pull',
