@@ -26,7 +26,7 @@ void main() {
                         'إبراهيم',
                         ...List.generate(
                           100,
-                          (i) => 'عيادة رقم ' + (i + 1).toString(),
+                          (i) => 'عيادة رقم ${i + 1}',
                         ),
                       ],
                       label: (s) => s,
@@ -65,7 +65,7 @@ void main() {
     t.view.physicalSize=const Size(1100,650);t.view.devicePixelRatio=1;addTearDown(t.view.reset);
     String? picked='عيادة 90';
     await t.pumpWidget(MaterialApp(home:Scaffold(body:Builder(builder:(ctx)=>TextButton(child:const Text('open'),onPressed:()async{
-      picked=await showDesktopChoicePicker<String>(ctx,title:'العيادة',options:List.generate(100,(i)=>'عيادة '+i.toString()),label:(s)=>s,selectedValue:picked);
+      picked=await showDesktopChoicePicker<String>(ctx,title:'العيادة',options:List.generate(100,(i)=>'عيادة $i'),label:(s)=>s,selectedValue:picked);
     })))));
     await t.tap(find.text('open'));await t.pumpAndSettle();expect(find.text('عيادة 90'),findsOneWidget);
     await t.sendKeyEvent(LogicalKeyboardKey.enter);await t.pumpAndSettle();expect(picked,'عيادة 90');

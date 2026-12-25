@@ -20,7 +20,6 @@ import '../../app/providers.dart';
 import '../../core/error_log.dart' show recordError;
 import '../../core/money.dart' show fromCents, toCents;
 import '../../data/cloud/money_close_transport.dart';
-import '../../data/db/schema_sql.dart' show kMoneySnapshotCalcVersion;
 import '../../data/sync/transport.dart' show ServerSnapshotRow;
 import 'money_snapshots.dart';
 import 'profits_logic.dart';

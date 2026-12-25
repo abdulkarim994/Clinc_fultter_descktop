@@ -1,7 +1,10 @@
 import 'dart:convert';
 
+import 'package:sqlite3/sqlite3.dart' show SqliteException;
+
 import 'package:flutter/foundation.dart' show ChangeNotifier;
 
+import '../../core/error_log.dart' show recordError;
 import '../../core/utils/ar_normalize.dart' show normAr;
 import '../../data/cloud/membership_transport.dart'
     show Membership, membershipLeaseExpired;
@@ -243,7 +246,11 @@ class PatientVisitPageSession extends ChangeNotifier {
   ) async {
     try {
       if (!_accept(scopeAtStart, generationAtStart)) return;
-      final page = await _readPage(scopeAtStart, cursor);
+      final page = await _retryBusyRead(
+        scopeAtStart,
+        generationAtStart,
+        () => _readPage(scopeAtStart, cursor),
+      );
       if (!_accept(scopeAtStart, generationAtStart)) return;
       _items.addAll(page.items);
       _cursor = page.cursor;
@@ -261,13 +268,47 @@ class PatientVisitPageSession extends ChangeNotifier {
         await _loadContexts(scopeAtStart, generationAtStart, keys);
       }
     } catch (error) {
-      if (_accept(scopeAtStart, generationAtStart)) _pageError = error;
+      if (_accept(scopeAtStart, generationAtStart)) {
+        _pageError = error;
+        // SqliteException.toString() can contain the full query and patient
+        // parameters. Only a numeric error class reaches the local log.
+        recordError(
+          StateError(
+            error is SqliteException
+                ? 'profile_visit_page_sqlite_${error.resultCode}'
+                : 'profile_visit_page_${error.runtimeType}',
+          ),
+          null,
+        );
+      }
     } finally {
       if (_accept(scopeAtStart, generationAtStart)) {
         _isLoading = false;
         _isLoadingMore = false;
         _isLoadingContexts = false;
         _notify();
+      }
+    }
+  }
+
+  Future<T> _retryBusyRead<T>(
+    PatientReadScope scope,
+    int generation,
+    Future<T> Function() read,
+  ) async {
+    for (var attempt = 0; ; attempt++) {
+      if (!_accept(scope, generation)) {
+        throw StateError('Patient read scope expired');
+      }
+      try {
+        return await read();
+      } on SqliteException catch (error) {
+        // SQLITE_BUSY / SQLITE_LOCKED only. SQL syntax, corrupt data and
+        // authorization errors must remain visible instead of being retried.
+        if ((error.resultCode != 5 && error.resultCode != 6) || attempt >= 2) {
+          rethrow;
+        }
+        await Future<void>.delayed(Duration(milliseconds: 80 << attempt));
       }
     }
   }
@@ -284,7 +325,11 @@ class PatientVisitPageSession extends ChangeNotifier {
         final batch = List<PatientVisitKey>.unmodifiable(
           keys.sublist(start, end),
         );
-        final loaded = await _readContexts(scope, batch);
+        final loaded = await _retryBusyRead(
+          scope,
+          generation,
+          () => _readContexts(scope, batch),
+        );
         if (!_accept(scope, generation)) return;
         // Never publish unsolicited contexts, including from injected loaders.
         for (final key in batch) {
