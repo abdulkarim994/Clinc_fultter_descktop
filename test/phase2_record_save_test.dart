@@ -182,9 +182,7 @@ void main() {
     saved = kicks = 0;
     failUi = closed = false;
     successRequestUs = null;
-    tmp = Directory(
-      Platform.environment['TEMP']!,
-    ).createTempSync('phase2_save_');
+    tmp = Directory.systemTemp.createTempSync('phase2_save_');
     raw = LocalDb.open('${tmp.path}/clinic.db');
     db = _ProbeDb(raw);
     repos = Repositories(db);

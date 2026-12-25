@@ -9,6 +9,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
+import '../../core/widgets/app_toast.dart' show showAppToast;
 import '../../data/cloud/money_close_transport.dart';
 
 class MonthReopenScreen extends ConsumerStatefulWidget {
@@ -77,7 +78,7 @@ class _MonthReopenScreenState extends ConsumerState<MonthReopenScreen> {
       await _load();
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+        showAppToast(context, '$e');
       }
     }
   }
@@ -91,10 +92,15 @@ class _MonthReopenScreenState extends ConsumerState<MonthReopenScreen> {
         content: TextField(
           controller: c,
           autofocus: true,
-          decoration: const InputDecoration(labelText: 'سبب إعادة الفتح (إلزامي)'),
+          decoration: const InputDecoration(
+            labelText: 'سبب إعادة الفتح (إلزامي)',
+          ),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('إلغاء'),
+          ),
           FilledButton(
             onPressed: () => Navigator.pop(ctx, c.text.trim()),
             child: const Text('إعادة الفتح'),
@@ -117,7 +123,11 @@ class _MonthReopenScreenState extends ConsumerState<MonthReopenScreen> {
             value: _year,
             underline: const SizedBox.shrink(),
             items: [
-              for (var y = DateTime.now().year; y >= DateTime.now().year - 5; y--)
+              for (
+                var y = DateTime.now().year;
+                y >= DateTime.now().year - 5;
+                y--
+              )
                 DropdownMenuItem(value: '$y', child: Text('$y')),
             ],
             onChanged: (v) {
@@ -126,7 +136,10 @@ class _MonthReopenScreenState extends ConsumerState<MonthReopenScreen> {
               _load();
             },
           ),
-          IconButton(onPressed: _loading ? null : _load, icon: const Icon(Icons.refresh_rounded)),
+          IconButton(
+            onPressed: _loading ? null : _load,
+            icon: const Icon(Icons.refresh_rounded),
+          ),
         ],
       ),
       body: _loading && _months.isEmpty
@@ -137,7 +150,12 @@ class _MonthReopenScreenState extends ConsumerState<MonthReopenScreen> {
                 if (_error != null)
                   Padding(
                     padding: const EdgeInsets.only(bottom: 8),
-                    child: Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+                    child: Text(
+                      _error!,
+                      style: TextStyle(
+                        color: Theme.of(context).colorScheme.error,
+                      ),
+                    ),
                   ),
                 const Text(
                   'الأشهر المقفلة لا تُعدَّل إلا بعد إعادة الفتح. بعد التعديل اضغط «إنهاء وإعادة الإقفال» '
@@ -145,31 +163,45 @@ class _MonthReopenScreenState extends ConsumerState<MonthReopenScreen> {
                 ),
                 const SizedBox(height: 8),
                 for (final m in _months)
-                  if (m.source == 'closed' || open.containsKey(m.month) || m.pendingReclose)
+                  if (m.source == 'closed' ||
+                      open.containsKey(m.month) ||
+                      m.pendingReclose)
                     ListTile(
                       key: Key('reopen-${m.month}-${m.clinicKey}'),
-                      title: Text('${m.month}${m.clinicKey.isEmpty ? '' : ' · ${m.clinicKey}'}'),
-                      subtitle: Text(open.containsKey(m.month)
-                          ? 'مفتوح للتعديل'
-                          : m.pendingReclose
-                          ? 'بانتظار إعادة الإقفال'
-                          : 'مقفل · نسخة ${m.revision}'),
+                      title: Text(
+                        '${m.month}${m.clinicKey.isEmpty ? '' : ' · ${m.clinicKey}'}',
+                      ),
+                      subtitle: Text(
+                        open.containsKey(m.month)
+                            ? 'مفتوح للتعديل'
+                            : m.pendingReclose
+                            ? 'بانتظار إعادة الإقفال'
+                            : 'مقفل · نسخة ${m.revision}',
+                      ),
                       trailing: open.containsKey(m.month)
                           ? FilledButton(
-                              onPressed: () => _act((t) => t.finishReopen(open[m.month]!)),
+                              onPressed: () =>
+                                  _act((t) => t.finishReopen(open[m.month]!)),
                               child: const Text('إنهاء وإعادة الإقفال'),
                             )
                           : OutlinedButton(
-                              onPressed: m.pendingReclose ? null : () => _reopen(m.month),
+                              onPressed: m.pendingReclose
+                                  ? null
+                                  : () => _reopen(m.month),
                               child: const Text('إعادة فتح'),
                             ),
                     ),
                 const Divider(height: 24),
-                const Text('سجل التدقيق', style: TextStyle(fontWeight: FontWeight.w800)),
+                const Text(
+                  'سجل التدقيق',
+                  style: TextStyle(fontWeight: FontWeight.w800),
+                ),
                 for (final a in _audit)
                   ListTile(
                     dense: true,
-                    title: Text('${a.month} · ${a.action}${a.entity.isEmpty ? '' : ' · ${a.entity}'}'),
+                    title: Text(
+                      '${a.month} · ${a.action}${a.entity.isEmpty ? '' : ' · ${a.entity}'}',
+                    ),
                     subtitle: Text('${a.at.toLocal()} · بواسطة ${a.actor}'),
                   ),
               ],

@@ -13,7 +13,7 @@ library;
 import '../../core/file_code.dart' show normalizeFileCode;
 import '../../core/error_log.dart' show recordError;
 import '../../core/money.dart' show fromCents, quantize, shareCents, toCents;
-import '../../core/locked_services.dart' show isDocumentationOnly;
+import '../../core/locked_services.dart' show isDocumentationOnly, kReviewService;
 import '../../core/utils/js_compat.dart';
 import '../../core/utils/uid.dart';
 import '../../data/audit/audit_trail.dart' show recordAudit;
@@ -428,8 +428,36 @@ void preflightSaveRecord(Repositories repos, SaveRecordInput f) {
 SaveRecordResult saveNewRecord(
   Repositories repos,
   JMap config,
-  SaveRecordInput f,
-) {
+  SaveRecordInput f, {
+  // QA-only cold append: caller must have verified and staged the exact
+  // owner registry in an outer transaction. This is not a generic fixed-ID
+  // API, and must not be used by ordinary visit forms.
+  String? exactDocumentationEntryId,
+}) {
+  final coldDocumentation = exactDocumentationEntryId != null;
+  if (exactDocumentationEntryId != null) {
+    final id = exactDocumentationEntryId;
+    if (!repos.db.isInTransaction ||
+        id.isEmpty || id != id.trim() || id.length > 128 ||
+        f.selectedPatientId.isEmpty || f.service != kReviewService ||
+        f.amount != 0 || f.payment.isNotEmpty || f.isDebt || f.firstPay != 0 ||
+        f.analysis != null || f.report != null || f.fileCodeEdited ||
+        f.incomeDate.isNotEmpty || f.labValue != 0 || f.prosUnits != 1 ||
+        f.prosUnitPrice != 0 || f.prosType.isNotEmpty ||
+        f.labName.isNotEmpty || f.labStatus.isNotEmpty) {
+      throw ArgumentError('Invalid exact documentation-only append');
+    }
+    final raw = repos.db.queryFirst(
+      'SELECT owner_uid,clinic_id,_dirty,_deleted FROM patients WHERE id=?',
+      [f.selectedPatientId],
+    );
+    final owner = repos.db.getOwnerUid();
+    if (owner == null || raw == null || raw['owner_uid'] != owner ||
+        raw['clinic_id'] != f.clinic || jsTruthy(raw['_dirty']) ||
+        jsTruthy(raw['_deleted'])) {
+      throw StateError('Clean exact registry required for cold review');
+    }
+  }
   final err = validateRecordInput(f);
   if (err != null) throw ArgumentError(err);
 
@@ -481,6 +509,16 @@ SaveRecordResult saveNewRecord(
       throw ArgumentError(
         'تغيّر ملف المريض أثناء الحفظ — أعد اختياره ثم حاول مجدداً',
       );
+    }
+    if (coldDocumentation) {
+      // Primary-key collision includes tombstones and foreign-account rows.
+      // Never upsert over an existing operation or resurrect a deleted one.
+      for (final table in const ['records', 'prosthetics', 'debts']) {
+        if (repos.db.queryFirst('SELECT id FROM $table WHERE id=?',
+            [exactDocumentationEntryId]) != null) {
+          throw StateError('Documentation entry id already exists');
+        }
+      }
     }
     if (ip) {
       // ── تركيبة ──
@@ -636,7 +674,7 @@ SaveRecordResult saveNewRecord(
       }
     } else {
       // ── سجل عادي ──
-      entryId = genId();
+      entryId = exactDocumentationEntryId ?? genId();
       repos.records.upsertLocal({
         'id': entryId,
         'createdBy': ?staffCreatedBy(), // م120
@@ -859,19 +897,25 @@ SaveRecordResult saveNewRecord(
     // (كل الاختبارات القديمة) لا يتغيّر أي شيء حرفياً.
     // Use the exact validated registry destination, including legacy/custom ids.
     // Never migrate it to a derived key or merge another row on new-visit save.
-    final rowId = identity.rowId;
-    final existing = repos.patients.getById(rowId);
-    final prevVisit = '${existing?['last_visit'] ?? ''}';
-    repos.patients.upsertLocal({
-      ...?existing,
-      'id': rowId,
-      'name': name,
-      if (f.phone.isNotEmpty) 'phone': f.phone,
-      'last_visit': (prevVisit.isEmpty || f.date.compareTo(prevVisit) > 0)
-          ? f.date
-          : prevVisit,
-      'patient_id': ?pid,
-    });
+    // A cold append has only a verified immutable registry snapshot, not
+    // complete history. Do not rewrite its last_visit or legacy aliases with
+    // new clocks (a newer remote visit may exist). The actual review itself is
+    // the durable active-cache mutation and stays linked by exact primary id.
+    if (!coldDocumentation) {
+      final rowId = identity.rowId;
+      final existing = repos.patients.getById(rowId);
+      final prevVisit = '${existing?['last_visit'] ?? ''}';
+      repos.patients.upsertLocal({
+        ...?existing,
+        'id': rowId,
+        'name': name,
+        if (f.phone.isNotEmpty) 'phone': f.phone,
+        'last_visit': (prevVisit.isEmpty || f.date.compareTo(prevVisit) > 0)
+            ? f.date
+            : prevVisit,
+        'patient_id': ?pid,
+      });
+    }
     recordAudit(
       repos.db,
       action: 'record.add',
@@ -895,9 +939,13 @@ SaveRecordResult saveNewRecord(
   // زيارةٌ لسميٍّ لا تُخرج سميَّه من الأرشيف.
   var followUpWarning = '';
   try {
-    PatientArchiveStore(
-      repos.settings,
-    ).autoReactivateOnActivity(name, f.clinic, f.phone);
+    // The archive store's fallback deletes name/clinic keys. A cold exact
+    // file cannot prove those legacy aliases belong to it. Preserve them.
+    if (!coldDocumentation) {
+      PatientArchiveStore(
+        repos.settings,
+      ).autoReactivateOnActivity(name, f.clinic, f.phone);
+    }
   } catch (e, s) {
     // نقطة الحفظ الداخلية ليست التزاماً: فشل الاستبدال يُرجع الأصل أيضاً.
     if (hasOuterTransaction) rethrow;

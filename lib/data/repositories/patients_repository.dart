@@ -136,6 +136,11 @@ void registerPatientSearchFunctions(LocalDb db) {
     2,
     (a) => trigramSimilarity(a[0] as String, a[1] as String),
   );
+  scalar(
+    'p4_search_tokens',
+    2,
+    (a) => matchesReorderedSearchTokens(a[0] as String, a[1] as String) ? 1 : 0,
+  );
   scalar('p4_search_simkey', 2, (a) {
     final name = a[0] as String;
     final sim = trigramSimilarity(name, a[1] as String);

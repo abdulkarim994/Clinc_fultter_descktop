@@ -525,9 +525,11 @@ void main() {
         // الاختبار: تشغيلٌ يعبر منتصفَ الليل بين الحفظ والمقارنة يصير
         // أحمرَ كذباً — قنبلةُ التاريخ التي انفجرت في م178 الليلة.)
         expect(medLineText('${med['diagnosis']}'), 'التهاب لثة');
-        expect(medLineDate('${med['diagnosis']}'),
-            matches(RegExp(r'^\d{4}-\d{2}-\d{2}$')),
-            reason: '🔴 م344 — سطرُ التشخيص يُحفظ مختوماً بتاريخ إنشائه');
+        expect(
+          medLineDate('${med['diagnosis']}'),
+          matches(RegExp(r'^\d{4}-\d{2}-\d{2}$')),
+          reason: '🔴 م344 — سطرُ التشخيص يُحفظ مختوماً بتاريخ إنشائه',
+        );
         // المفتاح مفعّل الآن (البيانات حقيقية + مريض محدد) — م12: Switch.
         final sw = tester.widget<Switch>(
           find.byKey(const Key('rec-medical-tgl')),
@@ -536,13 +538,31 @@ void main() {
 
         // م66 — إعادة فتح النافذة بعد وجود بيانات ⇒ وضع الورقة (عرض غير
         // قابل للتعديل) لا النموذج؛ الحفظ مخفي، والقلم يعيد للتحرير.
-        await tester.ensureVisible(find.byKey(const Key('rec-medical-tgl')));
-        await tester.pumpAndSettle();
-        await tester.tap(
-          find.byKey(const Key('rec-medical-tgl')),
-          warnIfMissed: false,
+        // First opening by the switch still verifies its interaction.
+        // For reopening, use the card's dedicated label action. It calls the
+        // same _openMedicalInfo handler and is intended for viewing existing
+        // details without suggesting that an enabled setting is to be reset.
+        final medicalOpen = find.byKey(const Key('rec-medical-open'));
+        await Scrollable.ensureVisible(
+          tester.element(medicalOpen),
+          alignment: .5,
         );
-        await settle(tester);
+        await tester.pumpAndSettle();
+        // Closing the dialog can restore focus to the name field, moving the
+        // single phone viewport after the first scroll. Reveal the label as
+        // a user would, rather than silently tapping a clipped control.
+        final scroll = find.byKey(const Key('mobile-visit-content'));
+        for (var i = 0;
+            i < 8 && medicalOpen.hitTestable().evaluate().isEmpty;
+            i++) {
+          final dy = tester.getCenter(medicalOpen).dy -
+              tester.getCenter(scroll).dy;
+          await tester.drag(scroll, Offset(0, dy > 0 ? -160 : 160));
+          await tester.pumpAndSettle();
+        }
+        expect(medicalOpen.hitTestable(), findsOneWidget);
+        await tester.tap(medicalOpen);
+        await tester.pumpAndSettle();
         expect(find.byKey(const Key('med-sheet')), findsOneWidget);
         expect(find.byKey(const Key('med-save')), findsNothing);
         expect(find.byKey(const Key('med-edit')), findsOneWidget);

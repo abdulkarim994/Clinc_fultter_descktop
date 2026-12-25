@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:dental_clinic_flutter/app/providers.dart';
 import 'package:dental_clinic_flutter/data/db/local_db.dart';
+import 'package:dental_clinic_flutter/data/cloud/patient_visit_view.dart';
 import 'package:dental_clinic_flutter/data/repositories/repositories.dart';
 import 'package:dental_clinic_flutter/data/search/patient_search_session.dart';
 import 'package:dental_clinic_flutter/data/sync/context.dart';
@@ -10,6 +11,8 @@ import 'package:dental_clinic_flutter/data/sync/engine.dart';
 import 'package:dental_clinic_flutter/data/sync/fake_server.dart';
 import 'package:dental_clinic_flutter/data/sync/transport.dart';
 import 'package:dental_clinic_flutter/features/patients/unified_search_section.dart';
+import 'package:dental_clinic_flutter/features/patients/patient_profile_target.dart';
+import 'package:dental_clinic_flutter/features/patients/cloud_patient_profile.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -38,6 +41,15 @@ class _SearchTransport implements UnifiedPatientSearchTransport {
         : rows.indexWhere((row) => row.id == after.id) + 1;
     return PatientSearchResult.ok(rows.skip(start).take(limit).toList());
   }
+}
+
+// Navigation must not perform either RPC here: those are owned by the
+// profile route after its own authorization check.
+class _ExactViewTransport extends FakeSyncServer
+    implements PatientExactSummaryTransport, PatientVisitViewTransport {
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      throw StateError('Unexpected eager profile fetch: ${invocation.memberName}');
 }
 
 class _ColdEngine implements SyncEngine {
@@ -147,6 +159,7 @@ void main() {
     String? localOnlyLabel,
     String? legacyCardKeyPrefix,
     bool usePhoneNavigation = false,
+    ValueChanged<PatientProfileTarget>? onOpenThinTarget,
     NavigatorObserver? observer,
   }) async {
     await tester.pumpWidget(
@@ -169,6 +182,7 @@ void main() {
                   showAllHits: showAllHits,
                   localOnlyLabel: localOnlyLabel,
                   legacyCardKeyPrefix: legacyCardKeyPrefix,
+                  onOpenThinTarget: onOpenThinTarget,
                   onOpenSelected: usePhoneNavigation
                       ? null
                       : (hit, clinic) => opened.add('${hit.id}|$clinic'),
@@ -196,6 +210,39 @@ void main() {
       debounce: Duration.zero,
     );
   }
+
+  testWidgets('exact cloud hit selects thin target without registry hydration',
+      (tester) async {
+    container.dispose();
+    syncContext = SyncContext(
+      db: db, repos: repos, transport: _ExactViewTransport(),
+    );
+    container = ProviderContainer(
+      overrides: [
+        localDbProvider.overrideWithValue(db),
+        reposProvider.overrideWithValue(repos),
+        syncContextProvider.overrideWithValue(syncContext),
+        syncEngineProvider.overrideWithValue(engine),
+        clinicsProvider.overrideWithValue([_clinic]),
+        patientExactReadOnlyPreviewProvider.overrideWithValue(true),
+      ],
+    );
+    seed('same-name-local');
+    transport.rows = [_row('exact-cloud-id')];
+    await session.runNow('أحمد');
+    PatientProfileTarget? target;
+    await mount(tester, showAllHits: true,
+      onOpenThinTarget: (value) => target = value);
+    await tester.tap(find.byKey(const Key('server-hit-exact-cloud-id')));
+    await tester.pump();
+    expect(target?.patientId, 'exact-cloud-id');
+    expect(target?.name, _name);
+    expect(target?.clinic, _clinic);
+    expect(engine.requests, 0);
+    expect(repos.patients.getById('exact-cloud-id'), isNull);
+    expect(repos.patients.getById('same-name-local'), isNotNull);
+    expect(opened, isEmpty);
+  });
 
   for (final prefix in ['patient-card-', 'dr-patient-card-']) {
     testWidgets('unique legacy alias $prefix taps the existing exact-ID row', (

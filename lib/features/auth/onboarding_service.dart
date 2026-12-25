@@ -307,6 +307,10 @@ void wipeAllAccountData(LocalDb db) {
     'sync_meta',
     'sync_queue',
     'pending_uploads',
+    'active_patient_cache_activity',
+    'active_patient_cache_provenance',
+    'active_patient_appointment_snapshot',
+    'active_patient_appointment_suppressed',
   ]) {
     try {
       db.execute('DELETE FROM $t');

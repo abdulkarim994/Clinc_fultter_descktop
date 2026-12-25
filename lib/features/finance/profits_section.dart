@@ -242,6 +242,12 @@ class _ProfitsSectionState extends ConsumerState<ProfitsSection> {
     // بلقطاتها المجمّدة لا تتأثر) وتختفي أعمدة الحصص من كل الجداول.
     final ratesOn = ref.watch(ratesEnabledProvider);
     final doctorPct = moneyDoctorPctOf(cfg, ratesOn);
+    // A clinic-scoped account receives per-clinic rows, not the all-clinics
+    // totals required by the strict snapshot parser. Preserve its existing
+    // permission-fenced local path until a scoped summary contract is added.
+    final serverProfitMode = moneyServerCloseEnabled(cfg) &&
+        ref.watch(membershipProvider).membership?.isClinicScoped != true &&
+        ref.watch(moneyCloseTransportProvider) != null;
     if (!years.contains(selectedYear)) selectedYear = years.first;
 
     // م119/م178 — الحبب بصلاحيات أقسامها: الأرباح لحبتَي الشهرية/السنوية
@@ -340,31 +346,35 @@ class _ProfitsSectionState extends ConsumerState<ProfitsSection> {
               // سنةٌ من فهرس الإقفال على الخادم أولاً (قبل أي مزوّد محلي): لا جلبَ
               // ولا تسجيلَ مدىً ولا إعادةَ حساب. أشهرٌ تنتظر الإقفال ⇒ لوحةُ انتظار
               // قصيرة (لا مسارَ محلياً ثقيلاً)؛ فشل/انتهاء مهلة ⇒ المسار القديم.
-              final srvAsync = ref.watch(serverClosedYearProvider(selectedYear));
-              if (srvAsync.isLoading && !srvAsync.hasValue) {
+              final srvAsync = serverProfitMode
+                  ? ref.watch(serverClosedYearProvider(selectedYear))
+                  : null;
+              if (srvAsync?.isLoading == true) {
                 return const Center(child: CircularProgressIndicator());
               }
-              final sy = srvAsync.value ?? ServerYear.none;
+              final sy = srvAsync?.value ?? ServerYear.none;
               if (sy.waitingClose) {
                 return _closingPlaceholder(sy);
               }
-              if (sy.months.isNotEmpty &&
-                  sy.months.values.every((m) => m.doctorPct == doctorPct)) {
-                final sv = serverYearView(
-                  selectedYear,
-                  sy.months,
-                  frozenRowsOf: (m) => frozenClinicProfitRows(cfg, m),
-                  lenient: sy.unclosed.isEmpty,
+              final sv = completeServerYearView(selectedYear, sy, doctorPct,
+                  frozenRowsOf: (m) => frozenClinicProfitRows(cfg, m));
+              if (sv != null) {
+                // Compare against the prior year's server index too. Never
+                // fetch raw prior-year rows just for the percentage.
+                final priorAsync = years.contains(prev)
+                    ? ref.watch(serverClosedYearProvider(prev))
+                    : null;
+                final prior = priorAsync == null || priorAsync.isLoading
+                    ? null : priorAsync.value;
+                final pv = prior == null ? null : completeServerYearView(
+                    prev, prior, doctorPct,
+                    frozenRowsOf: (m) => frozenClinicProfitRows(cfg, m));
+                return _yearlyRender(sv.report, pv?.report, sv.clinicRows, cur, ratesOn);
+              }
+              if (serverProfitMode) {
+                return ServerProfitUnavailable(
+                  onRetry: () => retryServerProfit(ref, selectedYear),
                 );
-                if (sv != null) {
-                  return _yearlyRender(
-                    sv.report,
-                    null,
-                    sv.clinicRows,
-                    cur,
-                    ratesOn,
-                  );
-                }
               }
               final prevKey = (year: prev, pct: doctorPct);
               final curKey = (year: selectedYear, pct: doctorPct);
@@ -402,7 +412,7 @@ class _ProfitsSectionState extends ConsumerState<ProfitsSection> {
           _ => () {
               final month =
                   '$selectedYear-${'${monthIdx + 1}'.padLeft(2, '0')}';
-              if (ref.watch(moneySnapshotsFlagProvider)) {
+              if (!serverProfitMode && ref.watch(moneySnapshotsFlagProvider)) {
                 ref.watch(patientsRevProvider);
                 ref.watch(financeRevProvider);
                 ref.watch(apptRevProvider);
@@ -424,13 +434,19 @@ class _ProfitsSectionState extends ConsumerState<ProfitsSection> {
               }
               // مقفلٌ على الخادم (get_money_year) ⇒ يُعرض منه بلا إعادة حساب؛
               // أي نقص/اختلاف نسبة/فشل ⇒ المسار المحلي القديم أدناه.
-              final srvAsync = ref.watch(serverClosedYearProvider(selectedYear));
-              if (srvAsync.isLoading && !srvAsync.hasValue) {
+              final srvAsync = serverProfitMode
+                  ? ref.watch(serverClosedYearProvider(month))
+                  : null;
+              if (srvAsync?.isLoading == true) {
                 return const Center(child: CircularProgressIndicator());
               }
-              final sy = srvAsync.value ?? ServerYear.none;
+              final sy = srvAsync?.value ?? ServerYear.none;
               if (sy.waitingClose && sy.unclosed.contains(month)) {
                 return _closingPlaceholder(sy);
+              }
+              if (sy.empty.contains(month)) {
+                return _monthlyBodyFromSnapshot(month,
+                    const MonthMoney({'exp/total': 0}, []), cfg, cur, ratesOn);
               }
               final sm = sy.months[month];
               if (sm != null && sm.doctorPct == doctorPct) {
@@ -440,6 +456,11 @@ class _ProfitsSectionState extends ConsumerState<ProfitsSection> {
                   cfg,
                   cur,
                   ratesOn,
+                );
+              }
+              if (serverProfitMode) {
+                return ServerProfitUnavailable(
+                  onRetry: () => retryServerProfit(ref, month),
                 );
               }
               final tb = ref.watch(monthMoneyTablesProvider(month));

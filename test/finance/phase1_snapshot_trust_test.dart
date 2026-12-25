@@ -9,6 +9,7 @@ import 'package:dental_clinic_flutter/data/sync/fake_server.dart';
 import 'package:dental_clinic_flutter/data/sync/pull.dart' show cursorKey;
 import 'package:dental_clinic_flutter/data/sync/transport.dart';
 import 'package:dental_clinic_flutter/features/finance/money_snapshot_sync.dart';
+import 'package:dental_clinic_flutter/features/finance/money_snapshot_serving.dart' show SnapshotPrefetcher;
 import 'package:dental_clinic_flutter/features/finance/money_snapshots.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -189,6 +190,40 @@ void main() {
       expect(f.tr.computeCalls, 0);
     },
   );
+
+  test('prefetch retries one stale evidence read before raw fallback', () async {
+    await f.stored();
+    f.cache();
+    f.tr.onGet = () {
+      f.tr.onGet = null;
+      // Unrelated local mutation invalidates this in-flight evidence.
+      f.svc.noteMutation();
+    };
+    var changes=0;
+    final pf=SnapshotPrefetcher(() => (ctx:f.ctx,svc:f.svc),()=>changes++);
+    pf.request([_target],50);
+    await pf.settleMonths([_target]);
+    expect(f.tr.getSnapshotCalls,2);
+    expect(f.svc.readValid(_target,50),isNotNull);
+    expect(changes,1);
+  });
+
+  test('prefetch retry still refuses a newly dirty target month', () async {
+    await f.stored();
+    f.cache();
+    f.tr.onGet = () {
+      f.tr.onGet = null;
+      f.g.repos.records.upsertLocal({
+        'id':'pending-target','date':'$_target-05','clinic':'fixture',
+        'amount':20,'payment':'كاش',
+      });
+    };
+    final pf=SnapshotPrefetcher(() => (ctx:f.ctx,svc:f.svc),(){});
+    pf.request([_target],50);
+    await pf.settleMonths([_target]);
+    expect(f.svc.readValid(_target,50),isNull);
+    expect(f.tr.getSnapshotCalls,1);
+  });
 
   test(
     'one-cent mismatch rejects stored download and caches untrusted',

@@ -30,7 +30,10 @@ class ExpensesRepository extends BaseRepository {
 
   /// بنود شهرٍ ما (`date` يبدأ بـ `YYYY-MM`)، أحدث أولاً. أساس القوائم
   /// والإجمالي الشهري. مرشّح [category] اختياري لقائمة قسمٍ بعينه.
-  List<Row> getByMonth(String month, {String? category}) {
+  List<Row> getByMonth(String month, {String? category,Set<String>? clinics}) {
+    final owner=db.getOwnerUid();
+    if (clinics!=null && (clinics.isEmpty || owner==null || owner.isEmpty)) return const [];
+    final clinicSql=clinics==null?'': ' AND clinic_id IN (${List.filled(clinics.length,'?').join(',')}) AND owner_uid=?';
     final oc = db.ownerClause();
     final catSql = category == null ? '' : ' AND category = ?';
     // م216 — نطاقٌ مفهرس بدل `LIKE 'شهر%'` (الأخيرُ يُبطل فهرسَ التاريخ
@@ -40,9 +43,9 @@ class ExpensesRepository extends BaseRepository {
     final dateParams =
         upper == null ? <Object?>['$month%'] : <Object?>['$month-01', upper];
     final rows = db.query(
-      'SELECT * FROM expenses WHERE _deleted = 0 AND $dateSql$catSql${oc.sql} '
+      'SELECT * FROM expenses WHERE _deleted = 0 AND $dateSql$catSql$clinicSql${oc.sql} '
       'ORDER BY date DESC, created_at DESC',
-      [...dateParams, ?category, ...oc.params],
+      [...dateParams, ?category, ...?clinics,if(clinics!=null) owner,...oc.params],
     );
     return [for (final r in rows) parseRowDataInPlace(r)];
   }
@@ -147,7 +150,10 @@ class ExpensesRepository extends BaseRepository {
   /// = كاش) نظيرَ `expenseIsCash` حرفياً: كان `COALESCE(payment,'كاش')` يعدّ
   /// **النصَّ الفارغ** `''` تحويلاً بينما تعدّه دارت كاشاً، ولا يقصّ
   /// المسافات. الإجماليُّ `t` لا يتغيّر؛ يتغيّر توزيعُ الكاش/التحويل وحده.
-  ({double total, double cash, double xfer}) monthExpenseTotals(String month) {
+  ({double total, double cash, double xfer}) monthExpenseTotals(String month,{Set<String>? clinics}) {
+    final owner=db.getOwnerUid();
+    if(clinics!=null&&(clinics.isEmpty||owner==null||owner.isEmpty)) return (total:0.0,cash:0.0,xfer:0.0);
+    final clinicSql=clinics==null?'': ' AND clinic_id IN (${List.filled(clinics.length,'?').join(',')}) AND owner_uid=?';
     final oc = db.ownerClause();
     // م216 — نطاقٌ مفهرس بدل LIKE (انظر monthUpperBound).
     final upper = monthUpperBound(month);
@@ -161,8 +167,8 @@ class ExpensesRepository extends BaseRepository {
       "THEN CAST(ROUND(COALESCE(amount, 0) * 100) AS INTEGER) ELSE 0 END),0) AS c, "
       "COALESCE(SUM(CASE WHEN NOT ($cashSql) "
       "THEN CAST(ROUND(COALESCE(amount, 0) * 100) AS INTEGER) ELSE 0 END),0) AS x "
-      "FROM expenses WHERE _deleted = 0 AND $dateSql${oc.sql}",
-      [...dateParams, ...oc.params],
+      "FROM expenses WHERE _deleted = 0 AND $dateSql$clinicSql${oc.sql}",
+      [...dateParams, ...?clinics,if(clinics!=null) owner,...oc.params],
     );
     double d(Object? v) => fromCents(((v as num?) ?? 0).toInt()).toDouble();
     return (total: d(r?['t']), cash: d(r?['c']), xfer: d(r?['x']));

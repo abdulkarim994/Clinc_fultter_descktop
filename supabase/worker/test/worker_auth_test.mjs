@@ -87,6 +87,11 @@ function makeEnv({
       if (authOutcome === "garbage") return new Response("not json", { status: 200 });
       return new Response(JSON.stringify({ id: authUserId }), { status: 200 });
     }
+    // The deployed authorization path now resolves the verified owner's
+    // tenant with this membership RPC before quota/object access.
+    if (s.endsWith("/rpc/my_membership")) {
+      return Response.json({ is_owner: true, active: true, tenant_id: authUserId });
+    }
     if (s.endsWith("/rpc/storage_can_upload")) {
       if (quotaOutcome === "down") throw new Error("network");
       if (quotaOutcome === "http500") return new Response("boom", { status: 500 });
@@ -206,7 +211,7 @@ console.log("م363/ز — تنقيةُ مقاطع المفتاح");
     body: new Uint8Array(8),
   });
   const key = env._put[0].key;
-  ok(key.startsWith(OWNER + "/") && !key.includes("..") && key.split("/").length === 3,
+  ok(key.startsWith(OWNER + "/full/") && !key.includes("..") && key.split("/").length === 4,
     `مقاطعٌ منقّاةٌ (المفتاح: ${key.replace(OWNER, "UID")})`);
 }
 

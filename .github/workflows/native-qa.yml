@@ -1,0 +1,205 @@
+# Independent explicitly scoped synthetic device-hosted integration checks. No release,
+# no production secrets, no external deployment, no third-party setup action.
+name: Native device QA (synthetic)
+on:
+  workflow_dispatch:
+  # The workflow is new on PR #388 and manual dispatch requires a
+  # default-branch workflow. Allow only synchronization of this one existing
+  # PR; the job-level gate also checks exact repository, PR and head branch.
+  pull_request:
+    types: [synchronize]
+    branches: ['fix/clinic-stabilization-2026-12-22']
+
+concurrency:
+  group: native-qa-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  FLUTTER_VERSION: '3.44.8'
+  CI: true
+
+jobs:
+  android-device:
+    if: >-
+      github.repository == 'abdulkarim994/Clinc_fultter_descktop' &&
+      ((github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/fix/clinic-stabilization-2026-12-25') ||
+      (github.event_name == 'pull_request' &&
+      github.event.pull_request.number == 388 &&
+      github.event.pull_request.base.ref == 'fix/clinic-stabilization-2026-12-22' &&
+      github.event.pull_request.head.ref == 'fix/clinic-stabilization-2026-12-25' &&
+      github.event.pull_request.head.repo.full_name == github.repository))
+    # GitHub's 26.04 runner image includes official Android command line
+    # tools and platform-tools, but they are not guaranteed to be on PATH.
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Set up official pinned Flutter SDK
+        shell: bash
+        run: |
+          git clone --depth 1 --branch "${FLUTTER_VERSION}" https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Cache public Gradle dependency artifacts only
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper/dists
+          key: native-qa-gradle-${{ runner.os }}-${{ runner.arch }}-jdk17-flutter${{ env.FLUTTER_VERSION }}-${{ hashFiles('android/**/*.gradle*', 'android/gradle.properties', 'android/**/gradle-wrapper.properties', 'pubspec.yaml', 'pubspec.lock') }}
+      - name: Resolve hosted Android SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Documented GitHub hosted image default; prefer the runner's own
+          # environment if set. No third-party SDK installer or unpinned curl.
+          sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          test -d "$sdk_root" || { echo "::error::Hosted Android SDK missing: $sdk_root"; exit 1; }
+          tools="$sdk_root/cmdline-tools/latest/bin"
+          if [[ ! -x "$tools/sdkmanager" || ! -x "$tools/avdmanager" ]]; then
+            tools=""
+            for candidate in "$sdk_root"/cmdline-tools/*/bin; do
+              if [[ -x "$candidate/sdkmanager" && -x "$candidate/avdmanager" ]]; then
+                tools="$candidate"
+              fi
+            done
+          fi
+          test -n "$tools" || { echo "::error::Official Android command line tools not found in hosted SDK"; exit 1; }
+          echo "ANDROID_HOME=$sdk_root" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$sdk_root" >> "$GITHUB_ENV"
+          echo "ANDROID_CMDLINE_TOOLS=$tools" >> "$GITHUB_ENV"
+          printf '%s\n' "$tools" "$sdk_root/platform-tools" "$sdk_root/emulator" >> "$GITHUB_PATH"
+          "$tools/sdkmanager" --version
+      - name: Prepare synthetic fixture and SDK dependencies
+        run: |
+          python3 tool/prepare_native_qa.py --disposable-checkout
+          flutter --version
+          flutter config --android-sdk "$ANDROID_HOME"
+          flutter pub get
+      - name: Install Ubuntu emulator runtime libraries
+        shell: bash
+        run: |
+          # The current hosted Ubuntu image omits libpulse.so.0, even with
+          # -no-audio. Use only the distro's official signed packages. Also
+          # install the standard headless GL/XCB/ALSA/Vulkan runtime libraries
+          # used by the emulator and its bundled Qt software renderer.
+          sudo apt-get -o Acquire::Retries=3 update
+          sudo env DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 install -y --no-install-recommends \
+            libpulse0 libasound2t64 libgl1 libegl1 libgbm1 libvulkan1 \
+            libxcb-cursor0 libxkbcommon-x11-0 libnss3
+          ldconfig -p | grep -F 'libpulse.so.0'
+      - name: Prewarm debug native build before starting emulator
+        shell: bash
+        run: |
+          # Flutter 3.44.8 test creates an integration entrypoint; it does not
+          # accept --use-application-binary. Warm Gradle, NDK/CMake, x64
+          # artifacts and the same synthetic test code with no guest running.
+          # The test step still builds its own exact integration wrapper.
+          free -m
+          bash tool/native_qa/prewarm_android.sh
+          free -m
+      - name: Start fresh Android emulator
+        shell: bash
+        run: |
+          test -e /dev/kvm
+          sudo chown "$(id -u):$(id -g)" /dev/kvm
+          ls -l /dev/kvm
+          test -r /dev/kvm && test -w /dev/kvm
+          "$ANDROID_CMDLINE_TOOLS/sdkmanager" --sdk_root="$ANDROID_HOME" --install "platform-tools" "emulator" "system-images;android-35;google_apis;x86_64"
+          test -x "$ANDROID_HOME/platform-tools/adb"
+          test -x "$ANDROID_HOME/emulator/emulator"
+          "$ANDROID_HOME/platform-tools/adb" version
+          # Inspect the official SDK binaries before launch. Bundled Qt/GLES
+          # paths mirror the SDK layout for useful loader diagnostics; the
+          # actual emulator launcher still owns its real library search path.
+          emu_dir="$ANDROID_HOME/emulator"
+          for binary in "$emu_dir/emulator" "$emu_dir/qemu/linux-x86_64/qemu-system-x86_64"; do
+            if [[ -x "$binary" ]]; then
+              echo "Runtime link check: $(basename "$binary")"
+              env LD_LIBRARY_PATH="$emu_dir/lib64:$emu_dir/lib64/qt/lib:$emu_dir/lib64/gles_swiftshader:$emu_dir/lib64/vulkan" \
+                ldd "$binary" | grep -E 'not found|libpulse' || true
+            fi
+          done
+          # Give both SDK programs the same explicitly isolated AVD home.
+          export ANDROID_USER_HOME="$RUNNER_TEMP/clinic-qa-android"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo no | "$ANDROID_CMDLINE_TOOLS/avdmanager" create avd --force --name clinic_qa --package "system-images;android-35;google_apis;x86_64" --device pixel_2 --path "$ANDROID_AVD_HOME/clinic_qa.avd"
+          "$ANDROID_CMDLINE_TOOLS/avdmanager" list avd
+          # Lower physical pixels while preserving approximately the same
+          # 411x731 logical dp shape (720/280 density vs 1080/420).
+          python3 -c 'from pathlib import Path; import sys; p=Path(sys.argv[1]); d=p.read_text().splitlines(); v={"hw.lcd.width":"720","hw.lcd.height":"1280","hw.lcd.density":"280"}; p.write_text("\n".join([line for line in d if line.split("=",1)[0].strip() not in v]+[f"{k}={x}" for k,x in v.items()])+"\n")' "$ANDROID_AVD_HOME/clinic_qa.avd/config.ini"
+          bash tool/native_qa/start_android_emulator.sh
+      - name: Run Android device-hosted integration tests
+        shell: bash
+        run: bash tool/native_qa/run_android_tests.sh
+      - name: Print emulator diagnostics on failure
+        if: failure()
+        shell: bash
+        run: |
+          if [[ -f "$RUNNER_TEMP/emulator.log" ]]; then
+            tail -n 200 "$RUNNER_TEMP/emulator.log"
+          fi
+          if [[ -f "$RUNNER_TEMP/clinic-qa-device-health.log" ]]; then
+            tail -n 120 "$RUNNER_TEMP/clinic-qa-device-health.log"
+          fi
+          free -m || true
+          if [[ -r /sys/fs/cgroup/memory.events ]]; then
+            cat /sys/fs/cgroup/memory.events
+          fi
+          dmesg 2>/dev/null | grep -Ei 'out of memory|oom.kill|killed process|segfault' | tail -n 30 || true
+          if [[ -n "${ANDROID_HOME:-}" && -x "$ANDROID_HOME/platform-tools/adb" ]]; then
+            "$ANDROID_HOME/platform-tools/adb" devices -l || true
+            timeout 10 "$ANDROID_HOME/platform-tools/adb" -s emulator-5554 logcat -b crash -d -t 80 || true
+          fi
+      - name: Stop emulator
+        if: always()
+        run: |
+          if [[ -n "${ANDROID_HOME:-}" && -x "$ANDROID_HOME/platform-tools/adb" ]]; then
+            "$ANDROID_HOME/platform-tools/adb" -s emulator-5554 emu kill || true
+          fi
+
+  windows-device:
+    if: >-
+      github.repository == 'abdulkarim994/Clinc_fultter_descktop' &&
+      ((github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/fix/clinic-stabilization-2026-12-25') ||
+      (github.event_name == 'pull_request' &&
+      github.event.pull_request.number == 388 &&
+      github.event.pull_request.base.ref == 'fix/clinic-stabilization-2026-12-22' &&
+      github.event.pull_request.head.ref == 'fix/clinic-stabilization-2026-12-25' &&
+      github.event.pull_request.head.repo.full_name == github.repository))
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Set up official pinned Flutter SDK
+        shell: pwsh
+        run: |
+          git clone --depth 1 --branch "$env:FLUTTER_VERSION" https://github.com/flutter/flutter.git "$env:RUNNER_TEMP/flutter"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "$env:RUNNER_TEMP/flutter/bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      - name: Prepare synthetic fixture and SDK dependencies
+        shell: pwsh
+        run: |
+          python tool/prepare_native_qa.py --disposable-checkout
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          flutter --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          flutter config --enable-windows-desktop
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          flutter pub get
+      - name: Run Windows device-hosted integration tests
+        shell: pwsh
+        run: flutter test integration_test/native_clinic_qa_test.dart -d windows --reporter expanded

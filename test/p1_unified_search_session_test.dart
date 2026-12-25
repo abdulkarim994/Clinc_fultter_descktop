@@ -186,6 +186,44 @@ void main() {
       expect(s.hits.map((h) => h.bucket).toList(), [0, 1, 1, 2, 3]);
     });
 
+    test(
+      'Arabic token order, repeated spaces and whole words rank before substring',
+      () async {
+        final srv = FakeSyncServer();
+        _seed(srv, 'exact', 'مُحَمَّد   عَلي');
+        _seed(srv, 'prefix', 'محمد علي خالد');
+        _seed(srv, 'reordered', 'علي محمد');
+        _seed(srv, 'contains', 'سالممحمد علي');
+        final s = _session(srv);
+        addTearDown(s.dispose);
+        await s.runNow('محمد علي');
+        expect(s.hits.map((h) => h.id), [
+          'exact',
+          'prefix',
+          'reordered',
+          'contains',
+        ]);
+      },
+    );
+
+    test('fuzzy keyset reaches beyond old 200-row cap', () async {
+      final srv = FakeSyncServer();
+      for (var i = 0; i < 245; i++) {
+        _seed(srv, 'p-${i.toString().padLeft(3, '0')}', 'احمب');
+      }
+      final s = _session(srv);
+      addTearDown(s.dispose);
+      await s.runNow('أحمد');
+      expect(s.hits.length, 20);
+      var actions = 0;
+      while (s.hasMore && actions++ < 20) {
+        await s.loadMore();
+      }
+      expect(s.hasMore, isFalse);
+      expect(s.hits.length, 245);
+      expect(s.hits.map((r) => r.id).toSet().length, 245);
+    });
+
     test('الهاتفُ التامّ والرقمُ التامّ في الدلو 0، واحتواءُ الهاتف 2', () async {
       final srv = FakeSyncServer();
       _seed(srv, 'ph-exact', 'مريض أ', phone: '0955123456');

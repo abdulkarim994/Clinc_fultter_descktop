@@ -14,11 +14,14 @@
 library;
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math';
 
 import '../db/local_db.dart' show Row;
+import '../db/active_patient_cache.dart';
 import '../cloud/membership_transport.dart' show MembershipRevokedException;
 import 'context.dart';
+import 'cold_history_cache.dart';
 import 'db_sync.dart';
 import 'feature_flags.dart';
 import 'window_bootstrap.dart';
@@ -28,6 +31,9 @@ import 'active_bootstrap.dart' show runActiveBootstrap;
 import 'server_search.dart' show ServerSearchPage, fetchServerSearchPage;
 import 'recent_bootstrap.dart' show runRecentBootstrap, runTailBootstrap;
 import 'transport.dart' show ColdPatientReadTransport, PullRow;
+import 'sparse_sync.dart';
+import 'active_patient_hydration.dart';
+import 'independent_runtime_fence.dart';
 
 const timerMs = 30 * 1000;
 const idlePollMaxMs = 5 * 60 * 1000;
@@ -51,8 +57,12 @@ class CycleResult {
     required this.status,
     required this.pushed,
     required this.merged,
+    this.sparseControlReady = false,
   });
 
+  /// Only the scoped settings/employee read was completed, not a global
+  /// replica. Used by the sparse startup gate instead of a global cursor.
+  final bool sparseControlReady;
   final bool ok;
 
   /// ok | offline | error | backoff | disabled | revoked
@@ -78,7 +88,12 @@ class EngineStatus {
     this.cursor,
     this.syncedTotal,
     this.boot,
+    this.sparseControlReady = false,
+    this.sparseControlBlocked = false,
   });
+
+  final bool sparseControlReady;
+  final bool sparseControlBlocked;
 
   /// R4 — تقدّمُ التمهيد الأول (null خارج التمهيد).
   final BootstrapProgress? boot;
@@ -100,11 +115,12 @@ class EngineStatus {
   final int? syncedTotal;
 }
 
-/// م475/و-3 — مفاتيحُ الملفات القديمة الجارية الآن (للمؤشّر وعدم التكرار).
-final Set<String> coldHistoryInFlight = <String>{};
+/// Account/context-local query: both inputs matter because the old RPC
+/// supports exact ID plus historical name aliases.
+typedef _ColdHistoryRequest = ({String? owner, String key, String name, int? eviction});
 
 /// بادئةُ وسم آخر جلبٍ لملف مريض في `meta`، ونافذةُ صلاحيته (ساعة).
-const coldHistMetaPrefix = 'cold_hist.';
+const coldHistMetaPrefix = coldHistoryProofPrefix;
 const coldHistTtlMs = 60 * 60 * 1000;
 
 class SyncEngine {
@@ -113,6 +129,8 @@ class SyncEngine {
         _idleCapMs = idleCapMs ?? (() => idlePollMaxMs);
 
   final SyncContext ctx;
+  final _coldHistoryFlights = <_ColdHistoryRequest,Completer<PatientHistoryOutcome>>{};
+  int _coldHistoryGeneration = 0;
 
   /// قاعدة الاستطلاع الدوري — أصل المحرك (timerMs = ٣٠ث): الإيقاع السريع
   /// أثناء النشاط. م54 — كانت تُحقن بإعداد «فاصل المزامنة» (syncMin
@@ -144,6 +162,13 @@ class SyncEngine {
   bool _pausedByLifecycle = false;
   int _engineGeneration = 0;
   Future<CycleResult>? _runningFuture;
+  String? _lastPhase;
+  bool _kickAfterCurrent = false;
+  bool _sparseStartupFinished = false;
+
+  // First sparse cycle is control-only. Later cycles hydrate bounded exact
+  // active-cache generations; the thin remote directory is independent.
+  late final ActivePatientHydrator _activeHydrator = ActivePatientHydrator(ctx);
   Timer? _timer;
   Timer? _startTimer;
   Timer? _kickT;
@@ -197,7 +222,8 @@ class SyncEngine {
   }
 
   void _emitStatus(EngineStatus s) {
-    for (final cb in statusListeners) {
+    _lastPhase = s.phase;
+    for (final cb in List.of(statusListeners)) {
       try {
         cb(s);
       } catch (_) {/* ignore */}
@@ -232,6 +258,8 @@ class SyncEngine {
     int? cursor,
     int? syncedTotal,
     BootstrapProgress? boot,
+    bool sparseControlReady = false,
+    bool sparseControlBlocked = false,
   }) {
     var pending = 0;
     var quarantined = 0;
@@ -258,6 +286,8 @@ class SyncEngine {
       cursor: cursor,
       syncedTotal: syncedTotal,
       boot: boot,
+      sparseControlReady: sparseControlReady,
+      sparseControlBlocked: sparseControlBlocked,
     );
   }
 
@@ -270,6 +300,10 @@ class SyncEngine {
   Future<CycleResult> runCycle(String reason, {bool force = false}) async {
     // سياق الإصلاح متقاعد نهائياً، حتى للطلبات القسرية المنتظرة.
     if (ctx.isStaleEpoch) return _stoppedCycle;
+    if (!ctx.replicationAdmitted) {
+      return const CycleResult(
+          ok: false, status: 'admission-pending', pushed: 0, merged: 0);
+    }
     if (!isSyncV2Enabled()) {
       return const CycleResult(
           ok: false, status: 'disabled', pushed: 0, merged: 0);
@@ -277,15 +311,19 @@ class SyncEngine {
     final genAtEntry = _engineGeneration;
     // Coalesce with the in-flight cycle. EXCEPTION: a forced sync awaits it
     // then runs a fresh cycle so the newest edits push and newest rows pull.
-    if (_running && _runningFuture != null) {
-      if (!force) return _runningFuture!;
+    final active = _runningFuture;
+    if (active != null) {
+      if (!force) return active;
       try {
-        await _runningFuture;
+        await active;
       } catch (_) {/* fall through to a fresh forced cycle */}
       if (ctx.isStaleEpoch || genAtEntry != _engineGeneration) {
-        return const CycleResult(
-            ok: false, status: 'stopped', pushed: 0, merged: 0);
+        return _stoppedCycle;
       }
+      // The first forced waiter starts the follow-up. Other simultaneous
+      // waiters join it instead of each starting their own push/pull.
+      final followUp = _runningFuture;
+      if (followUp != null) return followUp;
     }
     if (_pausedByLifecycle && !force && reason != 'manual') {
       return const CycleResult(
@@ -307,17 +345,39 @@ class SyncEngine {
           ok: false, status: 'backoff', pushed: 0, merged: 0);
     }
 
+    final maintenanceWork=IndependentMaintenanceRuntime.of(ctx.db).beginActivity();
     _running = true;
-    final cycleFuture = Zone.current
-        .fork(zoneValues: {_inCycleZoneKey: true})
-        .run(() => _runCycleInner(reason, genAtEntry));
-    _runningFuture = cycleFuture;
+    // Publish the shared flight before entering the synchronous portion of
+    // _runCycleInner (status listeners can themselves request a cycle).
+    final flight = Completer<CycleResult>();
+    _runningFuture = flight.future;
     try {
-      return await cycleFuture;
+      final result = await Zone.current
+          .fork(zoneValues: {_inCycleZoneKey: true})
+          .run(() => _runCycleInner(reason, genAtEntry));
+      flight.complete(result);
+      return result;
+    } catch (error, stack) {
+      flight.completeError(error, stack);
+      return await flight.future;
     } finally {
-      _running = false;
-      if (identical(_runningFuture, cycleFuture)) {
+      maintenanceWork.close();
+      if (identical(_runningFuture, flight.future)) {
+        _running = false;
         _runningFuture = null;
+        final kick = _kickAfterCurrent;
+        _kickAfterCurrent = false;
+        if (kick && genAtEntry == _engineGeneration && !ctx.isStaleEpoch &&
+            !_pausedByLifecycle && !_membershipRevoked) {
+          // Presence/reconnect kicks share the current pull. Only outstanding
+          // local writes need another cycle: a write during the pull may
+          // already have been acknowledged by this cycle's push.
+          try {
+            if (getPendingCount(ctx) > 0) kickSync();
+          } catch (_) {
+            // The regular poll remains the recovery path for a failed read.
+          }
+        }
       }
     }
   }
@@ -331,86 +391,147 @@ class SyncEngine {
     var ok = true;
     var drainMore = false;
     var revoked = false;
+    var sparseControlReady = false;
+    var sparseControlBlocked = false;
+    var sparseActiveIncomplete = false;
+    var sparseActiveFailed = false;
+    bool Function(String entity, Row row)? scopedEligible;
     try {
-      // م18/2 — عزل «أول مزامنة على جهاز فارغ»: جهاز لم يسحب قط (لا مؤشر
-      // بعد) يسحب أولاً قبل أول دفع. التوأم الدلالي لملء loadAfterSync عند
-      // الدخول في الأصل: حالة الحساب تصل محلياً وتُدمج (بنيوياً للإعدادات)
-      // قبل أن يسافر أي صف محلي، فلا يسبق دفعُ config شبه فارغ بساعة أحدث
-      // إعداداتِ الحساب على الخادم فيمسح خطط العلاج وقوائم العيادات.
-      // بعد نجاح أول سحب يتقدم المؤشر فتعود الدورة push→pull حرفياً.
-      // v31 — **سحب ثم دفع** (كان دفعاً ثم سحباً): الخادم يحسم الصف كاملاً
-      // بالدفعة الأخيرة، فمن يدفع أولاً كان يفقد تعديله إذا دفع الآخر
-      // لقطةً أقدم بعده. بالسحب أولاً يُدمج ما على الخادم حقلاً بحقل في
-      // صفنا المحلي، ثم نَدفع **النتيجة المدموجة** — فلا يُمسح عمل أحد.
-      // م475 — المرضى النشطون أولاً (مرّةً للجهاز): قبل السحب الكامل كي
-      // تظهر قائمتهم فوراً. المؤشّرُ لا يُمسّ — السحبُ العاديُّ يكمل بعده.
-      // لا يرمي أبداً (أفضلُ جهد).
-      // S6 — جهازٌ جديد: نافذةٌ سريعة ثم مؤشّرٌ عند high_water. أيُّ إخفاقٍ ⇒
-      // null ⇒ المسارُ القديمُ حرفياً (تمهيد النشطين ثم السحب الكامل).
-      var fastDone = false;
-      try {
-        final fb = await runWindowBootstrap(ctx, onProgress: (p) {
-          if (p.coreReady && !_coreReady.isCompleted) _coreReady.complete();
-          _emitStatus(_buildCounts(
-              phase: 'bootstrap',
-              reason: reason,
-              syncedTotal: _syncedTotal + p.rows,
-              boot: p));
-        });
-        if (ctx.isStaleEpoch) return _stoppedCycle;
-        if (fb != null) {
-          fastDone = true;
-          merged += fb;
-          _syncedTotal += fb;
+      if (ctx.sparseReplication) {
+        // Never call bootstrap_window, active/tail/recent prefetch or global
+        // pull_changes in explicit sparse mode, including on failure/repair.
+        final owner = ctx.db.getOwnerUid();
+        if (owner == null || owner.isEmpty) throw StateError('Missing scoped owner');
+        var lease = true;
+        bool current() => lease && !ctx.isStaleEpoch &&
+            genAtStart == _engineGeneration;
+        final control = await pullSparseStartup(ctx, ownerUid: owner,
+            isScopeCurrent: current).timeout(
+              const Duration(milliseconds: cycleTimeoutMs),
+              onTimeout: () {
+                lease = false;
+                throw TimeoutException('Scoped control pull timed out');
+              },
+            );
+        if (!current()) return _stoppedCycle;
+        merged += control.merged;
+        _syncedTotal += control.merged;
+        sparseControlReady = control.complete;
+        if (!control.complete) {
+          // The durable scoped resume point is retained for a genuine retry;
+          // do not mark a partial settings pull as a completed startup.
+          throw StateError('Scoped control pull incomplete');
         }
-      } catch (_) {/* سحبٌ كاملٌ كما كان */}
-      try {
-        final ab = fastDone ? 0 : await runActiveBootstrap(ctx);
-        if (ctx.isStaleEpoch) return _stoppedCycle;
-        if (ab > 0) {
-          merged += ab;
-          _syncedTotal += ab;
+        _emitStatus(_buildCounts(
+            phase: 'running', reason: reason,
+            syncedTotal: _syncedTotal, sparseControlReady: true));
+        final alreadyStarted = _sparseStartupFinished;
+        _sparseStartupFinished = true;
+        List<SparseScope> completedScopes = const [];
+        if (alreadyStarted) {
+          final active = await _activeHydrator.run(isCurrent: current);
+          if (!current()) return _stoppedCycle;
+          merged += active.merged;
+          _syncedTotal += active.merged;
+          sparseActiveFailed = active.failedScopes > 0;
+          sparseActiveIncomplete = active.incompleteScopes > 0;
+          completedScopes = active.completedScopes;
+          // The normal poll continues the bounded sweep. Do not schedule
+          // immediate cycles for every remaining active marker.
         }
-      } catch (_) {/* تخطٍّ — السحبُ العاديُّ يغطّي */}
-      final pl = await _withTimeout(
-          pullOnce(ctx,
-              budgetMs: pullBudgetMs, maxPages: pullMaxPagesPerCycle),
-          cycleTimeoutMs,
-          'pull');
-      if (ctx.isStaleEpoch) return _stoppedCycle;
-      merged += pl.merged;
-      // م472/P0 — تراكمٌ للعرض فقط (لا قرار). يُحفَظ بعد نجاح السحب.
-      _syncedTotal += pl.merged;
-      // م473-أحدث — الأشهرُ الأخيرةُ أوّلاً (مرّةٌ واحدةٌ للجهاز): بعد
-      // السحب (فالإعداداتُ تصل أوّلاً وتفتح البوابة) وقبل الدفع (المدموجُ
-      // نظيفٌ فلا يتأثّر). متسلسلٌ عمداً — لا كتابةَ متوازيةَ مع دمجِ
-      // السحب. وفي العادةِ يُسكَت فوراً (وسمٌ أو مؤشّرٌ موجودان).
-      // م474 — وقبلَ الأشهرِ الذيلُ (الأحدثُ إدخالاً أوّلاً لأيِّ تاريخ:
-      // «سجلُّ إدخالِ اليوم» كاملاً فوراً، ومريضٌ قديمٌ عولج اليومَ حديثٌ).
-      // 🔴 لا يعطّل الدورةَ أبداً: أفضلُ جهدٍ، والاكتمالُ للسحب العاديّ.
-      try {
-        final tb = await runTailBootstrap(ctx);
+        // Unknown/legacy dirty rows must remain pending rather than being
+        // pushed without first reconciling their exact remote state.
+        scopedEligible = (entity, row) => current() &&
+            ((entity == 'settings' && sparseControlDirtySettingAllowed(row)) ||
+                completedScopes.any((scope) =>
+                    _eligibleInSparseScope(scope, entity, row)));
+      } else {
+        // م18/2 — عزل «أول مزامنة على جهاز فارغ»: جهاز لم يسحب قط (لا مؤشر
+        // بعد) يسحب أولاً قبل أول دفع. التوأم الدلالي لملء loadAfterSync عند
+        // الدخول في الأصل: حالة الحساب تصل محلياً وتُدمج (بنيوياً للإعدادات)
+        // قبل أن يسافر أي صف محلي، فلا يسبق دفعُ config شبه فارغ بساعة أحدث
+        // إعداداتِ الحساب على الخادم فيمسح خطط العلاج وقوائم العيادات.
+        // بعد نجاح أول سحب يتقدم المؤشر فتعود الدورة push→pull حرفياً.
+        // v31 — **سحب ثم دفع** (كان دفعاً ثم سحباً): الخادم يحسم الصف كاملاً
+        // بالدفعة الأخيرة، فمن يدفع أولاً كان يفقد تعديله إذا دفع الآخر
+        // لقطةً أقدم بعده. بالسحب أولاً يُدمج ما على الخادم حقلاً بحقل في
+        // صفنا المحلي، ثم نَدفع **النتيجة المدموجة** — فلا يُمسح عمل أحد.
+        // م475 — المرضى النشطون أولاً (مرّةً للجهاز): قبل السحب الكامل كي
+        // تظهر قائمتهم فوراً. المؤشّرُ لا يُمسّ — السحبُ العاديُّ يكمل بعده.
+        // لا يرمي أبداً (أفضلُ جهد).
+        // S6 — جهازٌ جديد: نافذةٌ سريعة ثم مؤشّرٌ عند high_water. أيُّ إخفاقٍ ⇒
+        // null ⇒ المسارُ القديمُ حرفياً (تمهيد النشطين ثم السحب الكامل).
+        var fastDone = false;
+        try {
+          final fb = await runWindowBootstrap(ctx, onProgress: (p) {
+            if (p.coreReady && !_coreReady.isCompleted) _coreReady.complete();
+            _emitStatus(_buildCounts(
+                phase: 'bootstrap',
+                reason: reason,
+                syncedTotal: _syncedTotal + p.rows,
+                boot: p));
+          });
+          if (ctx.isStaleEpoch) return _stoppedCycle;
+          if (fb != null) {
+            fastDone = true;
+            merged += fb;
+            _syncedTotal += fb;
+          }
+        } catch (_) {/* سحبٌ كاملٌ كما كان */}
+        try {
+          final ab = fastDone ? 0 : await runActiveBootstrap(ctx);
+          if (ctx.isStaleEpoch) return _stoppedCycle;
+          if (ab > 0) {
+            merged += ab;
+            _syncedTotal += ab;
+          }
+        } catch (_) {/* تخطٍّ — السحبُ العاديُّ يغطّي */}
+        final pl = await _withTimeout(
+            pullOnce(ctx,
+                budgetMs: pullBudgetMs, maxPages: pullMaxPagesPerCycle),
+            cycleTimeoutMs,
+            'pull');
         if (ctx.isStaleEpoch) return _stoppedCycle;
-        if (tb > 0) {
-          merged += tb;
-          _syncedTotal += tb;
+        merged += pl.merged;
+        // م472/P0 — تراكمٌ للعرض فقط (لا قرار). يُحفَظ بعد نجاح السحب.
+        _syncedTotal += pl.merged;
+        // م473-أحدث — الأشهرُ الأخيرةُ أوّلاً (مرّةٌ واحدةٌ للجهاز): بعد
+        // السحب (فالإعداداتُ تصل أوّلاً وتفتح البوابة) وقبل الدفع (المدموجُ
+        // نظيفٌ فلا يتأثّر). متسلسلٌ عمداً — لا كتابةَ متوازيةَ مع دمجِ
+        // السحب. وفي العادةِ يُسكَت فوراً (وسمٌ أو مؤشّرٌ موجودان).
+        // م474 — وقبلَ الأشهرِ الذيلُ (الأحدثُ إدخالاً أوّلاً لأيِّ تاريخ:
+        // «سجلُّ إدخالِ اليوم» كاملاً فوراً، ومريضٌ قديمٌ عولج اليومَ حديثٌ).
+        // 🔴 لا يعطّل الدورةَ أبداً: أفضلُ جهدٍ، والاكتمالُ للسحب العاديّ.
+        try {
+          final tb = await runTailBootstrap(ctx);
+          if (ctx.isStaleEpoch) return _stoppedCycle;
+          if (tb > 0) {
+            merged += tb;
+            _syncedTotal += tb;
+          }
+          final rb = await runRecentBootstrap(ctx);
+          if (ctx.isStaleEpoch) return _stoppedCycle;
+          if (rb > 0) {
+            merged += rb;
+            _syncedTotal += rb;
+          }
+        } catch (_) {
+          /* تمهيدٌ فاشلٌ = سحبٌ عاديٌّ كما كان */
         }
-        final rb = await runRecentBootstrap(ctx);
-        if (ctx.isStaleEpoch) return _stoppedCycle;
-        if (rb > 0) {
-          merged += rb;
-          _syncedTotal += rb;
-        }
-      } catch (_) {
-        /* تمهيدٌ فاشلٌ = سحبٌ عاديٌّ كما كان */
+        drainMore = pl.hasMore;
       }
-      final pr =
-          await _withTimeout(pushOnce(ctx), cycleTimeoutMs, 'push');
+      // In sparse mode the control scope has completed or thrown above.
+      // Restrict the unchanged idempotent push path to eligible rows.
+      final pr = await _withTimeout(
+          ctx.sparseReplication
+              ? pushOnce(ctx, eligible: scopedEligible!)
+              : pushOnce(ctx),
+          cycleTimeoutMs, 'push');
       if (ctx.isStaleEpoch) return _stoppedCycle;
       pushed = pr.pushed;
       // م472-بطء — «بقيت صفوف» من السحب أيضاً ⇒ دورةٌ فورية تُكمل (فيبقى
       // التطبيق حيّاً: كلُّ دورةٍ مقنَّنةٌ تُسلّم الخيط).
-      drainMore = pr.hasMore || pl.hasMore;
+      drainMore = drainMore || pr.hasMore;
       // م193 — رفض الخادم عملياتِ عيادةٍ قراءة-فقط (تخبئة باردة التقطت
       // أوفلاين قبل وصول التخفيض): الشفاء الذاتي يعيد تحقق الترخيص.
       if (pr.rejectedReadonly > 0) {
@@ -423,6 +544,15 @@ class SyncEngine {
         }
       }
 
+      if (ctx.sparseReplication && getQuarantinedCount(ctx) > 0) {
+        // A completed read window is not a completed write reconciliation.
+        // Keep the independent control proof for an admitted shell, but do
+        // not advance the successful-sync timestamp or report full success.
+        sparseActiveIncomplete = true;
+      }
+      if (sparseActiveFailed) {
+        throw StateError('One or more active patient scopes failed');
+      }
       _cycleRetries = 0;
       _backoffUntil = 0;
       // م195 — فحصٌ دوريٌّ خفيف بعد دورةٍ ناجحة (المضيف يكبح تواتره).
@@ -433,8 +563,10 @@ class SyncEngine {
         } catch (_) {/* أفضل جهد */}
       }
       if (ctx.isStaleEpoch) return _stoppedCycle;
-      setMetaValue(
-          ctx.db, lastSyncKey, '${DateTime.now().millisecondsSinceEpoch}');
+      if (!sparseActiveIncomplete) {
+        setMetaValue(
+            ctx.db, lastSyncKey, '${DateTime.now().millisecondsSinceEpoch}');
+      }
     } on MembershipRevokedException {
       if (ctx.isStaleEpoch) return _stoppedCycle;
       // م-عزل — الخادم يقول إن هذا الحساب أُوقف: لا تراجعٌ أُسّي ولا إعادة
@@ -451,19 +583,25 @@ class SyncEngine {
           } catch (_) {/* أفضل جهد */}
         }
       }
-    } catch (_) {
+    } catch (error) {
       if (ctx.isStaleEpoch) return _stoppedCycle;
+      sparseControlBlocked = ctx.sparseReplication && !sparseControlReady &&
+          (error is SparseControlUnsupportedException || error is FormatException);
       ok = false;
       _cycleRetries += 1;
       _backoffUntil = DateTime.now().millisecondsSinceEpoch + _nextBackoff();
     } finally {
       if (!ctx.isStaleEpoch) {
         _emitStatus(_buildCounts(
-          phase: ok ? 'complete' : (revoked ? 'revoked' : 'error'),
+          phase: ok
+              ? (sparseActiveIncomplete ? 'partial' : 'complete')
+              : (revoked ? 'revoked' : 'error'),
           reason: reason,
           pushed: pushed,
           merged: merged,
           syncedTotal: _syncedTotal,
+          sparseControlReady: sparseControlReady,
+          sparseControlBlocked: sparseControlBlocked,
         ));
       }
     }
@@ -488,6 +626,7 @@ class SyncEngine {
         !_pausedByLifecycle &&
         ok &&
         merged > 0 &&
+        !ctx.sparseReplication &&
         !drainMore) {
       var pending = 0;
       try {
@@ -496,10 +635,30 @@ class SyncEngine {
       if (pending > 0) kickSync(kickDebounceMs);
     }
     return CycleResult(
-        ok: ok,
-        status: ok ? 'ok' : (revoked ? 'revoked' : 'error'),
+        ok: ok && !sparseActiveIncomplete,
+        status: ok ? (sparseActiveIncomplete ? 'partial' : 'ok')
+            : (revoked ? 'revoked' : 'error'),
         pushed: pushed,
-        merged: merged);
+        merged: merged,
+        sparseControlReady: sparseControlReady);
+  }
+
+  bool _eligibleInSparseScope(SparseScope scope, String entity, Row row) {
+    // A previously completed scope cannot authorize writes for a new cache
+    // generation. Read the marker immediately before building each operation.
+    final marker = ActivePatientCache(ctx.db).activity(
+        clinicId: scope.clinicId!, patientId: scope.patientId!);
+    if (marker?['generation'] != scope.generation ||
+        row['owner_uid'] != scope.ownerUid) {
+      return false;
+    }
+    if (entity == 'patients') return row['id'] == scope.patientId;
+    return const {
+      'records', 'prosthetics', 'debts', 'appointments', 'xrays',
+      'queue_patients',
+    }.contains(entity) &&
+        row['patient_id'] == scope.patientId &&
+        row['clinic_id'] == scope.clinicId;
   }
 
   /// Debounced trigger (after local writes / `kickSync`).
@@ -511,6 +670,13 @@ class SyncEngine {
     _kickT = Timer(Duration(milliseconds: delay), () {
       _kickT = null;
       if (gen != _engineGeneration || _pausedByLifecycle) return;
+      if (_runningFuture != null) {
+        // A write after the current push batch was read must not be lost by
+        // merely joining this cycle. Check for outstanding writes at the end
+        // rather than automatically running another pull for a presence kick.
+        _kickAfterCurrent = true;
+        return;
+      }
       unawaited(runCycle('kick'));
     });
   }
@@ -587,8 +753,19 @@ class SyncEngine {
   /// [emitStatus] is false during provider disposal: neither status callbacks
   /// nor the network-status reader may access a disposed provider container.
   Future<void> stopEngine({bool emitStatus = true}) async {
-    _engineGeneration++;
+    IndependentMaintenanceRuntime.of(ctx.db).invalidate();
+    final stopGeneration = ++_engineGeneration;
+    _coldHistoryGeneration++;
+    // Release waiters immediately; the old network response is fenced before
+    // every merge batch and may not write freshness to a stopped database.
+    for (final flight in _coldHistoryFlights.values) {
+      if (!flight.isCompleted) {
+        flight.complete(const PatientHistoryOutcome(merged:0,ok:false,capped:false));
+      }
+    }
+    _coldHistoryFlights.clear();
     _started = false;
+    _kickAfterCurrent = false;
     _pausedByLifecycle = false;
     _timer?.cancel();
     _timer = null;
@@ -606,7 +783,8 @@ class SyncEngine {
         await inflight;
       } catch (_) {}
     }
-    _running = false;
+    if (stopGeneration != _engineGeneration) return;
+    if (_runningFuture == null) _running = false;
     // A stopped engine has no work in flight. Clear the header's progress
     // even when no successful cycle follows (offline, logout, auto-sync off).
     if (emitStatus && !ctx.isStaleEpoch) {
@@ -630,7 +808,12 @@ class SyncEngine {
   /// القناةَ. **ولا ترمي أبداً.**
   Future<List<Row>> searchColdPatientsNow(String query) async {
     try {
-      if (!isColdNameSearchEnabled()) return const [];
+      // Sparse directory results are ephemeral. Never merge a broad legacy
+      // name lookup merely because the user viewed/searches a patient.
+      if (!ctx.replicationAdmitted || ctx.sparseReplication ||
+          !isColdNameSearchEnabled()) {
+        return const [];
+      }
       final q = query.trim();
       if (q.length < 2) return const [];
       if (!ctx.isOnline()) return const [];
@@ -665,51 +848,79 @@ class SyncEngine {
   Future<PatientHistoryOutcome> fetchPatientHistoryOutcome(
       {String? key, String? name}) async {
     const fail = PatientHistoryOutcome(merged: 0, ok: false, capped: false);
-    if (ctx.isStaleEpoch) return fail;
-    try {
-      if (!isHistoryOnOpenEnabled()) return fail;
-      if ((key ?? '').trim().isEmpty && (name ?? '').trim().isEmpty) {
-        return fail;
-      }
-      if (!ctx.isOnline()) return fail;
-      final t = ctx.transport;
-      if (t is! ColdPatientReadTransport) return fail;
-      final memKey = (key ?? '').trim().isNotEmpty ? key!.trim() : name!.trim();
-      // م475/و-3 — لا جلبَ مزدوجاً لمريضٍ جارٍ، ولا إعادةَ جلبٍ ضمن نافذة
-      // الصلاحية (تُخزَّن محلياً في meta بوسمِ الوقت، فتبقى دون اتصال).
-      if (coldHistoryInFlight.contains(memKey)) return fail;
-      if (_coldHistoryFresh(memKey)) {
-        return const PatientHistoryOutcome(merged: 0, ok: true, capped: false);
-      }
-      coldHistoryInFlight.add(memKey);
-      try {
-        final found = await (t as ColdPatientReadTransport)
-            .fetchPatientHistory(key: key, name: name);
-        if (ctx.isStaleEpoch) return fail;
-        final capped = found.length >= kPatientHistoryRowCap;
-        if (found.isEmpty) {
-          _markColdHistory(memKey);
-          return const PatientHistoryOutcome(
-              merged: 0, ok: true, capped: false);
-        }
-        var merged = 0;
-        try {
-          merged = await mergePageInBatches(ctx, found);
-        } catch (_) {
-          return PatientHistoryOutcome(merged: merged, ok: false, capped: capped);
-        }
-        if (ctx.isStaleEpoch) return fail;
-        if (!capped) _markColdHistory(memKey);
-        if (merged > 0) {
-          _notifyProjection((merged: merged, reason: 'cold-history'));
-        }
-        return PatientHistoryOutcome(merged: merged, ok: true, capped: capped);
-      } finally {
-        coldHistoryInFlight.remove(memKey);
-      }
-    } catch (_) {
+    if (ctx.isStaleEpoch || !ctx.replicationAdmitted || ctx.sparseReplication) {
       return fail;
     }
+    try {
+      if (!isHistoryOnOpenEnabled()) return fail;
+      final request = (owner:ctx.db.getOwnerUid(),key:(key??'').trim(),
+          name:(name??'').trim(),eviction:coldHistoryEvictionGeneration(ctx.db));
+      if (request.key.isEmpty && request.name.isEmpty) return fail;
+      final t = ctx.transport;
+      if (t is! ColdPatientReadTransport) return fail;
+      final joined = _coldHistoryFlights[request];
+      if (joined != null) {
+        final generation = _coldHistoryGeneration;
+        final outcome = await joined.future;
+        if (ctx.isStaleEpoch || ctx.db.getOwnerUid()!=request.owner ||
+            generation!=_coldHistoryGeneration ||
+            coldHistoryEvictionGeneration(ctx.db)!=request.eviction) {
+          return fail;
+        }
+        // Same source truth, no duplicate merged-row count.
+        return PatientHistoryOutcome(merged:0,ok:outcome.ok,capped:outcome.capped);
+      }
+      if (!ctx.isOnline()) return fail;
+      if (_coldHistoryFresh(request)) {
+        return const PatientHistoryOutcome(merged: 0, ok: true, capped: false);
+      }
+      final flight = Completer<PatientHistoryOutcome>();
+      _coldHistoryFlights[request] = flight;
+      final generation = _coldHistoryGeneration;
+      bool current() {
+        try {
+          return !ctx.isStaleEpoch && ctx.replicationAdmitted &&
+              !ctx.sparseReplication && isHistoryOnOpenEnabled() &&
+              ctx.db.getOwnerUid()==request.owner && generation==_coldHistoryGeneration &&
+              coldHistoryEvictionGeneration(ctx.db)==request.eviction;
+        } catch (_) { return false; }
+      }
+      unawaited(() async {
+        var result = fail;
+        try {
+          final found = await (t as ColdPatientReadTransport).fetchPatientHistory(
+              key:request.key,name:request.name);
+          if (!current()) return;
+          final capped = found.length>=kPatientHistoryRowCap;
+          var merged = 0;
+          try {
+            merged = await mergePageInBatches(ctx,found,isCurrent:current);
+          } on IncompleteMergePageException catch (error) {
+            merged = error.merged;
+            if (current() && merged>0) {
+              _notifyProjection((merged:merged,reason:'cold-history'));
+            }
+            result = PatientHistoryOutcome(merged:merged,ok:false,capped:capped);
+            return;
+          } catch (_) {
+            result = PatientHistoryOutcome(merged:merged,ok:false,capped:capped);
+            return;
+          }
+          if (!current()) return;
+          if (!capped) _markColdHistory(request);
+          if (merged>0) _notifyProjection((merged:merged,reason:'cold-history'));
+          result = PatientHistoryOutcome(merged:merged,ok:true,capped:capped);
+        } catch (_) {
+          // Never stamp on failed or incomplete responses.
+        } finally {
+          if (identical(_coldHistoryFlights[request],flight)) {
+            _coldHistoryFlights.remove(request);
+          }
+          if (!flight.isCompleted) flight.complete(current()?result:fail);
+        }
+      }());
+      return await flight.future;
+    } catch (_) { return fail; }
   }
 
   /// م475/ه-2 — صفحةُ بحثٍ خادميٍّ مقسَّمٍ (اسم/هاتف/رقم ملف)، تُدمَج محلياً.
@@ -720,7 +931,8 @@ class SyncEngine {
     int limit = 25,
   }) async {
     try {
-      if (!isColdNameSearchEnabled()) {
+      if (!ctx.replicationAdmitted || ctx.sparseReplication ||
+          !isColdNameSearchEnabled()) {
         return const ServerSearchPage(
             rows: [], hasMore: false, lastId: null, merged: 0);
       }
@@ -736,29 +948,51 @@ class SyncEngine {
     }
   }
 
-  /// م475/و-3 — وسمُ آخرِ جلبٍ لملفِ مريضٍ في `meta` (`cold_hist.<key>`).
-  void _markColdHistory(String memKey) {
-    if (ctx.isStaleEpoch) return;
-    try {
-      setMetaValue(ctx.db, '$coldHistMetaPrefix$memKey',
-          '${DateTime.now().millisecondsSinceEpoch}');
-    } catch (_) {/* وسمٌ ضائعٌ = جلبٌ إضافيٌّ آمن */}
-  }
+  String _coldHistoryMetaKey(_ColdHistoryRequest request) =>
+      '$coldHistMetaPrefix${request.key.isNotEmpty?request.key:request.name}';
 
-  bool _coldHistoryFresh(String memKey) {
-    try {
-      final v = getMetaValue(ctx.db, '$coldHistMetaPrefix$memKey');
-      final at = int.tryParse('${v ?? ''}');
-      if (at == null) return false;
-      return DateTime.now().millisecondsSinceEpoch - at < coldHistTtlMs;
-    } catch (_) {
-      return false;
+  /// Old timestamps did not identify the exact request pair or owner.
+  void _markColdHistory(_ColdHistoryRequest request) {
+    if (ctx.isStaleEpoch || ctx.db.getOwnerUid()!=request.owner || request.eviction==null) {
+      return;
     }
+    try {
+      setMetaValue(ctx.db,_coldHistoryMetaKey(request),jsonEncode({
+        'version':2,'owner':request.owner,'key':request.key,'name':request.name,
+        'epoch':ctx.accountEpoch,'eviction':request.eviction,
+        'at':DateTime.now().millisecondsSinceEpoch,
+      }),request.owner??'');
+    } catch (_) {/* lost stamp is a safe extra fetch */}
   }
 
-  /// م475/و-3 — هل ملفُ المريض قيد الجلب الآن؟ (لمؤشّر التحميل في الواجهة).
-  bool isColdHistoryLoading(String key) =>
-      coldHistoryInFlight.contains(key.trim());
+  bool _coldHistoryFresh(_ColdHistoryRequest request) {
+    if (request.eviction==null) return false;
+    try {
+      final row = ctx.db.queryFirst('SELECT value,user_id FROM sync_meta WHERE key=?',
+          [_coldHistoryMetaKey(request)]);
+      if (row==null || row['user_id']!=(request.owner??'')) return false;
+      final proof = jsonDecode('${row['value']}');
+      if (proof is! Map || proof['version']!=2 || proof['owner']!=request.owner ||
+          proof['key']!=request.key || proof['name']!=request.name ||
+          proof['epoch']!=ctx.accountEpoch || proof['eviction']!=request.eviction ||
+          proof['at'] is! int) {
+        return false;
+      }
+      final age = DateTime.now().millisecondsSinceEpoch-(proof['at'] as int);
+      return age>=0 && age<coldHistTtlMs;
+    } catch (_) { return false; }
+  }
+
+  bool isColdHistoryLoading(String key) {
+    if (ctx.isStaleEpoch) return false;
+    try {
+      final owner = ctx.db.getOwnerUid();
+      final eviction = coldHistoryEvictionGeneration(ctx.db);
+      return _coldHistoryFlights.keys.any((request)=>request.owner==owner &&
+          request.eviction==eviction &&
+          (request.key.isNotEmpty?request.key:request.name)==key.trim());
+    } catch (_) { return false; }
+  }
 
   /// Re-arm quarantined rows then reconcile.
   ///
@@ -774,8 +1008,8 @@ class SyncEngine {
 
   /// Snapshot of engine status (one-off reads).
   EngineStatus getEngineStatus() => _buildCounts(
-        phase: _running ? 'running' : 'idle',
-        cursor: getCursor(ctx),
+        phase: _running ? 'running' : (_lastPhase ?? 'idle'),
+        cursor: ctx.sparseReplication ? null : getCursor(ctx),
         syncedTotal: _syncedTotal,
       );
 }

@@ -36,6 +36,8 @@ import 'package:dental_clinic_flutter/data/repositories/repositories.dart';
 import 'package:dental_clinic_flutter/features/xrays/xray_pipeline.dart';
 import 'package:dental_clinic_flutter/features/xrays/xray_store.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:crypto/crypto.dart' show sha256;
+import 'package:image/image.dart' as img;
 
 /// طرفٌ بعيدٌ مزيّفٌ يمثّل **الخادمَ القديم**: مفتاحٌ جديدٌ لكلِّ طلب.
 /// (فلو بقي الحارسُ ناقصاً ظهر التكرارُ في العدّ حتماً.)
@@ -49,6 +51,7 @@ class _FakeRemote implements XrayRemote {
   final bool throwAfterStore;
 
   int uploads = 0;
+  Uint8List? lastUploadedBytes;
   int n = 0;
 
   /// «سطلُ» التخزين: مفتاحٌ ← اسمُ الملفِّ الحتميّ.
@@ -60,6 +63,7 @@ class _FakeRemote implements XrayRemote {
       String fileName = '',
       String contentType = 'image/jpeg'}) async {
     uploads++;
+    lastUploadedBytes = Uint8List.fromList(bytes);
     if (hold != null) await hold;
     final k = 'srv/${++n}_$fileName'; // مفتاحٌ جديدٌ كلَّ مرّة (السلوكُ القديم)
     bucket[k] = fileName;
@@ -91,7 +95,7 @@ void main() {
     store = XrayStore(repos: repos, baseDir: tmp.path, uid: 'u1');
   });
   tearDown(() {
-    db.db.close();
+    db.close();
     tmp.deleteSync(recursive: true);
   });
 
@@ -112,6 +116,73 @@ void main() {
   int uploadedRows() => (repos.xrays.getAll() as List)
       .where((r) => '${(r as Map)['upload_status']}' == 'uploaded')
       .length;
+
+  test('new sync and async ingestion persist the full-file checksum', () async {
+    final image = Uint8List.fromList(img.encodePng(img.Image(width: 4, height: 4)));
+    final direct = store.ingest('Synthetic', 'direct.png', image);
+    final background = await store.ingestAsync('Synthetic', 'async.png', image);
+    for (final result in [direct, background]) {
+      final stored = store.fileBytes(result.key)!;
+      final row = repos.xrays.getById(result.key)!;
+      expect(row['upload_status'], 'pending');
+      expect(row['bytes'], stored.length);
+      expect(row['checksum'], sha256.convert(stored).toString());
+    }
+  });
+
+  test('restart: preview-only or damaged full X-ray stays pending; exact full file uploads once',
+      () async {
+    // Use an actual file-backed database and reconstruct both storage and
+    // the pipeline, rather than retaining their in-memory state on restart.
+    store.close();
+    db.close();
+    final dbPath = '${tmp.path}/restart.db';
+    db = LocalDb.open(dbPath);
+    repos = Repositories(db);
+    store = XrayStore(repos: repos, baseDir: tmp.path, uid: 'u1');
+    const id = 'xray/u1/pat/preview-restart.jpg';
+    final full = Uint8List.fromList(List<int>.filled(64, 7));
+    final preview = Uint8List.fromList(List<int>.filled(8, 1));
+    final expectedChecksum = sha256.convert(full).toString();
+    repos.xrays.addXray('Synthetic', id,
+        bytes: full.length, checksum: expectedChecksum);
+    store.writeFileBytes(id, full);
+    store.writeThumbBytes(id, preview);
+    store.deleteFile(id); // simulate missing original; the preview survived
+    store.close();
+    db.close();
+    db = LocalDb.open(dbPath);
+    repos = Repositories(db);
+    store = XrayStore(repos: repos, baseDir: tmp.path, uid: 'u1');
+
+    final remote = _FakeRemote();
+    final pipe = XrayPipeline(db: db, repos: repos, store: store,
+        remote: remote, verifyChecksum: false);
+    Future<void> stillPending() async {
+      final result = await pipe.drainUploads();
+      expect(result, (uploaded: 0, kept: 1));
+      expect(remote.uploads, 0);
+      final row = repos.xrays.getById(id)!;
+      expect(row['upload_status'], 'pending');
+      expect(row['checksum'], expectedChecksum);
+      expect(row['bytes'], full.length);
+      expect(store.thumbnailBytes(id), orderedEquals(preview));
+      expect(isXrayDeleted(db, id), isFalse);
+    }
+    await stillPending();
+    store.writeFileBytes(id, Uint8List.fromList([1, 2, 3]));
+    await stillPending(); // known length mismatch
+    store.writeFileBytes(id, Uint8List.fromList(List<int>.filled(64, 9)));
+    await stillPending(); // same length, different SHA-256
+
+    store.writeFileBytes(id, full);
+    expect(await pipe.drainUploads(), (uploaded: 1, kept: 0));
+    expect(remote.uploads, 1);
+    expect(remote.lastUploadedBytes, orderedEquals(full));
+    expect(uploadedRows(), 1);
+    expect(await pipe.drainUploads(), (uploaded: 0, kept: 0));
+    expect(remote.uploads, 1);
+  });
 
   // ══════════════════════════════════════════════════════════════════════
   group('م378/أ — 🔴 التزامن: رحلتان على صفٍّ واحدٍ ⇒ رفعةٌ واحدة', () {

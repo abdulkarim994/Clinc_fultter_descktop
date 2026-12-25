@@ -21,7 +21,8 @@ import '../../core/search/normalize.dart'
         normalizeSearchName,
         normalizeSearchPhone,
         sqlTrim,
-        trigramSimilarity;
+        trigramSimilarity,
+        matchesReorderedSearchTokens;
 import '../../core/utils/ar_normalize.dart' show normPhone;
 import '../cloud/membership_transport.dart' show MembershipRevokedException;
 import 'hlc.dart' show isNewer, kMaxClockDriftMs;
@@ -70,6 +71,7 @@ class FakeSyncServer
     implements
         SyncTransport,
         BootstrapWindowTransport,
+        AnalysisIncomeFetchTransport,
         MoneySnapshotTransport,
         MoneyComputeTransport,
         MonthFetchTransport,
@@ -449,6 +451,31 @@ class FakeSyncServer
       snapshotStore['${r.clinicKey}|$month'] = (row: copy, fp: expectedFp);
     }
     return true;
+  }
+
+  final List<String> bootIncomeCalls = [];
+
+  @override
+  Future<List<PullRow>> fetchAnalysisIncomeMonth(
+    String month, {
+    String? afterId,
+    int limit = 200,
+  }) async {
+    bootIncomeCalls.add(month);
+    final found = (rows['records'] ?? const <String,SrvRow>{}).entries.where((e) {
+      final p=e.value.payload;
+      final flag=p['isAnalysis'];
+      return (flag==true || flag==1 || flag=='1' || flag=='true') &&
+          '${p['incomeDate'] ?? ''}'.startsWith(month) &&
+          !'${p['date'] ?? ''}'.startsWith(month) &&
+          (afterId==null || e.key.compareTo(afterId)>0);
+    }).toList()..sort((a,b)=>a.key.compareTo(b.key));
+    return [
+      for(final e in found.take(limit.clamp(1,200).toInt()))
+        PullRow(entity:'records',id:e.key,payload:e.value.payload,
+          clinicId:e.value.clinicId,hlc:e.value.hlc,deleted:e.value.deleted,
+          origin:e.value.origin,serverSeq:e.value.serverSeq,txid:e.value.txid),
+    ];
   }
 
   @override
@@ -981,7 +1008,8 @@ class FakeSyncServer
         bucket: bucket,
         sortKey: sortKey ?? nn,
       );
-      final nameHit = nq.isNotEmpty && nn.contains(nq);
+      final tokenHit = matchesReorderedSearchTokens(nn, nq);
+      final nameHit = nq.isNotEmpty && (nn.contains(nq) || tokenHit);
       final phoneHit = isPhone && np.contains(dq);
       final fileHit = cq.isNotEmpty && fc.startsWith(cq);
       if (nameHit || phoneHit || fileHit) {
@@ -997,7 +1025,12 @@ class FakeSyncServer
         } else {
           bucket = 2;
         }
-        ranked.add(mk(bucket));
+        final key = switch (bucket) {
+          1 => '${nn.startsWith(nq) || fileHit ? '0' : '1'}:$nn',
+          2 => '${tokenHit ? '0' : '1'}:$nn',
+          _ => nn,
+        };
+        ranked.add(mk(bucket, key));
       } else if (nq.runes.length >= 3) {
         final sim = trigramSimilarity(nn, nq);
         if (sim >= 0.3) {
@@ -1014,10 +1047,7 @@ class FakeSyncServer
       final k = _searchTextCompare(a.row.sortKey, b.row.sortKey);
       return k != 0 ? k : _searchTextCompare(a.row.id, b.row.id);
     });
-    final all = <PatientSearchRow>[
-      ...ranked,
-      for (final f in fuzzy.take(200)) f.row,
-    ];
+    final all = <PatientSearchRow>[...ranked, for (final f in fuzzy) f.row];
     int cmp(PatientSearchRow a, int bBucket, String bKey, String bId) {
       final c = a.bucket.compareTo(bBucket);
       if (c != 0) return c;

@@ -26,6 +26,7 @@ import 'package:flutter_riverpod/legacy.dart';
 
 import '../../../app/providers.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/search/normalize.dart' show isPhoneLikeQuery;
 import '../../patients/archive_store.dart' show PatientArchiveStore;
 import '../../patients/clinic_scope.dart' show medicalScopedKey;
 import '../../patients/file_code_scan.dart'
@@ -66,7 +67,8 @@ import '../../patients/scoped_list_rows.dart' show useScopedClinicQuery;
 import '../../../data/search/patient_search_session.dart'
     show PatientSearchSession;
 import '../../patients/unified_search_section.dart'
-    show UnifiedSearchServerSection, createAppPatientSearchSession;
+    show UnifiedSearchServerSection, createAppPatientSearchSession, thinDirectoryAvailable, explicitOwnerClinicDirectoryMode, explicitOwnerDirectoryClinics;
+import '../../appointments/owner_clinic_read_preview.dart';
 import '../../patients/patient_search_scope.dart'
     show PatientSearchScopeSnapshot, readPatientSearchScope;
 import '../../staff/staff_session.dart' show currentStaffProvider;
@@ -148,9 +150,24 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
   // Thin identity search cannot certify activity, archive or financial facts.
   // Those explicitly selected tools retain the existing local rich-card path.
   bool get _richLocalOnly =>
-      _phoneMode || _debtOnly || _showArchived || _sortBy != 'activity';
+      (_phoneMode && !isPhoneLikeQuery(_searchCtl.text)) ||
+      _debtOnly ||
+      _showArchived ||
+      _sortBy != 'activity';
 
-  bool get _canonicalSearch =>
+  bool get _sparseMode => ref.read(syncContextProvider).sparseReplication || ref.read(multiClinicOwnerReadOnlyPreviewProvider);
+  bool get _exactDebtBrowse => ref.read(syncContextProvider).sparseReplication && _debtOnly &&
+      _searchCtl.text.trim().isEmpty && !_showArchived && !_selectMode &&
+      _sortBy == 'activity' && thinDirectoryAvailable(ref);
+  bool get _unsupportedSparseFilter => _sparseMode && !_exactDebtBrowse &&
+      (_richLocalOnly || _selectMode);
+
+  bool get _thinDirectory => _searchCtl.text.trim().isEmpty &&
+      (!explicitOwnerClinicDirectoryMode(ref) ||
+        explicitOwnerDirectoryClinics(ref).contains(_clinicFilter)) &&
+      (!_richLocalOnly || _exactDebtBrowse) && !_selectMode && thinDirectoryAvailable(ref);
+
+  bool get _canonicalSearch => _thinDirectory ||
       _searchCtl.text.trim().isNotEmpty && !_richLocalOnly;
 
   Object get _searchFilterKey =>
@@ -231,6 +248,28 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
     }, const <ClinicPatientRow>[]);
   }
 
+  /// Select a proven server identity without requiring a local registry row.
+  /// The profile host verifies the exact ID before displaying remote details.
+  void _openThinTarget(PatientProfileTarget target) {
+    final scope = _liveScope();
+    if (!scope.isValid || !scope.permitsClinic(target.clinic) ||
+        (_clinicFilter != null && _clinicFilter != target.clinic) ||
+        target.patientId.trim().isEmpty) {
+      return;
+    }
+    setState(() {
+      _selectedAgg = PatientAgg(target.name, target.clinic, '', '');
+      _thinSelectionScope = scope;
+      _selectedTarget = target;
+      _selectedPatientId = target.patientId;
+      _selectedAutoPrint = false;
+      _analysesOpen = false;
+      _keyboardIndex = null;
+    });
+    // Keep the master result page and scroll position. Viewing a hit should
+    // neither hydrate storage nor trigger another directory/search request.
+  }
+
   final _searchFocus = FocusNode();
   int _lastBarcodeFocusRequest = 0;
   Map<String, Object?>? _lastPatientOpenRequest;
@@ -267,6 +306,7 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
   /// المريض المختار حالياً (null = لم يختر بعد).
   PatientAgg? _selectedAgg;
   PatientProfileTarget? _selectedTarget;
+  PatientSearchScopeSnapshot? _thinSelectionScope;
 
   /// م410 — معرّف صف المريض الدقيق الذي أنتج اختيار القائمة.
   String _selectedPatientId = '';
@@ -301,9 +341,13 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
   bool _hasMore = false;
 
   void _onListScroll() {
-    if (!_hasMore || !_listCtl.hasClients) return;
+    if (!_listCtl.hasClients) return;
     final pos = _listCtl.position;
-    if (pos.pixels < pos.maxScrollExtent - 600) return;
+    if (_canonicalSearch) {
+      _session.loadMoreNearEnd(pos.extentAfter);
+      return;
+    }
+    if (!_hasMore || pos.pixels < pos.maxScrollExtent - 600) return;
     setState(() => _pageOffset += kClinicPageSize);
   }
 
@@ -322,7 +366,10 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
     _session = createAppPatientSearchSession(
       ref,
       clinicFilter: () => _clinicFilter,
-      localOnly: () => _richLocalOnly,
+      directoryEnabled: () => (!_richLocalOnly || _exactDebtBrowse) && !_selectMode,
+      exactDebtDirectory: () => _exactDebtBrowse,
+      suppressLocalSearch: () => _unsupportedSparseFilter,
+      localOnly: () => (_richLocalOnly && !_exactDebtBrowse) || _unsupportedSparseFilter,
       filterKey: () => _searchFilterKey,
     );
     _listCtl.addListener(_onListScroll);
@@ -466,6 +513,7 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
     if (!_liveScope().permitsClinic(target.clinic)) return;
     setState(() {
       _selectedAgg = agg;
+      _thinSelectionScope = null;
       _selectedTarget = target;
       _selectedPatientId = target.patientId;
       _selectedAutoPrint = autoPrint;
@@ -517,6 +565,7 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
     final clinics = ref.read(clinicsProvider);
     setState(() {
       _selectedAgg = agg;
+      _thinSelectionScope = null;
       _selectedTarget = target;
       _selectedPatientId = target.patientId;
       _selectedAutoPrint = false;
@@ -540,6 +589,7 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
   void _openAnalyses() {
     setState(() {
       _analysesOpen = true;
+      _thinSelectionScope = null;
       _selectedAgg = null;
       _selectedTarget = null;
       _selectedPatientId = '';
@@ -948,8 +998,14 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
     ref.watch(membershipProvider);
     ref.watch(currentStaffProvider);
     ref.watch(syncContextProvider);
+    ref.watch(onlineProvider);
+    ref.watch(cloudConfigProvider);
+    ref.watch(multiClinicOwnerReadOnlyPreviewProvider);
+    final explicitReader = explicitOwnerClinicDirectoryMode(ref);
+    final exactClinics = explicitOwnerDirectoryClinics(ref);
     final permits = _liveScope();
-    if (_clinicFilter != null && !permits.permitsClinic(_clinicFilter!)) {
+    if (_clinicFilter != null && (!permits.permitsClinic(_clinicFilter!) ||
+        (explicitReader && !exactClinics.contains(_clinicFilter)))) {
       _clinicFilter = null;
       _keyboardIndex = null;
       _resetPage();
@@ -958,14 +1014,21 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
       });
     }
     if (_selectedTarget != null &&
-        !permits.permitsClinic(_selectedTarget!.clinic)) {
+        (!permits.permitsClinic(_selectedTarget!.clinic) ||
+            (_thinSelectionScope != null && _thinSelectionScope != permits))) {
+      _thinSelectionScope = null;
       _selectedTarget = null;
       _selectedAgg = null;
       _selectedPatientId = '';
     }
     final month = ref.watch(selectedMonthProvider);
     final cur = ref.watch(currencyProvider);
-    final canonicalSearch = _canonicalSearch;
+    final unsupportedSparse = _unsupportedSparseFilter;
+    final chooseClinic = explicitReader && _clinicFilter == null &&
+        _searchCtl.text.trim().isEmpty && !unsupportedSparse;
+    final unavailableDirectory = explicitReader && _clinicFilter != null &&
+        _searchCtl.text.trim().isEmpty && !_thinDirectory && !unsupportedSparse;
+    final canonicalSearch = _canonicalSearch || unsupportedSparse || chooseClinic || unavailableDirectory;
     // Do not even read the legacy aggregate providers behind the thin list.
     // Apart from cost, their row indices are not canonical patient identities.
     final rows = canonicalSearch ? const <ClinicPatientRow>[] : _buildRows(ref);
@@ -991,7 +1054,7 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
     // م170 — بطاقات المؤرشفة التاريخية تبقى في السجلات (عرضٌ وتصفح).
     // م470 — المزوّدُ المشترك مع الهاتف: شهرٌ واحدٌ لا التاريخُ كلُّه، ويُبنى
     // من المصادر نفسِها (`clinicsProvider`/`selectedMonthProvider`/المؤرشفة).
-    final cards = canonicalSearch
+    final cards = explicitReader || (canonicalSearch && (!_thinDirectory || _exactDebtBrowse))
         ? const <ClinicCard>[]
         : ref.watch(
             clinicCardsProvider(
@@ -1011,6 +1074,7 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
     final clinicStripExpanded =
         _clinicStripExpanded ?? (savedExpanded is bool ? savedExpanded : false);
     final showingClinicGateway =
+        !explicitReader && !unsupportedSparse && !_thinDirectory &&
         _clinicFilter == null &&
         !_showAllPatients &&
         !_selectMode &&
@@ -1069,7 +1133,7 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
           master: _MasterPanel(
             searchCtl: _searchCtl,
             searchFocus: _searchFocus,
-            clinics: clinics,
+            clinics: explicitReader ? exactClinics : clinics,
             clinicCards: cards,
             currency: cur,
             clinicFilter: _clinicFilter,
@@ -1082,7 +1146,7 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
             // البصرية غائبة: عيادةٌ محمية تبدو عاديةً تماماً.
             readonlyClinics: ref.watch(readonlyClinicsProvider),
             // م319 — الأسماءُ المؤرشفةُ تُوسم «مؤرشفة» بدل أن تبدو نشطة.
-            archivedClinics: ref
+            archivedClinics: explicitReader ? const <String>{} : ref
                 .watch(archivedClinicsShownProvider)
                 .map((e) => e.trim())
                 .toSet(),
@@ -1108,9 +1172,50 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
             rows: rows,
             session: _session,
             canonicalSearch: canonicalSearch,
+            explicitClinicReader: explicitReader,
+            chooseExplicitClinic: chooseClinic,
             // البحث الموحّد: ذيلُ القائمة أثناء البحث وحدَه.
-            serverSection: !canonicalSearch
-                ? null
+            serverSection: chooseClinic
+                ? Column(children: [
+                    const Padding(
+                      padding: EdgeInsets.all(12),
+                      child: Text('اختر عيادة لعرض قائمة مرضاها المؤكدة',
+                        key: Key('owner-directory-choose-clinic')),
+                    ),
+                    for (final clinic in exactClinics)
+                      Card(child: ListTile(
+                        key: ValueKey(('owner-directory-clinic', clinic)),
+                        title: Text(clinic),
+                        trailing: const Icon(Icons.chevron_left),
+                        onTap: () => _changeSearchView(() {
+                          _clinicFilter = clinic;
+                          _showAllPatients = false;
+                        }),
+                      )),
+                  ])
+                : unavailableDirectory
+                ? const Center(child: Text('قائمة العيادة المؤكدة غير متاحة؛ تحقق من الاتصال',
+                    key: Key('owner-directory-scope-unavailable')))
+                : unsupportedSparse
+                ? Center(child: Padding(
+                    padding: const EdgeInsets.all(20),
+                    child: Column(mainAxisSize: MainAxisSize.min, children: [
+                      const Text('هذا الفلتر غير متاح في التخزين الانتقائي. ألغِ الفلتر أو البحث المركب لعرض نتائج موثوقة.',
+                        key: Key('sparse-patient-filter-unavailable')),
+                      TextButton(
+                        onPressed: () => _changeSearchView(() {
+                          _debtOnly = false;
+                          _showArchived = false;
+                          _sortBy = 'activity';
+                          _phoneMode = false;
+                          _selectMode = false;
+                          _selected.clear();
+                        }),
+                        child: const Text('إلغاء الفلاتر المتقدمة'),
+                      ),
+                    ]),
+                  ))
+                : !canonicalSearch ? null
                 : UnifiedSearchServerSection(
                     // Filter/clinic intent is scoped separately from text;
                     // shared UI also fences the awaited opener by session token.
@@ -1118,17 +1223,19 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
                     session: _session,
                     showAllHits: true,
                     legacyCardKeyPrefix: 'dr-patient-card-',
-                    emptyText: 'لا نتائج مطابقة',
+                    emptyText: _exactDebtBrowse ? 'لا توجد ديون موجبة مرتبطة ومتحققة' :
+                        _thinDirectory ? 'لا يوجد مرضى' : 'لا نتائج مطابقة',
                     onOpenSelected: (h, clinicName) =>
                         _openServerHit(h.id, h.name, clinicName),
+                    onOpenThinTarget: _openThinTarget,
                   ),
             listController: _listCtl,
             moreToLoad: _hasMore,
             totalNames: _totalNames,
             selectedAgg: _selectedAgg,
             keyboardIndex: _keyboardIndex,
-            selectMode: _selectMode,
-            selectedKeys: _selected,
+            selectMode: _selectMode && !unsupportedSparse,
+            selectedKeys: unsupportedSparse ? const <String>{} : _selected,
             onClinicChanged: (c) => _changeSearchView(() {
               _clinicFilter = c;
               _showAllPatients = false;
@@ -1151,7 +1258,9 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
             onShowArchived: (v) => _changeSearchView(() {
               _showArchived = v;
             }),
-            richLocalOnlyLabel: _richLocalOnly
+            richLocalOnlyLabel: _exactDebtBrowse
+                ? 'ديون موجبة مسجلة ومتحققة، مرتبة بالاسم؛ لا تشمل الديون التاريخية غير المؤكدة أو غير المتسقة'
+                : unsupportedSparse ? null : _richLocalOnly
                 ? 'نتائج محلية فقط — الفلاتر المتقدمة تُتحقق على هذا الجهاز'
                 : null,
             identityKeyOf: (p) {
@@ -1253,6 +1362,8 @@ class _MasterPanel extends StatelessWidget {
     required this.rows,
     required this.session,
     required this.canonicalSearch,
+    required this.explicitClinicReader,
+    required this.chooseExplicitClinic,
     required this.richLocalOnlyLabel,
     required this.identityKeyOf,
     required this.fileCodeOf,
@@ -1309,6 +1420,7 @@ class _MasterPanel extends StatelessWidget {
   final List<ClinicPatientRow> rows;
   final PatientSearchSession session;
   final bool canonicalSearch;
+  final bool explicitClinicReader, chooseExplicitClinic;
   final String? richLocalOnlyLabel;
   final Object Function(ClinicPatientRow) identityKeyOf;
   final String Function(ClinicPatientRow) fileCodeOf;
@@ -1352,6 +1464,7 @@ class _MasterPanel extends StatelessWidget {
   Widget _buildPanel(BuildContext context) {
     final patientCount = canonicalSearch ? session.hits.length : rows.length;
     final gateway =
+        !canonicalSearch &&
         clinicFilter == null &&
         !showAllPatients &&
         !selectMode &&
@@ -1422,8 +1535,8 @@ class _MasterPanel extends StatelessWidget {
           // اسم الدكتور يحل محله تحت البحث كسلوك الهاتف). ──
           if (clinicFilter == null) ...[
             _PanelHeader(
-              count: gateway ? clinicCards.length : patientCount,
-              title: gateway ? 'العيادات' : 'المرضى',
+              count: chooseExplicitClinic ? clinics.length : gateway ? clinicCards.length : patientCount,
+              title: chooseExplicitClinic ? 'اختر عيادة' : gateway ? 'العيادات' : 'المرضى',
             ),
             const Divider(height: 1),
           ],
@@ -1500,7 +1613,7 @@ class _MasterPanel extends StatelessWidget {
                             Text(
                               moreToLoad
                                   ? '${rows.length} من ${totalNames ?? rows.length} مريض'
-                                  : '$patientCount مريض',
+                                  : explicitClinicReader ? '$patientCount معروض' : '$patientCount مريض',
                               style: TextStyle(
                                 fontSize: 10,
                                 height: 1.1,

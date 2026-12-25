@@ -40,6 +40,7 @@ import 'add_record_screen.dart' show openAddRecordSheet;
 import 'analysis_actions.dart' show promptAddAnalysisToVisit;
 import 'day_close_store.dart' show DayCloseStore, confirmClosedDayWrite;
 import 'home_logic.dart' hide JMap;
+import 'sparse_day_activity_dashboard.dart';
 import 'ledger_day.dart';
 import 'pay_breakdown_dialog.dart' show MixedPayCell;
 // م168 — حارسا الرؤية المركزيان للتحاليل الثلاثية (اختفاء شامل عند الإيقاف).
@@ -115,6 +116,9 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
 
   @override
   Widget build(BuildContext context) {
+    if (ref.watch(scopedDayReaderEnabledProvider)) {
+      return SparseDayActivityDashboard(initialDay: ref.watch(ledgerDayProvider));
+    }
     // م230 — نظيرُ لوحة المكتب في الهاتف: كان يقرأ ثلاثةَ جداولَ كاملةً في
     // كلِّ إعادةِ بناء — ومرشّحاتُ الشاشة (المدّة · العيادة · الدفع · البحث)
     // كلُّها `setState` لا تُغيّر صفاً. صار من المصدر المذكّر المشترك.

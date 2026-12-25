@@ -20,6 +20,8 @@ import 'package:path/path.dart' as p;
 import '../core/auth/auth_contracts.dart'
     show RegisterOutcome, SdkSessionBridge;
 import '../core/app_version.dart' show appVersion;
+import '../core/clinic_stabilization_flags.dart';
+import '../data/sync/sparse_sync.dart' show SparseSyncTransport;
 import '../core/error_log.dart' show errorLogFile, recordError;
 import '../features/records/ledger_day.dart' show viewDayProvider;
 import '../data/cloud/money_close_transport.dart';
@@ -71,7 +73,9 @@ import '../data/sync/error_push.dart'
         ErrorTransport,
         errorReportingEnabled,
         kErrorPushMarkerKey;
+import '../data/sync/selective_sync_admission.dart';
 import '../data/sync/context.dart';
+import '../data/sync/independent_runtime_fence.dart';
 import '../data/sync/engine.dart';
 import '../data/sync/local_window.dart' show LocalWindowEvictor;
 import '../features/finance/money_snapshots.dart'
@@ -418,15 +422,22 @@ final bookingAlertsTransportProvider =
 
 final moneyCloseTransportProvider = Provider<MoneyCloseTransport?>((ref) {
   final cfg = ref.watch(cloudConfigProvider);
+  // Local-mode snapshot reports must not restore auth or switch database
+  // owners merely by asking whether the server close transport is available.
+  if (cfg == null) return null;
   final auth = ref.watch(supabaseAuthProvider);
+  if (auth == null) return null;
   final session = ref.watch(authProvider);
-  if (cfg == null || auth == null || session is! SignedIn) return null;
-  return MoneyCloseTransport(
+  if (session is! SignedIn) return null;
+  final transport = MoneyCloseTransport(
     baseUrl: cfg.supabaseUrl,
     anonKey: cfg.anonKey,
     accessToken: auth.validAccessToken,
+    expectedUserId: session.user.uid,
     onUnauthorized: auth.forceRefresh,
   );
+  ref.onDispose(transport.close);
+  return transport;
 });
 
 final bookingAlertsRepositoryProvider = Provider<BookingAlertsRepository?>(
@@ -900,13 +911,99 @@ final accountPendingGateProvider = Provider<bool>(
   (ref) => ref.watch(cloudConfigProvider) != null,
 );
 
+/// Session-bound mode; no engine may pull globally while the real cloud
+/// transport's capability is unresolved. Local and established legacy
+/// transports retain their existing behavior. Explicit QA builds retain the
+/// previous controlled sparse fixture path.
+// An enrolled account must not enter a legacy editor against a partial replica.
+// Until the restricted exact profile is approved for automatic rollout,
+// only its explicit build switch permits the negotiated cohort.
+final clinicStabilizationBuildFlagsProvider = Provider<ClinicStabilizationBuildFlags>((ref) =>
+    clinicStabilizationBuildFlags);
+
+/// The combined APK is an account-specific test build. Keep the raw build
+/// switch independent of authentication; only this downstream provider may
+/// activate preview routes after signed-in UID and local owner both match.
+/// AuthController.build does not depend on this provider or syncContext.
+final clinicStabilizationRuntimeFlagsProvider = Provider<ClinicStabilizationBuildFlags>((ref) {
+  final flags = ref.watch(clinicStabilizationBuildFlagsProvider);
+  if (!flags.preview) return flags;
+  if (!flags.hasPreviewOwner || ref.watch(cloudConfigProvider) == null) {
+    return flags.forSignedInOwner(null);
+  }
+  ref.watch(accountEpochProvider);
+  final auth = ref.watch(authProvider);
+  final owner = ref.watch(localDbProvider).getOwnerUid();
+  final uid = auth is SignedIn ? auth.user.uid : null;
+  return flags.forSignedInOwner(uid == owner ? uid : null);
+});
+
+/// Separate explicit diagnostic build route. It is inert for every other UID,
+/// including production accounts signed into the same APK.
+final multiClinicStartupDiagnosticProvider = Provider<bool>((ref) {
+  final raw=ref.watch(clinicStabilizationBuildFlagsProvider);
+  if(!raw.preview || !raw.multiClinicStartupDiagnostic || !raw.hasPreviewOwner) {
+    return false;
+  }
+  return ref.watch(clinicStabilizationRuntimeFlagsProvider).multiClinicStartupDiagnosticRequested;
+});
+
+final selectiveProfileReadyProvider = Provider<bool>((ref) =>
+    !ref.watch(multiClinicStartupDiagnosticProvider) &&
+        ref.watch(clinicStabilizationRuntimeFlagsProvider).exactProfileRequested);
+
+final selectiveSessionAdmissionProvider = StateProvider<SelectiveSessionAdmission?>(
+    (ref) => null);
+
+final selectiveSyncModeProvider = Provider<SelectiveSyncMode>((ref) {
+  if (ref.watch(cloudConfigProvider) == null) return SelectiveSyncMode.legacy;
+  if (ref.watch(multiClinicStartupDiagnosticProvider)) return SelectiveSyncMode.blocked;
+  final transport = ref.watch(transportProvider);
+  final flags = ref.watch(clinicStabilizationBuildFlagsProvider);
+  if (flags.sparseFixtureAllowed(syntheticScopedTransport:
+      transport is FakeSyncServer && transport is SparseSyncTransport &&
+          transport is! SelectiveSyncCapabilityTransport)) {
+    return SelectiveSyncMode.sparse;
+  }
+  final epoch = ref.watch(accountEpochProvider);
+  final db = ref.watch(localDbProvider);
+  final owner = db.getOwnerUid();
+  if (transport is! SelectiveSyncCapabilityTransport) {
+    return owner != null && hasPriorSelectiveAdmission(db, owner)
+        ? SelectiveSyncMode.blocked : SelectiveSyncMode.legacy;
+  }
+  final admission = ref.watch(selectiveSessionAdmissionProvider);
+  return admission?.applies(owner, epoch) == true
+      ? admission!.mode : SelectiveSyncMode.undecided;
+});
+
+final sparseReplicationProvider = Provider<bool>((ref) =>
+    ref.watch(selectiveSyncModeProvider) == SelectiveSyncMode.sparse);
+
 final syncContextProvider = Provider<SyncContext>((ref) {
   // م-خروج آمن — سياقٌ جديد لكلّ حقبة حساب (القديم تُسقَط ردودُه المتأخرة).
-  ref.watch(accountEpochProvider);
-  return SyncContext(
-    db: ref.watch(localDbProvider),
+  final epoch = ref.watch(accountEpochProvider);
+  final mode = ref.watch(selectiveSyncModeProvider);
+  final db = ref.watch(localDbProvider);
+  final admission = ref.watch(selectiveSessionAdmissionProvider);
+  final sparse = ref.watch(sparseReplicationProvider);
+  final negotiatedSparse = sparse && mode == SelectiveSyncMode.sparse &&
+      admission?.mode == SelectiveSyncMode.sparse &&
+      admission?.applies(db.getOwnerUid(), epoch) == true;
+  // Independent cache is irrelevant until actual sparse admission. Do not
+  // pull authentication into the ordinary sync-context startup path.
+  final flags = negotiatedSparse
+      ? ref.watch(clinicStabilizationRuntimeFlagsProvider)
+      : ref.watch(clinicStabilizationBuildFlagsProvider);
+  final context = SyncContext(
+    db: db,
     repos: ref.watch(reposProvider),
     transport: ref.watch(transportProvider),
+    sparseReplication: sparse,
+    independentAppointmentCache: flags.independentAppointmentsAllowed(
+      negotiatedSparse: negotiatedSparse, encrypted: db.keyed),
+    replicationAdmitted: mode == SelectiveSyncMode.sparse ||
+        mode == SelectiveSyncMode.legacy,
     // بوابة المحرك — توأم getIsOnline: دورة أوفلاين تعود 'offline'
     // بلا نداء شبكة، ويستأنفها محفز إعادة الاتصال فور العودة.
     isOnline: () => ref.read(onlineProvider),
@@ -914,6 +1011,8 @@ final syncContextProvider = Provider<SyncContext>((ref) {
     // (العامل يخدمها بـ`?v=thumb`). تُقرأ حيّةً فتعطيلُ R2 يعيدها فوراً.
     hasCloudImages: () => ref.read(cloudConfigProvider)?.hasImages ?? false,
   );
+  ref.onDispose(context.invalidate);
+  return context;
 });
 
 /// م70 — الأرشفة الباردة: لا تُبنى إلا بوضع سحابي كامل (ناقل Supabase
@@ -922,7 +1021,11 @@ final syncContextProvider = Provider<SyncContext>((ref) {
 final coldArchiveProvider = Provider<ColdArchive?>((ref) {
   final remote = ref.watch(r2ClientProvider);
   final transport = ref.watch(transportProvider);
-  if (remote == null || transport is! ArchiveTransport) return null;
+  if (ref.watch(selectiveSyncModeProvider) != SelectiveSyncMode.legacy ||
+      ref.watch(sparseReplicationProvider) ||
+      remote == null || transport is! ArchiveTransport) {
+    return null;
+  }
   return ColdArchive(
     ctx: ref.watch(syncContextProvider),
     remote: remote,
@@ -1033,12 +1136,18 @@ final pendingXrayUploadsProvider = Provider<int>((ref) {
 final xrayUploadQueueProvider = Provider<XrayUploadQueue?>((ref) {
   final pipeline = ref.watch(xrayPipelineProvider);
   if (pipeline == null) return null;
+  final runtime=IndependentMaintenanceRuntime.of(ref.read(localDbProvider));
   final q = XrayUploadQueue(
     drain: () async {
-      await pipeline.drainUploads();
-      await pipeline.drainDeletes();
-      // نبضة الواجهة: تحدّث اللافتة وشارات «بانتظار الرفع» والمعارض.
-      ref.read(xrayVersionProvider.notifier).state++;
+      final maintenanceWork=runtime.beginActivity();
+      try {
+        await pipeline.drainUploads();
+        await pipeline.drainDeletes();
+        // نبضة الواجهة: تحدّث اللافتة وشارات «بانتظار الرفع» والمعارض.
+        ref.read(xrayVersionProvider.notifier).state++;
+      } finally {
+        maintenanceWork.close();
+      }
     },
   );
   var disposed = false;
@@ -1169,7 +1278,8 @@ final syncEngineProvider = Provider<SyncEngine>((ref) {
   var lastWindowRunMs = 0;
   engine.onCycleComplete = () async {
     final nowWin = DateTime.now().millisecondsSinceEpoch;
-    if (nowWin - lastWindowRunMs >= 10 * 60 * 1000) {
+    if (!engine.ctx.sparseReplication &&
+        nowWin - lastWindowRunMs >= 10 * 60 * 1000) {
       lastWindowRunMs = nowWin;
       // المحرّكُ ينتظر هذا الخطّاف ⇒ لا كتابةَ مزامنةٍ متزامنة مع الإخلاء
       // (معاملاتُه متزامنة)؛ فهو «خاملٌ» فعلياً طوال النداء.
@@ -1223,7 +1333,8 @@ final syncEngineProvider = Provider<SyncEngine>((ref) {
     // في الأصل): جهازان أضافا/رتّبا معاً يتقاربان على نفس الأرقام بلا
     // تأرجح. idempotent فلا كتابة بعد التقارب. أفضل جهد — لا يفشل الإسقاط.
     try {
-      if (info.entities.isEmpty || info.entities.contains('queue_patients')) {
+      if (!engine.ctx.sparseReplication &&
+          (info.entities.isEmpty || info.entities.contains('queue_patients'))) {
         (ref.read(queueViewProvider.notifier)).reconcileNumbers();
       }
     } catch (_) {
@@ -1257,6 +1368,7 @@ final syncEngineProvider = Provider<SyncEngine>((ref) {
     //  «setState() called during build» فتسقط الشاشة. قِيس ذلك فعلاً
     //  (اختبارُ م17 سقط) — وهو نفسُ درسِ المشروع في `dispose`: يُؤجَّل
     //  العملُ إلى ما بعد الإطار لا يُنفَّذ داخلَه.
+    if (engine.ctx.sparseReplication) return;
     Future.microtask(() {
       try {
         ref.read(reposProvider).patients.assignMissingFileCodes(
@@ -1272,7 +1384,9 @@ final syncEngineProvider = Provider<SyncEngine>((ref) {
   final archiveScheduler = ArchiveScheduler(
     archiveOf: () => ref.read(coldArchiveProvider),
   );
-  engine.statusListeners.add(archiveScheduler.onEngineStatus);
+  if (!engine.ctx.sparseReplication) {
+    engine.statusListeners.add(archiveScheduler.onEngineStatus);
+  }
   // م71 — احتفاظ المواعيد: كنسة يومية (شطب الماضي الأقدم من أسبوع) وحذف
   // فعلي أسبوعي للشواهد القديمة. مستقلة عن R2 عمداً — تعمل بأي وضع سحابي
   // (المنفذ هو الناقل نفسه)، وبالوضع المحلي تصمت خطوة الحذف الخادمي فقط.
@@ -1281,7 +1395,9 @@ final syncEngineProvider = Provider<SyncEngine>((ref) {
     ctx: ref.read(syncContextProvider),
     purge: tp is TombstonePurge ? tp as TombstonePurge : null,
   );
-  engine.statusListeners.add(retention.onEngineStatus);
+  if (!engine.ctx.sparseReplication) {
+    engine.statusListeners.add(retention.onEngineStatus);
+  }
   // م79 — دافع سجلّ التدقيق: يلتصق بنبضة اكتمال الدورة كما تفعل الأرشفة
   // والاحتفاظ. القراءة كسولة عند كل نبضة، فالوضع المحلي (ناقل لا ينفّذ
   // AuditTransport) يعني تراكم القيود محلياً بلا دفع — وهو سلوك مقصود:
@@ -1398,9 +1514,12 @@ final syncEngineProvider = Provider<SyncEngine>((ref) {
 /// متفائلة فلا يستطيع قارئ شبكة مخطئ منع المزامنة. لا يُبنى إلا في وضع
 /// السحابة؛ تفعيله كسول من الصدفة بعد أول إطار.
 final reconnectKickProvider = Provider<ReconnectKick?>((ref) {
-  if (ref.watch(cloudConfigProvider) == null) return null;
+  if (ref.watch(cloudConfigProvider) == null || ref.watch(multiClinicStartupDiagnosticProvider)) {
+    return null;
+  }
   final engine = ref.watch(syncEngineProvider);
   final kick = ReconnectKick(() {
+    if (ref.read(multiClinicStartupDiagnosticProvider)) return;
     engine.kickSync(0);
     // تصريف صور الأشعة بعد عودة الاتصال — عبر الطابور أحادي الرحلة
     // (توأم مستمع online في الأصل: نفس التشغيلة يتشاركها الجميع).
@@ -1423,6 +1542,8 @@ final reconnectKickProvider = Provider<ReconnectKick?>((ref) {
 /// انتقال المسارات فترمي تأكيد Riverpod). تُستدعى بعد الإطار من الصدفة
 /// وبعد كل تغيير إعدادات — startEngine idempotent فالتكرار آمن.
 void applyAutoSync(dynamic ref) {
+  // This gate must precede queue construction/backfill, not just the engine.
+  if (ref.read(multiClinicStartupDiagnosticProvider) == true) return;
   // تفعيل خدمة الشبكة الموحدة (هيدر «متصل الآن» وبوابة المحرك) كسولاً —
   // في كل الأوضاع؛ ومحفز إعادة الاتصال (وضع السحابة فقط).
   ref.read(networkStatusProvider);
@@ -1471,6 +1592,7 @@ void applyAutoSync(dynamic ref) {
 /// applyAutoSync نفسها (دخول + سحابة + مزامنة تلقائية مفعلة) فلا تعمل
 /// في الوضع المحلي ولا لمن أوقف المزامنة التلقائية (له زر «مزامنة»).
 void kickPresenceSync(dynamic ref) {
+  if (ref.read(multiClinicStartupDiagnosticProvider) == true) return;
   final signedIn = ref.read(authProvider) is SignedIn;
   final cloud = ref.read(cloudConfigProvider) != null;
   final cfg = ref.read(appConfigProvider) as Map;
@@ -1487,48 +1609,123 @@ void kickPresenceSync(dynamic ref) {
 typedef SyncActivity = ({int rows, bool active, int merged});
 
 /// R4 — تقدّمُ التمهيد الأول (null خارجه). يغذّي شريط «جارٍ تجهيز بياناتك».
-final bootstrapProgressProvider = StateProvider<BootstrapProgress?>(
-  (ref) => null,
-);
+final bootstrapProgressProvider = StateProvider<BootstrapProgress?>((ref) {
+  ref.watch(accountEpochProvider);
+  return null;
+});
 
-final syncActivityProvider = StateProvider<SyncActivity>(
-  (ref) => (rows: 0, active: false, merged: 0),
-);
+final syncActivityProvider = StateProvider<SyncActivity>((ref) {
+  // A stopped/retired account may have no terminal event. Never show its
+  // previous progress or count in the next account.
+  ref.watch(accountEpochProvider);
+  return (rows: 0, active: false, merged: 0);
+});
 
-/// حالة مزامنة حية للواجهة (عداد المعلق + جارية الآن).
+/// حالة مزامنة حية مستمدة من نبضات المحرك، لا من مجرد ضغط زر.
 class SyncUiState {
-  const SyncUiState({this.syncing = false, this.pending = 0, this.lastOk});
+  const SyncUiState({
+    this.syncing = false,
+    this.pending = 0,
+    this.quarantined = 0,
+    this.lastOk,
+    this.status,
+  });
 
   final bool syncing;
   final int pending;
+  final int quarantined;
   final DateTime? lastOk;
+  final String? status;
+
+  factory SyncUiState.fromStatus(EngineStatus s, {String? terminal}) {
+    final phase = terminal ?? s.phase;
+    return SyncUiState(
+      syncing: terminal == null &&
+          (phase == 'start' || phase == 'running' || phase == 'bootstrap'),
+      pending: s.pending,
+      quarantined: s.quarantined,
+      lastOk: s.lastSyncTs == null
+          ? null
+          : DateTime.fromMillisecondsSinceEpoch(s.lastSyncTs!),
+      status: phase,
+    );
+  }
+}
+
+/// No success text for queued or quarantined changes, no spinner for backoff.
+String syncUiText(SyncUiState value, NetPhase network) {
+  if (value.syncing) return 'جارٍ مزامنة التغييرات';
+  if (network == NetPhase.offline || value.status == 'offline') {
+    return 'لا يوجد اتصال بالإنترنت';
+  }
+  if (value.quarantined > 0 || value.status == 'error' ||
+      value.status == 'revoked') {
+    return 'تعذر مزامنة بعض التغييرات';
+  }
+  if (value.pending > 0) return 'تغييرات بانتظار الإرسال (${value.pending})';
+  if (value.status == 'complete' || value.status == 'ok') {
+    return 'تمت المزامنة';
+  }
+  return 'المزامنة بانتظار التشغيل';
 }
 
 class SyncUiController extends Notifier<SyncUiState> {
-  @override
-  SyncUiState build() => const SyncUiState();
+  Future<CycleResult>? _manualFlight;
+  SyncEngine? _manualEngine;
 
-  Future<void> manualSync() async {
+  @override
+  SyncUiState build() {
+    final engine = ref.watch(syncEngineProvider);
+    _manualFlight = null;
+    _manualEngine = null;
+    void onStatus(EngineStatus s) {
+      if (ref.mounted && identical(ref.read(syncEngineProvider), engine) &&
+          !engine.ctx.isStaleEpoch) {
+        state = SyncUiState.fromStatus(s);
+      }
+    }
+    engine.statusListeners.add(onStatus);
+    ref.onDispose(() => engine.statusListeners.remove(onStatus));
+    return SyncUiState.fromStatus(engine.getEngineStatus());
+  }
+
+  Future<CycleResult> manualSync() {
     final engine = ref.read(syncEngineProvider);
-    state = SyncUiState(
-      syncing: true,
-      pending: state.pending,
-      lastOk: state.lastOk,
-    );
-    final r = await engine.syncNow();
-    // في الوضع السحابي: تصريف صور الأشعة بعد الدورة عبر الطابور أحادي
-    // الرحلة (م24) — نداء متزامن مع المؤقت/عودة الاتصال يتشارك التشغيلة
-    // نفسها فلا رفع مزدوجاً. أفضل جهد — لا يفشل المزامنة نفسها.
+    final existing = _manualFlight;
+    if (existing != null && identical(_manualEngine, engine)) return existing;
+    _manualEngine = engine;
+    final future = _runManual(engine);
+    _manualFlight = future;
+    return future.whenComplete(() {
+      if (identical(_manualFlight, future)) {
+        _manualFlight = null;
+        _manualEngine = null;
+      }
+    });
+  }
+
+  Future<CycleResult> _runManual(SyncEngine engine) async {
+    final epoch = currentAccountEpoch;
+    bool current() => ref.mounted &&
+        epoch == currentAccountEpoch &&
+        identical(ref.read(syncEngineProvider), engine) &&
+        !engine.ctx.isStaleEpoch;
+
+    final result = await engine.syncNow();
+    if (!current()) {
+      return const CycleResult(ok: false, status: 'stopped', pushed: 0, merged: 0);
+    }
+    state = SyncUiState.fromStatus(engine.getEngineStatus(), terminal: result.status);
+    if (ref.read(multiClinicStartupDiagnosticProvider)) return result;
+    // Images have their own queue and do not keep the database-sync spinner
+    // active after the real cycle has ended.
     try {
       await ref.read(xrayUploadQueueProvider)?.drainNow();
-    } catch (_) {
-      /* أفضل جهد */
+    } catch (_) {/* أفضل جهد */}
+    if (!current()) {
+      return const CycleResult(ok: false, status: 'stopped', pushed: 0, merged: 0);
     }
-    state = SyncUiState(
-      syncing: false,
-      pending: engine.getEngineStatus().pending,
-      lastOk: r.ok ? DateTime.now() : state.lastOk,
-    );
+    return result;
   }
 }
 
@@ -1736,6 +1933,7 @@ class AuthController extends Notifier<AuthState> {
   /// المحرّك. ولا يُبطَل هنا ما يراقب [authProvider] (مثل `xrayStoreProvider`)
   /// — دورةُ اعتماد؛ تغيّرُ حالة المصادقة يُعيد بناءه وحده.
   void _resetAccountScopedState() {
+    ref.invalidate(selectiveSessionAdmissionProvider);
     ref.invalidate(storageMeterProvider);
     ref.invalidate(licenseServiceProvider);
     ref.invalidate(patientSearchProvider);
@@ -1870,6 +2068,15 @@ class AuthController extends Notifier<AuthState> {
   /// نسخُ هذه الكتلة هو بالضبط كيف يفترق التوأمان (§17-٣): لو سها أحدُ
   /// المسارين عن `_handleAccountSwitch` لبقيت بياناتُ حسابٍ سابقٍ ظاهرةً
   /// للحساب الجديد — وهي العلّةُ التي وُضعت هذه الكتلة أصلاً لمنعها.
+  bool _diagnosticOwner(String uid) {
+    // Avoid reading the downstream auth-dependent provider while assigning
+    // auth state. The same exact signed-in/local-owner conditions apply.
+    final flags=ref.read(clinicStabilizationBuildFlagsProvider);
+    return flags.multiClinicStartupDiagnostic && ref.read(cloudConfigProvider)!=null &&
+        ref.read(localDbProvider).getOwnerUid()==uid &&
+        flags.forSignedInOwner(uid).multiClinicStartupDiagnosticRequested;
+  }
+
   void _afterSignIn(AuthUser user, String password) {
     _handleAccountSwitch(user.uid);
     final db = ref.read(localDbProvider);
@@ -1888,7 +2095,9 @@ class AuthController extends Notifier<AuthState> {
     state = SignedIn(user);
     // م-عزل — عند الدخول: تجديدُ العضوية فوراً (قسرياً). لا ينتظره أحد ولا
     // يرمي؛ بلا سحابة/بلا الدالة على الخادم لا شيء يحدث.
-    unawaited(ref.read(membershipProvider.notifier).renewIfDue(force: true));
+    if (!_diagnosticOwner(user.uid)) {
+      unawaited(ref.read(membershipProvider.notifier).renewIfDue(force: true));
+    }
   }
 
   Future<RegisterOutcome> register(String email, String password) =>
@@ -1953,7 +2162,9 @@ class AuthController extends Notifier<AuthState> {
       state = SignedIn(
         AuthUser(uid: res.uid, email: res.email, displayName: res.displayName),
       );
-      unawaited(ref.read(membershipProvider.notifier).renewIfDue(force: true));
+      if (!_diagnosticOwner(res.uid)) {
+        unawaited(ref.read(membershipProvider.notifier).renewIfDue(force: true));
+      }
     });
     _refreshBookingPushAfterAuthChange(pushPaused);
   }
@@ -1977,6 +2188,7 @@ class AuthController extends Notifier<AuthState> {
     }
     await ref.read(authServiceProvider).logout();
     ref.read(localDbProvider).setOwnerUid(null);
+    ref.invalidate(selectiveSessionAdmissionProvider);
     // إصلاح تبديل الحساب: إبطال خدمتَي التخزين والترخيص كي يعيد الدخول
     // التالي بناءهما نظيفتين (لا لقطة/حصة محفوظة في الذاكرة من حسابٍ سابق).
     // الحالة نفسها في القاعدة تُمسح عند التبديل، وهذا يمنع أي بقايا ذاكرة.

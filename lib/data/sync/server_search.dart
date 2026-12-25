@@ -69,6 +69,9 @@ Future<ServerSearchPage> fetchServerSearchPage(
 }) async {
   const empty = ServerSearchPage(rows: [], hasMore: false, lastId: null, merged: 0);
   try {
+    if (ctx.isStaleEpoch || !ctx.replicationAdmitted || ctx.sparseReplication) {
+      return empty;
+    }
     final kind = classifyServerQuery(query);
     if (kind == null) return empty;
     if (!ctx.isOnline()) return empty;

@@ -11,6 +11,7 @@ import 'package:dental_clinic_flutter/data/sync/fake_server.dart';
 import 'package:dental_clinic_flutter/data/sync/feature_flags.dart';
 import 'package:dental_clinic_flutter/data/sync/transport.dart';
 import 'package:dental_clinic_flutter/features/patients/patients_tab.dart';
+import 'package:dental_clinic_flutter/features/appointments/owner_clinic_read_preview.dart';
 import 'package:dental_clinic_flutter/features/patients/patient_profile_screen.dart';
 import 'package:dental_clinic_flutter/features/patients/unified_search_section.dart';
 import 'package:flutter/material.dart';
@@ -18,6 +19,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'staff_test_session.dart';
+import 'patient_search_scroll_controls.dart';
 import 'perf/m222_counting_db.dart';
 
 class _PhoneDb extends CountingDb {
@@ -64,6 +66,88 @@ class _PhoneServer extends FakeSyncServer {
     queries.add(query);
     if (pending != null) return pending!.future;
     return PatientSearchResult.ok(after == null ? searchRows : []);
+  }
+}
+
+class _SparseDebtPhoneServer extends _PhoneServer
+    implements ThinPatientDirectoryTransport, ExactDebtPatientDirectoryTransport,
+        ScopedPatientSearchTransport {
+  final debtLimits = <int>[];
+  int scopedRequests = 0;
+
+  @override
+  Future<PatientSearchResult> listThinPatients({
+    required String? clinic,
+    required Set<String>? allowedClinics,
+    required PatientSearchCursor? after,
+    required int limit,
+    required PatientSearchCancellation cancellation,
+  }) async => const PatientSearchResult.ok([]);
+
+  @override
+  Future<PatientSearchResult> listExactDebtPatients({
+    required String? clinic,
+    required Set<String>? allowedClinics,
+    required PatientSearchCursor? after,
+    required int limit,
+    required PatientSearchCancellation cancellation,
+  }) async {
+    expect(clinic, 'Clinic A');
+    debtLimits.add(limit);
+    final start = after == null ? 0 : int.parse(after.id.substring(5)) + 1;
+    return PatientSearchResult.ok([
+      for (var i = start; i < start + limit && i < 45; i++)
+        PatientSearchRow(
+          id: 'debt-${i.toString().padLeft(3, '0')}',
+          name: 'مريض ${i.toString().padLeft(3, '0')}',
+          clinicId: 'Clinic A',
+          sortKey: i.toString().padLeft(3, '0'),
+          bucket: 0,
+        ),
+    ]);
+  }
+
+  @override
+  Future<PatientSearchResult> searchPatientsScopedV3({
+    required String query,
+    required String? clinic,
+    required Set<String>? allowedClinics,
+    required PatientSearchCursor? after,
+    required int limit,
+    required PatientSearchCancellation cancellation,
+  }) async {
+    scopedRequests++;
+    return const PatientSearchResult.ok([]);
+  }
+}
+
+class _OwnerClinicDirectoryPhoneServer extends _SparseDebtPhoneServer
+    implements OwnerClinicPatientDirectoryTransport {
+  final clinicCalls = <({String clinic, PatientSearchCursor? after, int limit})>[];
+  int legacyDirectoryCalls = 0;
+
+  @override
+  Future<PatientSearchResult> listThinPatients({
+    required String? clinic, required Set<String>? allowedClinics,
+    required PatientSearchCursor? after, required int limit,
+    required PatientSearchCancellation cancellation,
+  }) async {
+    legacyDirectoryCalls++;
+    return const PatientSearchResult.ok([]);
+  }
+
+  @override
+  Future<PatientSearchResult> listOwnerClinicPatients({
+    required String clinic, required PatientSearchCursor? after,
+    required int limit, required PatientSearchCancellation cancellation,
+  }) async {
+    clinicCalls.add((clinic: clinic, after: after, limit: limit));
+    final start = after == null ? 0 : int.parse(after.sortKey) + 1;
+    return PatientSearchResult.ok([
+      for (var i=start; i<start+limit && i<45; i++)
+        PatientSearchRow(id: '$clinic-$i', name: '$clinic synthetic $i',
+          clinicId: clinic, sortKey: i.toString().padLeft(3,'0'), bucket: 0),
+    ]);
   }
 }
 
@@ -170,15 +254,6 @@ void main() {
           key.substring(key.indexOf('-hit-') + 5),
   ];
 
-  Future<void> more(WidgetTester t) async {
-    final button = find.byKey(const Key('server-search-more'));
-    await t.ensureVisible(button);
-    await t.pumpAndSettle();
-    await t.tap(button);
-    await t.pump();
-    await t.pump(const Duration(milliseconds: 400));
-  }
-
   void enableRemote() {
     remoteEnabled = true;
     container.invalidate(cloudConfigProvider);
@@ -251,6 +326,99 @@ void main() {
       await t.pumpWidget(const SizedBox.shrink());
     },
   );
+
+  testWidgets('owner multi-clinic directory requires explicit clinic and resets cursor',
+      (t) async {
+    container.dispose();
+    final preview = _OwnerClinicDirectoryPhoneServer();
+    server = preview;
+    remoteEnabled = true;
+    container = ProviderContainer(overrides: [
+      staffAdminSession(),
+      dbDirProvider.overrideWithValue(directory.path),
+      localDbProvider.overrideWithValue(db),
+      reposProvider.overrideWithValue(repos),
+      transportProvider.overrideWithValue(server),
+      cloudConfigProvider.overrideWithValue(const CloudConfig(supabaseUrl: '', anonKey: '')),
+      supabaseAuthProvider.overrideWithValue(null),
+      multiClinicOwnerReadOnlyPreviewProvider.overrideWithValue(true),
+      syncContextProvider.overrideWithValue(SyncContext(
+        db: db, repos: repos, transport: server, isOnline: () => true,
+        sparseReplication: false,
+      )),
+    ]);
+    await mount(t, const PatientsTab());
+    expect(find.byKey(const Key('owner-directory-choose-clinic')),findsOneWidget);
+    expect(preview.clinicCalls,isEmpty);
+    expect(preview.legacyDirectoryCalls,0);
+    await t.tap(find.byKey(const ValueKey(('owner-directory-clinic','Clinic A'))));
+    await t.pumpAndSettle();
+    expect(preview.clinicCalls.single.clinic,'Clinic A');
+    expect(preview.clinicCalls.single.after,isNull);
+    expect(preview.clinicCalls.single.limit,20);
+    expect(renderedIds(t),[for(var i=0;i<20;i++) 'Clinic A-$i']);
+    await scrollToNextPatientSearchPage(t);
+    expect(preview.clinicCalls.last.after?.id,'Clinic A-19');
+    expect(renderedIds(t),[for(var i=0;i<40;i++) 'Clinic A-$i']);
+    await t.tap(find.byKey(const Key('clinic-back')));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const ValueKey(('owner-directory-clinic','Clinic B'))));
+    await t.pumpAndSettle();
+    expect(preview.clinicCalls.last.clinic,'Clinic B');
+    expect(preview.clinicCalls.last.after,isNull);
+    expect(renderedIds(t),[for(var i=0;i<20;i++) 'Clinic B-$i']);
+    expect(preview.legacyDirectoryCalls,0);
+    await t.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('sparse debt browse pages on server and combined filters fail closed',
+      (t) async {
+    container.dispose();
+    final sparse = _SparseDebtPhoneServer();
+    server = sparse;
+    remoteEnabled = true;
+    container = ProviderContainer(overrides: [
+      staffAdminSession(),
+      dbDirProvider.overrideWithValue(directory.path),
+      localDbProvider.overrideWithValue(db),
+      reposProvider.overrideWithValue(repos),
+      transportProvider.overrideWithValue(server),
+      cloudConfigProvider.overrideWithValue(
+        const CloudConfig(supabaseUrl: '', anonKey: ''),
+      ),
+      supabaseAuthProvider.overrideWithValue(null),
+      syncContextProvider.overrideWithValue(SyncContext(
+        db: db, repos: repos, transport: server,
+        isOnline: () => true, sparseReplication: true,
+      )),
+    ]);
+    seed('local-only', 'Local Person', '111AB');
+    await mount(t, const ClinicPatientsScreen(clinicName: 'Clinic A'));
+    await t.tap(find.byKey(const Key('cp-tools')));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const Key('cp-filter-debt')));
+    await t.pumpAndSettle();
+    expect(renderedIds(t), [
+      for (var i=0;i<20;i++) 'debt-${i.toString().padLeft(3,'0')}',
+    ]);
+    expect(sparse.debtLimits, [20]);
+    await scrollToNextPatientSearchPage(t);
+    expect(renderedIds(t), [
+      for (var i=0;i<40;i++) 'debt-${i.toString().padLeft(3,'0')}',
+    ]);
+    expect(sparse.debtLimits, [20,20]);
+    await scrollToNextPatientSearchPage(t);
+    expect(renderedIds(t), [
+      for (var i=0;i<45;i++) 'debt-${i.toString().padLeft(3,'0')}',
+    ]);
+    expect(sparse.debtLimits, [20,20,20]);
+    await search(t,'cp-search','Local');
+    expect(find.byKey(const Key('sparse-patient-filter-unavailable')), findsOneWidget);
+    expect(renderedIds(t), isEmpty);
+    expect(sparse.scopedRequests, 0);
+    expect(sparse.queries, isEmpty);
+    await t.pumpWidget(const SizedBox.shrink());
+  });
 
   testWidgets('explicit local rich mode keeps debounced financial filtering', (
     t,
@@ -373,9 +541,9 @@ void main() {
           find.byKey(const Key('patient-card-Search Person')),
           findsNothing,
         );
-        await more(t);
+        await scrollToNextPatientSearchPage(t);
         expect(renderedIds(t), ids.take(40).toList());
-        await more(t);
+        await scrollToNextPatientSearchPage(t);
         expect(renderedIds(t), ids);
         expect(
           find.byKey(const Key('patient-card-Search Person')),

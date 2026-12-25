@@ -11,6 +11,7 @@ import 'dart:io';
 import 'package:dental_clinic_flutter/app/providers.dart';
 import 'package:dental_clinic_flutter/core/utils/week_start.dart';
 import 'package:dental_clinic_flutter/data/sync/range_fetch.dart';
+import 'package:dental_clinic_flutter/data/sync/context.dart';
 import 'package:dental_clinic_flutter/features/appointments/appointments_logic.dart'
     show calendarCells, dayNames;
 import 'package:dental_clinic_flutter/features/appointments/appointments_range.dart';
@@ -186,6 +187,25 @@ void main() {
       };
       expect(local, {'t1', 't2'}, reason: 'صفوف الأسبوع وحده دُمجت محلياً');
       expect(isWeekFetched(b.b.ctx, 'appointments', target), isTrue);
+    });
+
+    test('sparse session never claims or merges legacy week coverage', () async {
+      final b = await seeded();
+      addTearDown(b.dispose);
+      final legacy = b.b.ctx;
+      final sparse = SyncContext(db: legacy.db, repos: legacy.repos,
+        transport: legacy.transport, sparseReplication: true);
+      addTearDown(sparse.invalidate);
+      final fetch = FakeEntityRangeFetch(b.server);
+      expect(apptWeekCovered(ctx: sparse, fetcher: fetch,
+        weekStart: '2026-10-24', today: _today), isFalse);
+      markWeekFetched(sparse, 'appointments', target);
+      expect(apptWeekCovered(ctx: sparse, fetcher: null,
+        weekStart: target, today: _today), isFalse);
+      expect(await ensureApptWeekLoaded(sparse, fetch,
+        weekStart: target, today: _today), RangeLoadResult.failed);
+      expect(fetch.calls, isEmpty);
+      expect(b.b.repos.appointments.getById('t1'), isNull);
     });
 
     test('لا إعادة جلب: الأسبوع المسجَّل لا يُسأل عنه ثانيةً', () async {

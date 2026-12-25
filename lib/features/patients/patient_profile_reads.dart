@@ -1,7 +1,11 @@
+import 'dart:async' show Completer, Timer;
 import 'dart:convert';
+
+import 'package:sqlite3/sqlite3.dart' show SqliteException;
 
 import 'package:flutter/foundation.dart' show ChangeNotifier;
 
+import '../../core/error_log.dart' show recordError;
 import '../../core/utils/ar_normalize.dart' show normAr;
 import '../../data/cloud/membership_transport.dart'
     show Membership, membershipLeaseExpired;
@@ -134,6 +138,9 @@ class PatientVisitPageSession extends ChangeNotifier {
   int _generation = 0;
   Object? _pageError;
   Object? _contextError;
+  bool _initialRetryNeeded = false;
+  Timer? _retryTimer;
+  Completer<void>? _retryWait;
   Future<void>? _initialFlight;
   Future<void>? _moreFlight;
   Future<void>? _contextFlight;
@@ -149,6 +156,10 @@ class PatientVisitPageSession extends ChangeNotifier {
   Object? get pageError => _pageError;
   Object? get contextError => _contextError;
 
+  /// Retry the same failed operation, not a later page.
+  Future<void> retryPage() =>
+      _initialRetryNeeded || _items.isEmpty ? loadInitial() : loadMore();
+
   /// Loads only the first bounded visit page. No network/history future is
   /// started or awaited here.
   Future<void> loadInitial() {
@@ -156,15 +167,15 @@ class PatientVisitPageSession extends ChangeNotifier {
     if (!_accept(_scope, _generation)) return Future<void>.value();
     final running = _initialFlight;
     if (running != null) return running;
-    _items.clear();
-    _contexts.clear();
-    _cursor = null;
-    _hasMore = false;
+    final other = _moreFlight ?? _contextFlight;
+    if (other != null) return other;
+    // Do not erase a populated same-scope page just to refresh it: publish
+    // the replacement only after the new first page succeeds.
     _pageError = null;
-    _contextError = null;
+    _initialRetryNeeded = true;
     _isLoading = true;
     _notify();
-    final flight = _loadPage(_scope, _generation, null);
+    final flight = _loadPage(_scope, _generation, null, reset: true);
     _initialFlight = flight;
     return flight.whenComplete(() {
       if (identical(_initialFlight, flight)) _initialFlight = null;
@@ -174,10 +185,14 @@ class PatientVisitPageSession extends ChangeNotifier {
   /// Loads one bounded continuation; a failed request keeps rows and cursor
   /// intact so the same action can safely retry.
   Future<void> loadMore() {
-    if (_disposed || !_hasMore || _isLoading) return Future<void>.value();
+    if (_disposed || _isLoading) return Future<void>.value();
     if (!_accept(_scope, _generation)) return Future<void>.value();
+    if (_initialRetryNeeded) return loadInitial();
+    if (!_hasMore) return Future<void>.value();
     final running = _moreFlight;
     if (running != null) return running;
+    final contextFlight = _contextFlight;
+    if (contextFlight != null) return contextFlight;
     final cursor = _cursor;
     _isLoadingMore = true;
     _pageError = null;
@@ -220,7 +235,9 @@ class PatientVisitPageSession extends ChangeNotifier {
   void replaceScope(PatientReadScope scope) {
     if (_disposed || _sameScope(_scope, scope)) return;
     _generation++;
+    _cancelRetryWait();
     _scope = scope;
+    _initialRetryNeeded = false;
     _items.clear();
     _contexts.clear();
     _cursor = null;
@@ -239,12 +256,23 @@ class PatientVisitPageSession extends ChangeNotifier {
   Future<void> _loadPage(
     PatientReadScope scopeAtStart,
     int generationAtStart,
-    PatientVisitCursor? cursor,
-  ) async {
+    PatientVisitCursor? cursor, {
+    bool reset = false,
+  }) async {
     try {
       if (!_accept(scopeAtStart, generationAtStart)) return;
-      final page = await _readPage(scopeAtStart, cursor);
+      final page = await _retryBusyRead(
+        scopeAtStart,
+        generationAtStart,
+        () => _readPage(scopeAtStart, cursor),
+      );
       if (!_accept(scopeAtStart, generationAtStart)) return;
+      if (reset) {
+        _items.clear();
+        _contexts.clear();
+        _contextError = null;
+        _initialRetryNeeded = false;
+      }
       _items.addAll(page.items);
       _cursor = page.cursor;
       _hasMore = page.hasMore;
@@ -258,10 +286,25 @@ class PatientVisitPageSession extends ChangeNotifier {
             ),
         ];
         _isLoadingContexts = true;
+        // Page rows are usable now; linked details have their own loading
+        // state. Never stall the visible records until details finish.
+        _notify();
         await _loadContexts(scopeAtStart, generationAtStart, keys);
       }
     } catch (error) {
-      if (_accept(scopeAtStart, generationAtStart)) _pageError = error;
+      if (_accept(scopeAtStart, generationAtStart)) {
+        _pageError = error;
+        // SqliteException.toString() can contain the full query and patient
+        // parameters. Only a numeric error class reaches the local log.
+        recordError(
+          StateError(
+            error is SqliteException
+                ? 'profile_visit_page_sqlite_${error.resultCode}'
+                : 'profile_visit_page_${error.runtimeType}',
+          ),
+          null,
+        );
+      }
     } finally {
       if (_accept(scopeAtStart, generationAtStart)) {
         _isLoading = false;
@@ -270,6 +313,47 @@ class PatientVisitPageSession extends ChangeNotifier {
         _notify();
       }
     }
+  }
+
+  Future<T> _retryBusyRead<T>(
+    PatientReadScope scope,
+    int generation,
+    Future<T> Function() read,
+  ) async {
+    for (var attempt = 0; ; attempt++) {
+      if (!_accept(scope, generation)) {
+        throw StateError('Patient read scope expired');
+      }
+      try {
+        return await read();
+      } on SqliteException catch (error) {
+        // SQLITE_BUSY / SQLITE_LOCKED only. SQL syntax, corrupt data and
+        // authorization errors must remain visible instead of being retried.
+        if ((error.resultCode != 5 && error.resultCode != 6) || attempt >= 2) {
+          rethrow;
+        }
+        await _waitForRetry(Duration(milliseconds: 80 << attempt));
+      }
+    }
+  }
+
+  Future<void> _waitForRetry(Duration duration) {
+    final wait = Completer<void>();
+    _retryWait = wait;
+    _retryTimer = Timer(duration, () {
+      _retryWait = null;
+      _retryTimer = null;
+      wait.complete();
+    });
+    return wait.future;
+  }
+
+  void _cancelRetryWait() {
+    _retryTimer?.cancel();
+    _retryTimer = null;
+    final wait = _retryWait;
+    _retryWait = null;
+    if (wait != null && !wait.isCompleted) wait.complete();
   }
 
   Future<void> _loadContexts(
@@ -284,7 +368,11 @@ class PatientVisitPageSession extends ChangeNotifier {
         final batch = List<PatientVisitKey>.unmodifiable(
           keys.sublist(start, end),
         );
-        final loaded = await _readContexts(scope, batch);
+        final loaded = await _retryBusyRead(
+          scope,
+          generation,
+          () => _readContexts(scope, batch),
+        );
         if (!_accept(scope, generation)) return;
         // Never publish unsolicited contexts, including from injected loaders.
         for (final key in batch) {
@@ -322,6 +410,8 @@ class PatientVisitPageSession extends ChangeNotifier {
       // The originating session may remain mounted (e.g. desktop embedding).
       // Clear sensitive rows and stop all spinners even without a rebuild.
       _generation++;
+      _cancelRetryWait();
+      _initialRetryNeeded = false;
       _items.clear();
       _contexts.clear();
       _cursor = null;
@@ -357,6 +447,7 @@ class PatientVisitPageSession extends ChangeNotifier {
     if (_disposed) return;
     _disposed = true;
     _generation++;
+    _cancelRetryWait();
     _items.clear();
     _contexts.clear();
     _cursor = null;

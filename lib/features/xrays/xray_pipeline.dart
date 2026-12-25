@@ -35,6 +35,7 @@ import '../../data/license/clinic_access.dart';
 import '../../data/sync/db_sync.dart' show getMetaValue, setMetaValue;
 import '../../data/repositories/repositories.dart';
 import 'storage_meter.dart' show StorageMeter;
+import 'exact_xray_upload.dart';
 import 'xray_store.dart';
 
 const _deletedGuardKey = 'dental_deleted_xray_keys';
@@ -86,6 +87,14 @@ void markXraySuperseded(LocalDb db, String key) {
 bool isXrayDeleted(LocalDb db, String key) =>
     _readList(db, _deletedGuardKey).contains(key) ||
     _readList(db, _supersededKey).contains(key);
+
+/// A bounded, point-in-time union of the existing deleted/superseded guards.
+/// Batch callers must keep the snapshot inside a synchronous DB transaction;
+/// never retain it across an await, account switch, or a later operation.
+Set<String> xrayDeletionGuardSnapshot(LocalDb db) => {
+  ..._readList(db, _deletedGuardKey),
+  ..._readList(db, _supersededKey),
+};
 
 /// filterDeletedKeys — تصفية القراءة ضد الحارسين (لا يُبعث محذوف أبداً).
 List<String> filterDeletedKeys(LocalDb db, List<String> keys) {
@@ -272,14 +281,40 @@ class XrayPipeline {
   /// جسمُ [reconcileOne] بعد إحرازِ القفل — مفصولٌ كي يبقى `finally` واحداً
   /// لا يُنسى عند كلِّ `return` في الجسم (وفيه ستّةُ مخارج).
   Future<bool> _reconcileOneLocked(String id) async {
+    // Never route even a malformed exact preview key to the legacy
+    // name-based, fail-open upload implementation.
+    if (id.contains('/qa-exact/')) {
+      return reconcileExactXray(
+        id: id, db: db, repos: repos, store: store, remote: remote,
+        meter: meter, markSuperseded: (key) => markXraySuperseded(db, key),
+        remap: remapConfigKey,
+      );
+    }
     // إعادة قراءة الحالة الموثوقة (منع التكرار): قد يكون اكتمل في مسار آخر.
     final current = repos.xrays.getById(id);
     if (current == null || '${current['upload_status']}' != 'pending') {
       return true;
     }
 
-    final bytes = store.fileBytes(id) ?? store.thumbnailBytes(id);
-    if (bytes == null) return false; // لا بايتات محلية — يبقى معلقاً
+    // A preview exists independently from the original (especially on a new
+    // device or after an interrupted restart). Never upload that preview as
+    // the full-resolution X-ray. Keep the pending row, thumbnail and any
+    // upload reservation intact when the original is absent or damaged.
+    final bytes = store.fileBytes(id);
+    if (bytes == null || bytes.isEmpty) return false;
+    final expectedSize = num.tryParse('${current['bytes'] ?? ''}');
+    if (expectedSize != null && expectedSize.isFinite &&
+        expectedSize > 0 && expectedSize != bytes.length) {
+      return false;
+    }
+    final expectedChecksum = '${current['checksum'] ?? ''}'.trim().toLowerCase();
+    final checksum = _sha256Hex(bytes);
+    // Older pending rows have no hash/length. A real local full file still
+    // follows their legacy path; only known integrity evidence may block it.
+    if (RegExp(r'^[0-9a-f]{64}$').hasMatch(expectedChecksum) &&
+        expectedChecksum != checksum) {
+      return false;
+    }
 
     final patient = '${current['patient_name'] ?? ''}';
 
@@ -374,7 +409,6 @@ class XrayPipeline {
       }
     }
 
-    final checksum = _sha256Hex(bytes);
     if (storageKey != id) {
       // بايتات ومصغرة (.thumb.jpg) وصف تحت المفتاح الفعلي.
       store.writeFileBytes(storageKey, bytes);

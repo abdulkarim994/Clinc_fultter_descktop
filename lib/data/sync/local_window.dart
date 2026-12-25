@@ -19,12 +19,14 @@
 /// * المواعيد لا تُمسّ (لا مسارَ استرجاعٍ لها — انظر التقرير).
 library;
 
+import 'review_note_protection.dart' show hasUnresolvedReviewNotes;
 import 'dart:convert';
 
 import '../../core/utils/js_compat.dart' show jsNumOr0, jsTruthy;
 import '../db/local_db.dart';
 import '../repositories/repositories.dart' show Repositories;
 import 'db_sync.dart' show getMetaValue, setMetaValue;
+import 'cold_history_cache.dart';
 import 'merge/recompute.dart' show recomputeDebts;
 import 'space_maintenance.dart'
     show EvictedMonth, addEvictedIndexInTx, evictedIndex;
@@ -279,7 +281,7 @@ class LocalWindowEvictor {
     }
     if (_now().difference(_bootAt) < minUptime) return 'boot';
     if (!lastSyncOk()) return 'not_synced';
-    if (pendingPush() != 0 || _queuePending() != 0) return 'pending';
+    if (pendingPush() != 0 || _queuePending() != 0 || hasUnresolvedReviewNotes(db)) return 'pending';
     if (!fullHistory()) return 'no_history';
     if (_lastUserMs != 0 &&
         _now().millisecondsSinceEpoch - _lastUserMs < 30000) {
@@ -542,12 +544,14 @@ class LocalWindowEvictor {
       // (4) المحفّزات موقوفةٌ داخل المعاملة وحدَها.
       svc.runWithTriggersSuspended(() {
         final idx = <EvictedMonth>[];
+        var historyDeleted=false;
         for (final t in kWindowEntities) {
           final ids = del[t]!;
           if (ids.isEmpty) continue;
           for (var i = 0; i < ids.length; i += chunk) {
             if (!_flagOn()) throw _Abort('disabled');
             beforeChunk?.call(t, month);
+            if (hasUnresolvedReviewNotes(db)) throw _Abort('pending');
             final part = ids.sublist(
                 i, i + chunk > ids.length ? ids.length : i + chunk);
             final ph = List.filled(part.length, '?').join(',');
@@ -567,11 +571,15 @@ class LocalWindowEvictor {
                 "(${List.filled(part.length, '?').join(',')})",
                 [for (final id in part) 'shadow:$t:$id']);
             total += n;
+            if(n>0 && (t=='records' || t=='prosthetics')) {
+              historyDeleted=true;
+            }
             rep.deleted[t] = (rep.deleted[t] ?? 0) + n;
           }
           idx.add((entity: t, month: month));
         }
         // (5) الفهارس — في المعاملة نفسِها.
+        if (historyDeleted) invalidateColdHistoryAfterEvictionInTx(db);
         addEvictedIndexInTx(db, idx);
         try {
           final f = windowFetchedKeys(db);
@@ -648,6 +656,7 @@ class LocalWindowEvictor {
               ids.sublist(i, i + chunk > ids.length ? ids.length : i + chunk);
           final svc = _port();
           db.transaction(() => svc.runWithTriggersSuspended(() {
+            if (hasUnresolvedReviewNotes(db)) throw _Abort('pending');
             // صفٌّ محذوفٌ منطقياً أصلاً خارج الأرقام ⇒ لا إبطال للقطة.
             db.execute(
                 'DELETE FROM $t WHERE id IN (${List.filled(part.length, '?').join(',')}) '

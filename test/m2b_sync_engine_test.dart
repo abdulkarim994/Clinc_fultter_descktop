@@ -3,6 +3,7 @@
 /// ويجب أن تتقاربا إلى نفس الحالة تماماً في كل السيناريوهات الحرجة.
 library;
 
+import 'dart:async';
 import 'dart:io';
 
 import 'package:dental_clinic_flutter/data/db/local_db.dart';
@@ -392,6 +393,86 @@ void main() {
       expect(results[0].status, 'ok');
       expect(results[1].status, 'ok');
       expect(server.rows['patients']!.length, 1);
+    });
+
+    test('simultaneous forced retries share one follow-up cycle', () async {
+      // Hold the first request away from the synchronous call stack so all
+      // three manual requests arrive during the same cycle.
+      server.latency = const Duration(milliseconds: 5);
+      a.repos.patients.upsertLocal({'id': 'p1', 'name': 'اختبار'});
+      var starts = 0;
+      a.engine.statusListeners.add((status) {
+        if (status.phase == 'start') starts++;
+      });
+      final first = a.engine.runCycle('background');
+      final results = await Future.wait([
+        first,
+        a.engine.syncNow(),
+        a.engine.syncNow(),
+        a.engine.syncNow(),
+      ]);
+      expect(results.every((r) => r.ok), isTrue);
+      expect(starts, 2,
+          reason: 'one background cycle and one coalesced forced follow-up');
+      expect(server.rows['patients']!.length, 1);
+      expect(a.engine.getEngineStatus().phase, 'complete');
+    });
+
+    for (final dirty in [false, true]) {
+      test('kick during current cycle follows up only for outstanding writes ($dirty)',
+          () async {
+        final reachedAfterPush = Completer<void>();
+        final releaseCycle = Completer<void>();
+        final followUpComplete = Completer<void>();
+        var starts = 0;
+        a.engine.onCycleComplete = () async {
+          if (!reachedAfterPush.isCompleted) {
+            reachedAfterPush.complete();
+            await releaseCycle.future;
+          }
+        };
+        a.engine.statusListeners.add((status) {
+          if (status.phase == 'start') starts++;
+          if (status.phase == 'complete' && starts == 2 &&
+              !followUpComplete.isCompleted) {
+            followUpComplete.complete();
+          }
+        });
+        final initial = a.engine.runCycle('background');
+        try {
+          await reachedAfterPush.future.timeout(const Duration(seconds: 5));
+          if (dirty) {
+            a.repos.patients.upsertLocal({'id': 'late', 'name': 'اختبار'});
+          }
+          // Simulates a presence/reconnect kick, or a kick from a write made
+          // after the current push batch. Let its timer fire before release.
+          a.engine.kickSync(0);
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+          releaseCycle.complete();
+          expect((await initial).ok, isTrue);
+          if (dirty) {
+            await followUpComplete.future.timeout(const Duration(seconds: 5));
+            expect(starts, 2);
+            expect(server.rows['patients']!.containsKey('late'), isTrue);
+            expect(getPendingCount(a.ctx), 0);
+          } else {
+            await Future<void>.delayed(
+                const Duration(milliseconds: kickDebounceMs + 100));
+            expect(starts, 1, reason: 'presence shares the in-flight pull');
+          }
+        } finally {
+          if (!releaseCycle.isCompleted) releaseCycle.complete();
+          await a.engine.stopEngine();
+        }
+      });
+    }
+
+    test('terminal failure stays visible until a real retry succeeds', () async {
+      server.failPulls = 1;
+      expect((await a.engine.syncNow()).ok, isFalse);
+      expect(a.engine.getEngineStatus().phase, 'error');
+      expect((await a.engine.syncNow()).ok, isTrue);
+      expect(a.engine.getEngineStatus().phase, 'complete');
     });
 
     test('المؤشر يتقدم ولا يُعاد دمج صفحات قديمة عبثاً', () async {

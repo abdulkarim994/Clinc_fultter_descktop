@@ -15,6 +15,7 @@ import 'dart:typed_data';
 
 // م217 — `compute` لتشغيل ضغط الصور في عزلة (خارج خيط الواجهة).
 import 'package:flutter/foundation.dart' show compute;
+import 'package:crypto/crypto.dart' show sha256;
 import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as p;
 
@@ -239,11 +240,13 @@ class XrayCompressed {
     required this.full,
     required this.thumb,
     required this.thumbDataUrl,
+    required this.checksum,
   });
 
   final Uint8List full;
   final Uint8List thumb;
   final String thumbDataUrl;
+  final String checksum;
 }
 
 const int kXrayThumbMaxDim = 240;
@@ -330,6 +333,7 @@ XrayCompressed compressXray(Uint8List bytes) {
     full: fullBytes,
     thumb: thumbBytes,
     thumbDataUrl: 'data:image/jpeg;base64,${base64Encode(thumbBytes)}',
+    checksum: sha256.convert(fullBytes).toString(),
   );
 }
 
@@ -492,6 +496,7 @@ class XrayStore {
       phone: phone,
       // م197 — حجمُ ما كُتب فعلاً بعد الضغط (لا حجم الأصل) — هو ما يُرفع.
       bytes: fullBytes.length,
+      checksum: out.checksum,
       name: xrayDisplayName(fileName), // م355/أ
     );
     return XrayIngestResult(
@@ -540,6 +545,7 @@ class XrayStore {
       clinic: clinic,
       phone: phone,
       bytes: out.full.length,
+      checksum: out.checksum,
       name: xrayDisplayName(fileName), // م355/أ
     );
     return XrayIngestResult(
@@ -547,6 +553,46 @@ class XrayStore {
       thumbDataUrl: out.thumbDataUrl,
       storedBytes: out.full.length,
     );
+  }
+
+  /// QA exact-ID append: reuse the normal off-UI-isolate compression but
+  /// do not write anything until the caller has verified the current owner.
+  Future<XrayCompressed> prepareExactXray(Uint8List bytes) {
+    if (bytes.isEmpty || bytes.length > maxXrayFileSizeMb * 1024 * 1024) {
+      throw ArgumentError('Invalid X-ray image size');
+    }
+    return _runCompress(bytes);
+  }
+
+  /// Store a new image under a non-PHI, unique temporary upload key. The
+  /// synchronous callback must commit its exact pending DB row atomically.
+  /// A failed transaction removes ONLY the two newly created vault objects;
+  /// no row or previously existing image can be overwritten or deleted.
+  /// A process kill between vault write and SQL commit may leave an encrypted
+  /// orphan, never a committed row with missing original bytes.
+  T withNewExactImage<T>(
+    String key, XrayCompressed image, T Function() commit,
+  ) {
+    if (!key.startsWith('xray/$uid/qa-exact/') ||
+        !RegExp(r'^[a-z0-9][a-z0-9-]{15,95}\.jpg$')
+            .hasMatch(key.split('/').last) ||
+        key.split('/').length != 4 ||
+        repos.db.getOwnerUid() != uid || repos.db.isInTransaction ||
+        _vault.exists(_nameOf(key)) || _vault.exists(_thumbNameOf(key)) ||
+        repos.db.queryFirst('SELECT 1 FROM xrays WHERE id=?', [key]) != null) {
+      throw StateError('Exact image key already exists or owner changed');
+    }
+    try {
+      _vault.write(_nameOf(key), image.full);
+      writeThumbBytes(key, image.thumb);
+      return commit();
+    } catch (_) {
+      // Never call deleteXray, which would create a synchronized tombstone.
+      try { _vault.delete(_nameOf(key)); } catch (_) {}
+      try { _vault.delete(_thumbNameOf(key)); } catch (_) {}
+      _thumbCache.remove(key);
+      rethrow;
+    }
   }
 
   /// النسخة الكاملة (الملف المحلي)، أو المصغرة عند غيابه — نظير سلوك العارض

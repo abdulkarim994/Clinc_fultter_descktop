@@ -1,0 +1,204 @@
+/// Materialized by tool/prepare_native_qa.py in a disposable checkout.
+/// This entrypoint does not invoke lib/main.dart or use real service credentials.
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:dental_clinic_flutter/data/db/active_patient_cache.dart';
+import 'package:dental_clinic_flutter/data/db/local_db.dart';
+import 'package:dental_clinic_flutter/data/repositories/records_repository.dart';
+import 'package:dental_clinic_flutter/data/search/patient_search_session.dart';
+import 'package:dental_clinic_flutter/data/sync/transport.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:integration_test/integration_test.dart';
+import 'package:path/path.dart' as p;
+
+import '../test/cloud_patient_profile_widget_test.dart' as profile;
+import '../test/phase4_search_session_test.dart' as search;
+
+/// Process-level RSS is observational only: the engine, native libraries,
+/// retained widgets and GC may all contribute, and an OS can omit the value.
+int? processRssBytes() {
+  try {
+    final rss = ProcessInfo.currentRss;
+    return rss > 0 ? rss : null;
+  } on Object {
+    return null;
+  }
+}
+
+/// Only fixed operation labels and numeric measurements enter logs. No IDs,
+/// query text, payloads, database paths, secrets, or real patient data.
+void emitMetric(Map<String, Object?> fields) {
+  // ignore: avoid_print
+  print('NATIVE_QA_METRIC ${jsonEncode({
+    'platform': Platform.operatingSystem,
+    'synthetic': true,
+    ...fields,
+  })}');
+}
+
+void main() {
+  IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+
+  // Reuse the actual production PatientProfileScreen, real temporary DB and
+  // synthetic transport tests in a device-hosted Flutter engine.
+  group('native profile', () {
+    profile.main(onQaMetric: (metric) {
+      final summaries = metric['summaryRequests'] as int;
+      final visits = metric['visitRequests'] as int;
+      final sections = metric['sectionRequests'] as int;
+      emitMetric({
+        'operation': metric['label'],
+        'elapsed_us': metric['elapsedMicroseconds'],
+        'synthetic_summary_requests': summaries,
+        'synthetic_visit_requests': visits,
+        'synthetic_section_requests': sections,
+        'synthetic_requests': summaries + visits + sections,
+        'rss_after_bytes': processRssBytes(),
+      });
+    });
+  });
+
+  testWidgets('native thin directory returns 20, 40, 45 unique rows',
+      (tester) async {
+    final remote = search.Pages(List.generate(45, search.row));
+    final limits = <int>[];
+    final cursors = <PatientSearchCursor?>[];
+    final session = PatientSearchSession(
+      transport: () => remote,
+      isOnline: () => true,
+      directoryEnabled: () => true,
+      remoteDirectoryPage: (after, limit, cancellation) async {
+        limits.add(limit);
+        cursors.add(after);
+        final start = after == null
+            ? 0
+            : remote.rows.indexWhere((r) => r.id == after.id) + 1;
+        return PatientSearchResult.ok(
+            remote.rows.skip(start).take(limit).toList());
+      },
+      debounce: Duration.zero,
+    );
+    addTearDown(session.dispose);
+    final firstBefore = processRssBytes();
+    final first = Stopwatch()..start();
+    await session.runNow('');
+    first.stop();
+    final firstAfter = processRssBytes();
+    expect(search.ids(session.hits), List.generate(20, (i) => search.row(i).id));
+    expect(limits, [20]);
+    emitMetric({
+      'operation': 'thin_directory_first_20',
+      'elapsed_us': first.elapsedMicroseconds,
+      'synthetic_requests': limits.length,
+      'rows_visible': session.hits.length,
+      'rss_before_bytes': firstBefore,
+      'rss_after_bytes': firstAfter,
+    });
+    final secondBefore = processRssBytes();
+    final second = Stopwatch()..start();
+    await session.loadMore();
+    second.stop();
+    final secondAfter = processRssBytes();
+    expect(search.ids(session.hits), List.generate(40, (i) => search.row(i).id));
+    expect(limits, [20, 20]);
+    expect(cursors.last?.id, search.row(19).id);
+    emitMetric({
+      'operation': 'thin_directory_next_20',
+      'elapsed_us': second.elapsedMicroseconds,
+      'synthetic_requests': limits.length - 1,
+      'synthetic_requests_total': limits.length,
+      'rows_visible': session.hits.length,
+      'rss_before_bytes': secondBefore,
+      'rss_after_bytes': secondAfter,
+    });
+    final finalBefore = processRssBytes();
+    final finalPage = Stopwatch()..start();
+    await session.loadMore();
+    finalPage.stop();
+    final finalAfter = processRssBytes();
+    expect(search.ids(session.hits), List.generate(45, (i) => search.row(i).id));
+    expect(limits, [20, 20, 20]);
+    expect(session.hasMore, isFalse);
+    expect(remote.cursors, isEmpty);
+    emitMetric({
+      'operation': 'thin_directory_terminal_5',
+      'elapsed_us': finalPage.elapsedMicroseconds,
+      'synthetic_requests': limits.length - 2,
+      'synthetic_requests_total': limits.length,
+      'non_directory_requests': remote.cursors.length,
+      'rows_visible': session.hits.length,
+      'rss_before_bytes': finalBefore,
+      'rss_after_bytes': finalAfter,
+    });
+    await tester.pump();
+  });
+
+  testWidgets('native SQLCipher reopens unacknowledged local edit',
+      (tester) async {
+    final directory = Directory.systemTemp.createTempSync('native_clinic_qa_');
+    final path = p.join(directory.path, 'synthetic.db');
+    LocalDb? active;
+    addTearDown(() {
+      active?.close();
+      directory.deleteSync(recursive: true);
+    });
+    LocalDb open() {
+      final opened = LocalDb.open(path, encryptionKey: 'c' * 64)
+        ..setOwnerUid('synthetic-owner');
+      active = opened;
+      return opened;
+    }
+
+    final firstBefore = processRssBytes();
+    final first = Stopwatch()..start();
+    final db = open();
+    final records = RecordsRepository(db);
+    records.upsertLocal({
+      'id': 'r1',
+      'patient_id': 'p1',
+      'patient_name': 'مريض اختبار',
+      'clinic': 'Synthetic Clinic',
+      'clinic_id': 'Synthetic Clinic',
+      'date': '2026-12-25',
+      'amount': 125,
+    });
+    final marker = ActivePatientCache(db)
+        .activity(clinicId: 'Synthetic Clinic', patientId: 'p1')!;
+    expect(records.getById('r1')?['_dirty'], 1);
+    db.close();
+    active = null;
+    first.stop();
+    emitMetric({
+      'operation': 'sqlcipher_create_edit_close',
+      'elapsed_us': first.elapsedMicroseconds,
+      'database_main_file_bytes': File(path).lengthSync(),
+      'local_dirty_rows_verified': 1,
+      'synthetic_requests': 0,
+      'rss_before_bytes': firstBefore,
+      'rss_after_bytes': processRssBytes(),
+    });
+
+    final reopenBefore = processRssBytes();
+    final reopen = Stopwatch()..start();
+    final reopened = open();
+    final pending = RecordsRepository(reopened).getById('r1')!;
+    expect(pending['_dirty'], 1);
+    expect(pending['amount'], 125);
+    expect(
+      ActivePatientCache(reopened)
+          .activity(clinicId: 'Synthetic Clinic', patientId: 'p1')?['generation'],
+      marker['generation'],
+    );
+    reopen.stop();
+    emitMetric({
+      'operation': 'sqlcipher_reopen_dirty_verify',
+      'elapsed_us': reopen.elapsedMicroseconds,
+      'local_dirty_rows_verified': 1,
+      'synthetic_requests': 0,
+      'rss_before_bytes': reopenBefore,
+      'rss_after_bytes': processRssBytes(),
+    });
+    await tester.pump();
+  });
+}

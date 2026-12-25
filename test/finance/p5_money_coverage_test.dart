@@ -24,6 +24,8 @@ import 'package:dental_clinic_flutter/data/sync/money_coverage.dart';
 import 'package:dental_clinic_flutter/data/sync/range_fetch.dart';
 import 'package:dental_clinic_flutter/data/sync/space_maintenance.dart'
     show evictedIndex, evictedIndexKey;
+import 'package:dental_clinic_flutter/features/finance/analyses_filter.dart';
+import 'package:dental_clinic_flutter/features/finance/money_tables.dart';
 import 'package:dental_clinic_flutter/features/finance/money_coverage_banner.dart';
 import 'package:dental_clinic_flutter/features/finance/money_coverage_registry.dart';
 import 'package:flutter/material.dart';
@@ -63,6 +65,7 @@ void _seed(SyncDevice a) {
   r.prosthetics.upsertLocal({'id': 'p2', 'date': '$_feb-20', 'name': 'منى', 'clinic': 'ع1', 'payment': 'كاش', 'total': 500, 'isDebt': 0, 'labValue': 100, 'doctorShare': 200, 'clinicShare': 200, 'prosType': 'تاج'});
   r.debts.upsertLocal({'id': 'd1', 'type': 'prosthetic', 'prostheticId': 'p1', 'date': '$_jan-12', 'clinic': 'ع1', 'name': 'سالم', 'total': 1000, 'paidAmount': 300, 'remaining': 700, 'status': 'partial', 'installments': [{'id': 'i1', 'amount': 300, 'date': '$_feb-10'}]});
   r.debts.upsertLocal({'id': 'd2', 'type': 'treatment', 'date': '$_feb-01', 'clinic': 'ع1', 'name': 'منى', 'total': 200, 'paidAmount': 50, 'remaining': 150, 'status': 'partial', 'installments': [{'id': 'i2', 'amount': 50, 'date': '$_feb-15'}]});
+  r.debts.upsertLocal({'id': 'unrelated-old', 'date': '2024-01-01', 'type': 'treatment', 'total': 50});
   r.expenses.upsertLocal({'id': 'e1', 'date': '$_feb-03', 'category': 'other', 'title': 'بند', 'amount': 30, 'payment': 'كاش'});
 }
 
@@ -140,11 +143,13 @@ void main() {
       final ids = {for (final x in b.b.repos.records.getAll()) '${x['id']}'};
       expect(ids, {'r2', 'r4', 'rp', 'rd'});
       expect(b.b.repos.records.getAll().length, 4);
-      // 🔴 الدينُ المُشار إليه (يناير) وصل عبر جلب تاريخ الديون.
+      // Exact missing debt only; unrelated historical debt is never loaded.
       expect({for (final d in b.b.repos.debts.getAll()) '${d['id']}'},
           containsAll(['d1', 'd2']));
       expect(fetch.calls.where((c) => c.entity == 'debts' && c.from == ''),
-          hasLength(1));
+          isEmpty);
+      expect(fetch.debtReferenceCalls.single.debtIds, ['d1']);
+      expect(b.b.repos.debts.getByIds(['unrelated-old']), isEmpty);
 
       final full = _febFp(b.a);
       final got = _febFp(b.b);
@@ -157,9 +162,11 @@ void main() {
 
       // مغطّى الآن ⇒ لا نداءَ جديد.
       final n = fetch.calls.length;
+      final refs = fetch.debtReferenceCalls.length;
       expect(await ensureMoneyMonthsLoaded(b.b.ctx, fetch, _febOnly),
           RangeLoadResult.loaded);
       expect(fetch.calls.length, n);
+      expect(fetch.debtReferenceCalls.length, refs);
     });
 
     test('🔴 جلبُ «الشهر وحده» بلا ديونه السابقة يُفسد التصنيف (الشاهد يميّز)',
@@ -187,6 +194,35 @@ void main() {
       expect(cov.missing, isEmpty);
       expect(cov.debtRefsMissing, isTrue);
       expect(cov.covered, isFalse);
+    });
+
+    test('cross-month analysis income is fetched before certifying coverage', () async {
+      final b = await _seeded();
+      addTearDown(b.dispose);
+      b.a.repos.records.upsertLocal({
+        'id': 'analysis-old', 'date': '2024-12-31', 'incomeDate': '2025-02-02',
+        'isAnalysis': 1, 'amount': 45.15, 'payment': 'نقد',
+      });
+      b.a.repos.records.upsertLocal({
+        'id': 'unrelated-old-record', 'date': '2024-12-31',
+        'incomeDate': '2025-02-02', 'amount': 500, 'payment': 'كاش',
+      });
+      await _pushAll(b.a);
+      final fetch = FakeEntityRangeFetch(b.server);
+      final results = await Future.wait([
+        ensureMoneyMonthsLoaded(b.b.ctx, fetch, _febOnly),
+        ensureMoneyMonthsLoaded(b.b.ctx, fetch, _febOnly),
+      ]);
+      expect(results, [RangeLoadResult.loaded, RangeLoadResult.loaded]);
+      expect(fetch.incomeCalls, [_feb]);
+      expect(b.b.repos.records.getByIds(['analysis-old']), hasLength(1));
+      expect(b.b.repos.records.getByIds(['unrelated-old-record']), isEmpty);
+      final rows = moneyRecordsForRange(b.b.repos, _feb, '2025-03');
+      final totals = monthAnalysesTotals(rows, month: _feb);
+      expect(toCents(totals.cash), 4515);
+      expect(moneyCoverage(b.b.ctx, fetch, _febOnly).covered, isTrue);
+      await ensureMoneyMonthsLoaded(b.b.ctx, fetch, _febOnly);
+      expect(fetch.incomeCalls, [_feb], reason: 'no repeated read while covered');
     });
 
     test('بلا اتصال: offline بلا نداء، ويبقى غيرَ مغطّى', () async {
@@ -262,6 +298,22 @@ void main() {
       expect(reg.live, [_febOnly]);
       reg.release(_febOnly);
       expect(reg.live, isEmpty);
+    });
+
+    test('raw treasury rows cannot be satisfied by a financial snapshot', () {
+      final reg = MoneyCoverageRegistry();
+      addTearDown(reg.dispose);
+      reg.acquire(_febOnly);
+      expect(reg.requiresRawMonth(_feb), isFalse);
+      reg.acquire(_febOnly, raw: true);
+      reg.acquire(_febOnly, raw: true);
+      expect(reg.requiresRawMonth(_feb), isTrue);
+      expect(reg.requiresRawMonth(_jan), isFalse);
+      reg.release(_febOnly, raw: true);
+      expect(reg.requiresRawMonth(_feb), isTrue);
+      reg.release(_febOnly, raw: true);
+      expect(reg.requiresRawMonth(_feb), isFalse);
+      expect(reg.live, [_febOnly]);
     });
 
     test('التجميع: الجلبُ يسبق الفشلَ يسبق النقص', () {

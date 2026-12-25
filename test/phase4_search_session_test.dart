@@ -49,6 +49,124 @@ class Pages implements UnifiedPatientSearchTransport {
 }
 
 void main() {
+  test('thin directory requests exactly 20 per action, never local history, then global search',
+      () async {
+    final remote = Pages(List.generate(45, row));
+    final limits = <int>[];
+    final cursors = <PatientSearchCursor?>[];
+    final s = PatientSearchSession(
+      transport: () => remote,
+      isOnline: () => true,
+      directoryEnabled: () => true,
+      remoteDirectoryPage: (after, limit, cancellation) async {
+        limits.add(limit);
+        cursors.add(after);
+        final start = after == null ? 0 :
+            remote.rows.indexWhere((r) => r.id == after.id) + 1;
+        return PatientSearchResult.ok(remote.rows.skip(start).take(limit).toList());
+      },
+      debounce: Duration.zero,
+    );
+    addTearDown(s.dispose);
+    await s.runNow('');
+    expect(s.directoryActive, isTrue);
+    expect(ids(s.hits), List.generate(20, (i) => row(i).id));
+    expect(limits, [20]);
+    expect(cursors.single, isNull);
+    s.loadMoreNearEnd(600);
+    await Future<void>.delayed(Duration.zero);
+    expect(limits, [20]);
+    s.loadMoreNearEnd(100);
+    s.loadMoreNearEnd(100);
+    await Future<void>.delayed(Duration.zero);
+    expect(ids(s.hits), List.generate(40, (i) => row(i).id));
+    expect(limits, [20, 20]);
+    expect(cursors.last?.id, row(19).id);
+    await s.loadMore();
+    expect(ids(s.hits), List.generate(45, (i) => row(i).id));
+    expect(limits, [20, 20, 20]);
+    expect(s.hasMore, isFalse);
+    await s.runNow('أحمد');
+    expect(s.directoryActive, isFalse);
+    expect(remote.cursors, [null]);
+    expect(limits, [20, 20, 20]);
+  });
+
+  test('scoped search uses server-proven rows and never silently falls back',
+      () async {
+    final old = Pages([row(999, clinic: 'B')]);
+    final scoped = Pages(List.generate(45, row));
+    var failScoped = false;
+    final s = PatientSearchSession(
+      transport: () => old,
+      isOnline: () => true,
+      clinicFilter: () => 'A',
+      remoteScopedPage: (query, after, limit, cancellation) async {
+        if (failScoped) {
+          return const PatientSearchResult.failed(
+            PatientSearchFailure.unreachable,
+          );
+        }
+        return scoped.searchPatientsV2(
+          query: query, after: after, limit: limit,
+        );
+      },
+      debounce: Duration.zero,
+    );
+    addTearDown(s.dispose);
+    await s.runNow('أحمد');
+    expect(ids(s.hits), List.generate(20, (i) => row(i).id));
+    await s.loadMore();
+    expect(ids(s.hits), List.generate(40, (i) => row(i).id));
+    await s.loadMore();
+    expect(ids(s.hits), List.generate(45, (i) => row(i).id));
+    expect(old.cursors, isEmpty);
+    expect(scoped.cursors.length, 3);
+    failScoped = true;
+    await s.runNow('محمد');
+    expect(s.hits, isEmpty);
+    expect(s.failure, PatientSearchFailure.unreachable);
+    expect(old.cursors, isEmpty);
+  });
+
+  test(
+    'scroll continuation adds twenty, preserves first page and stops on failure',
+    () async {
+      final remote = Pages(List.generate(45, row));
+      final s = PatientSearchSession(
+        transport: () => remote,
+        isOnline: () => true,
+        debounce: Duration.zero,
+      );
+      addTearDown(s.dispose);
+      await s.runNow('same');
+      expect(s.hits.length, 20);
+      s.loadMoreNearEnd(500);
+      await Future<void>.delayed(Duration.zero);
+      expect(remote.cursors.length, 1);
+      s.loadMoreNearEnd(100);
+      s.loadMoreNearEnd(100);
+      await Future<void>.delayed(Duration.zero);
+      expect(s.hits.length, 40);
+      expect(remote.cursors.length, 2);
+      expect(ids(s.hits), List.generate(40, (i) => row(i).id));
+      remote.fail = true;
+      s.loadMoreNearEnd(500);
+      s.loadMoreNearEnd(0);
+      await Future<void>.delayed(Duration.zero);
+      expect(s.failure, PatientSearchFailure.unreachable);
+      expect(s.hits.length, 40);
+      final count = remote.cursors.length;
+      s.loadMoreNearEnd(0);
+      await Future<void>.delayed(Duration.zero);
+      expect(remote.cursors.length, count);
+      remote.fail = false;
+      await s.retry();
+      expect(s.hits.length, 45);
+      expect(s.hasMore, isFalse);
+    },
+  );
+
   test('cancellation is synchronous, idempotent and request-local', () async {
     final a = PatientSearchCancellation();
     final b = PatientSearchCancellation();
@@ -134,9 +252,17 @@ void main() {
       await s.runNow('same');
       expect(s.failure, PatientSearchFailure.offline);
       expect(ids(s.hits), List.generate(20, (i) => row(i).id));
-      await s.loadMore();
+      s.loadMoreNearEnd(0);
+      await Future<void>.delayed(Duration.zero);
       expect(ids(s.hits), List.generate(40, (i) => row(i).id));
-      await s.loadMore();
+      // A second layout notification at the same boundary, even after the
+      // synchronous local read finished, must not fetch a second page.
+      s.loadMoreNearEnd(0);
+      await Future<void>.delayed(Duration.zero);
+      expect(ids(s.hits), List.generate(40, (i) => row(i).id));
+      s.loadMoreNearEnd(500);
+      s.loadMoreNearEnd(0);
+      await Future<void>.delayed(Duration.zero);
       expect(ids(s.hits), List.generate(45, (i) => row(i).id));
       expect(s.hasMore, isFalse);
       expect(remote.cursors, isEmpty);

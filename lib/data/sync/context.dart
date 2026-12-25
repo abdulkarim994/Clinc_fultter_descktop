@@ -10,6 +10,7 @@ library;
 import '../db/local_db.dart';
 import '../repositories/repositories.dart';
 import 'account_epoch.dart';
+import 'independent_runtime_fence.dart';
 import 'transport.dart';
 
 class SyncContext {
@@ -19,12 +20,25 @@ class SyncContext {
     required this.transport,
     bool Function()? isOnline,
     bool Function()? hasCloudImages,
+    this.sparseReplication = false,
+    this.replicationAdmitted = true,
+    this.independentAppointmentCache = false,
   })  : isOnline = isOnline ?? (() => true),
         hasCloudImages = hasCloudImages ?? (() => false);
 
   final LocalDb db;
   final Repositories repos;
   final SyncTransport transport;
+
+  /// Experimental scoped replication is explicit and immutable for the
+  /// lifetime of this context. A scoped cursor is not global coverage.
+  final bool sparseReplication;
+
+  /// Explicit QA-only independent appointment display storage.
+  final bool independentAppointmentCache;
+
+  /// Do not start any pull/push until the account's mode has been admitted.
+  final bool replicationAdmitted;
 
   /// G3 — كياناتُ الصفوف المدموجة منذ آخر إبلاغِ إسقاط (mergePage يملؤها،
   /// والمحرّك يفرغها في حدث الإسقاط) فتنبض الواجهةُ ما يخصّها فقط.
@@ -58,7 +72,10 @@ class SyncContext {
   bool _invalidated = false;
 
   /// تقاعدٌ نهائي لهذا السياق وحده؛ لا يغيّر حقبة الحساب ولا يُعاد إحياؤه.
-  void invalidate() => _invalidated = true;
+  void invalidate() {
+    _invalidated = true;
+    IndependentMaintenanceRuntime.of(db).invalidate();
+  }
 
   String get deviceId => db.deviceId;
   String tick() => db.hlc.tick(db.deviceId);

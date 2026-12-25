@@ -32,7 +32,8 @@ import 'context.dart' show SyncContext;
 import 'db_sync.dart' show getMetaValue, setMetaValue;
 import 'fake_server.dart' show FakeSyncServer, SrvRow;
 import 'pull.dart' show mergePageInBatches;
-import 'transport.dart' show PullRow;
+import 'transport.dart' show PullRow, AnalysisIncomeFetchTransport;
+export 'transport.dart' show AnalysisIncomeFetchTransport;
 
 /// الكيانات المسموحة (القائمة البيضاء نفسها في الدالة الخادمية).
 const Set<String> kRangeEntities = {
@@ -51,6 +52,17 @@ abstract interface class EntityRangeFetchTransport {
     String from,
     String to, {
     String? afterDate,
+    String? afterId,
+    int limit,
+  });
+}
+
+/// Exact linked-debt reads. Implementations must preserve the tenant/clinic
+/// visibility and projection of the ordinary sync read, including tombstones.
+abstract interface class DebtReferenceFetchTransport {
+  Future<List<PullRow>> fetchDebtReferences({
+    required List<String> debtIds,
+    required List<String> prostheticIds,
     String? afterId,
     int limit,
   });
@@ -116,7 +128,11 @@ Future<({RangeLoadResult result, int merged, int fetched})> loadEntityRange(
       fetched += rows.length;
       if (rows.isNotEmpty) merged += await mergePageInBatches(ctx, rows);
       if (ctx.isStaleEpoch) {
-        return (result: RangeLoadResult.failed, merged: merged, fetched: fetched);
+        return (
+          result: RangeLoadResult.failed,
+          merged: merged,
+          fetched: fetched,
+        );
       }
       if (rows.length < pageLimit) {
         exhausted = true;
@@ -174,13 +190,74 @@ void markWeekFetched(SyncContext ctx, String entity, String weekStart) {
 /// قائمةٌ بيضاء · تاريخٌ غير فارغ · `from <= date <= to` · keyset على
 /// `(date, id)` · سقف 1..2000 · **الشواهد مشمولة**.
 /// يعدّ النداءاتِ ويسجّل كلَّ نطاقٍ طُلب (شاهدُ «أسبوعٌ واحدٌ فقط»).
-class FakeEntityRangeFetch implements EntityRangeFetchTransport {
+class FakeEntityRangeFetch
+    implements
+        EntityRangeFetchTransport,
+        DebtReferenceFetchTransport,
+        AnalysisIncomeFetchTransport {
   FakeEntityRangeFetch(this.server);
 
   final FakeSyncServer server;
 
   /// كلُّ نداءٍ: (entity, from, to).
   final List<({String entity, String from, String to})> calls = [];
+
+  final List<({List<String> debtIds, List<String> prostheticIds})>
+  debtReferenceCalls = [];
+  bool failNextDebtReference = false;
+
+  @override
+  Future<List<PullRow>> fetchDebtReferences({
+    required List<String> debtIds,
+    required List<String> prostheticIds,
+    String? afterId,
+    int limit = 200,
+  }) async {
+    debtReferenceCalls.add((
+      debtIds: List.of(debtIds),
+      prostheticIds: List.of(prostheticIds),
+    ));
+    if (failNextDebtReference) {
+      failNextDebtReference = false;
+      throw StateError('fake debt reference fetch: injected failure');
+    }
+    final rows =
+        (server.rows['debts'] ?? const <String, SrvRow>{}).entries
+            .where(
+              (e) =>
+                  (afterId == null || e.key.compareTo(afterId) > 0) &&
+                  (debtIds.contains(e.key) ||
+                      prostheticIds.contains(e.value.payload['prostheticId'])),
+            )
+            .toList()
+          ..sort((a, b) => a.key.compareTo(b.key));
+    return [
+      for (final e in rows.take(limit))
+        PullRow(
+          entity: 'debts',
+          id: e.key,
+          payload: e.value.payload,
+          clinicId: e.value.clinicId,
+          hlc: e.value.hlc,
+          deleted: e.value.deleted,
+          origin: e.value.origin,
+          serverSeq: e.value.serverSeq,
+          txid: e.value.txid,
+        ),
+    ];
+  }
+
+  final List<String> incomeCalls = [];
+
+  @override
+  Future<List<PullRow>> fetchAnalysisIncomeMonth(
+    String month, {
+    String? afterId,
+    int limit = 200,
+  }) async {
+    incomeCalls.add(month);
+    return server.fetchAnalysisIncomeMonth(month,afterId:afterId,limit:limit);
+  }
 
   /// يحاكي تعذّر الشبكة: النداءُ التالي يرمي.
   bool failNext = false;

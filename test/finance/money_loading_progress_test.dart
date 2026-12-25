@@ -25,6 +25,7 @@ class _SlowSnapshots
         EntityRangeFetchTransport {
   final gate = Completer<void>();
   final ranges = <String>[];
+  final snapshotRequests = <String>[];
   @override
   Future<List<ServerMonthFp>?> moneyMonthFingerprints(
     List<String> months,
@@ -36,6 +37,7 @@ class _SlowSnapshots
   Future<List<ServerSnapshotRow>?> getMoneySnapshots(
     List<String> months,
   ) async {
+    snapshotRequests.addAll(months);
     await gate.future;
     return [];
   }
@@ -81,6 +83,9 @@ void main() {
       );
       final c = ProviderContainer(
         overrides: [
+          // Membership checks performed by the snapshot prefetcher must use
+          // the same fixture database as its sync context and repositories.
+          localDbProvider.overrideWithValue(db.db),
           reposProvider.overrideWithValue(db.repos),
           syncContextProvider.overrideWithValue(ctx),
           apptRangeFetcherProvider.overrideWithValue(tr),
@@ -118,6 +123,7 @@ void main() {
       expect(taps, 1);
       final recentLoaded = tr.ranges.any((r) => r.contains('2026-12'));
       final progressed = find.textContaining('7 من 12').evaluate().isNotEmpty;
+      final waitingForMay = tr.snapshotRequests.contains('2026-05');
       // Leaving the view stops subsequent historical requests.
       reg.release(year);
       const previous = (first: '2025-01', last: '2025-12');
@@ -125,7 +131,10 @@ void main() {
       for (var i = 0; i < 5; i++) {
         await t.pump(const Duration(milliseconds: 20));
       }
-      final switchedProgress = find.textContaining('0 من 12').evaluate().isNotEmpty;
+      final switchedProgress = find
+          .textContaining('0 من 12')
+          .evaluate()
+          .isNotEmpty;
       reg.release(previous);
       await t.pump();
       tr.gate.complete();
@@ -141,13 +150,21 @@ void main() {
         reason: 'Current month must not wait for every old snapshot',
       );
       expect(
+        waitingForMay,
+        isTrue,
+        reason: 'The old snapshot request must genuinely be waiting',
+      );
+      expect(
         progressed,
         isTrue,
         reason:
             'Show completed recent months before historical download finishes',
       );
-      expect(switchedProgress, isTrue,
-          reason: 'Changing years must discard progress from the cancelled year');
+      expect(
+        switchedProgress,
+        isTrue,
+        reason: 'Changing years must discard progress from the cancelled year',
+      );
       expect(
         tr.ranges.any((r) => r.contains('2026-05')),
         isFalse,

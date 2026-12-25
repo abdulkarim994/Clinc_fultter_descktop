@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:dental_clinic_flutter/data/cloud/booking_alerts_transport.dart';
-import 'package:dental_clinic_flutter/data/sync/booking_alert_event.dart';
 import 'package:dental_clinic_flutter/features/notifications/booking_alerts_screen.dart';
 import 'package:dental_clinic_flutter/features/notifications/clinic_delivery_acker.dart';
 import 'package:flutter/material.dart';

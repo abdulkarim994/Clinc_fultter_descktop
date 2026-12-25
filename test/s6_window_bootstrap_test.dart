@@ -110,6 +110,33 @@ void main() {
     expect(moneyCoverage(c.ctx, fetch, _oldOnly).covered, isTrue);
   });
 
+  test('fast bootstrap certifies current income month without downloading unrelated old visits', () async {
+    final b=FakeServerBundle();
+    addTearDown(b.dispose);
+    _seed(b.a);
+    b.a.repos.records.upsertLocal({
+      'id':'anal-old-income','date':_old,'incomeDate':_recent,
+      'clinic':'ع1','isAnalysis':true,'payment':'كاش','amount':12.15,
+    });
+    await _pushAll(b.a);
+    syncFlags.fastFirstSync=true;
+    await b.b.sync();
+    final rm=_recent.substring(0,7);
+    final current=(first:rm,last:rm);
+    final fetch=FakeEntityRangeFetch(b.server);
+    expect(_has(b.b,'records','anal-old-income'),isTrue);
+    expect(_has(b.b,'records','r_old'),isFalse);
+    expect(b.server.bootIncomeCalls,[rm]);
+    expect(moneyCoverage(b.b.ctx,fetch,current).covered,isTrue);
+    await ensureMoneyMonthsLoaded(b.b.ctx,fetch,current);
+    expect(fetch.incomeCalls,isEmpty);
+    expect(fetch.calls,isEmpty);
+    // Removing old eviction markers on a later scoped read does not discard
+    // the already-verified current-month income proof.
+    await ensureMoneyMonthsLoaded(b.b.ctx,fetch,_oldOnly);
+    expect(moneyCoverage(b.b.ctx,fetch,current).covered,isTrue);
+  });
+
   test('الدالةُ غائبة ⇒ سحبٌ كاملٌ كما كان (والجلسةُ تتذكّر)', () async {
     final b = await _bundle();
     addTearDown(b.dispose);

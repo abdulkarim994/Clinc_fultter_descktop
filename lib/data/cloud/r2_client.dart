@@ -123,11 +123,13 @@ class R2ForbiddenException implements Exception {
 }
 
 class R2HeadResult {
-  const R2HeadResult({required this.ok, this.size, this.notFound = false});
+  const R2HeadResult({required this.ok, this.size, this.notFound = false, this.sha256});
 
   /// الكائن موجودٌ ومقروء (‏2xx).
   final bool ok;
   final int? size;
+  /// Present only on an exact conditional-create object verified by the worker.
+  final String? sha256;
 
   /// الخادم أكّد **الغياب** صراحةً (‏404/410) — لا مجرّد إخفاق قراءة.
   ///
@@ -310,6 +312,60 @@ class R2Client implements XrayRemote {
     throw Exception('$lastError');
   }
 
+  /// The new worker route is conditional and never falls back to legacy PUT.
+  /// A 412 establishes existence only; the caller must verify the exact
+  /// remote key and digest by HEAD before considering either outcome durable.
+  Future<bool> supportsExactAppend(String owner) async {
+    try {
+      final response = await _http.get(
+        Uri.parse('$workerUrl/qa-exact-append/v1'),
+        headers: {...await _auth(), 'X-Tenant-Id': owner},
+      ).timeout(fetchTimeout);
+      if (response.statusCode != 200) return false;
+      final value = jsonDecode(response.body);
+      return value is Map && value['protocol'] == 1 &&
+          value['conditional_create'] == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<bool> putExactAppend({
+    required Uint8List bytes,
+    required String owner,
+    required String exactPatientToken,
+    required String fileName,
+    required String expectedKey,
+    required String expectedSha256,
+    bool thumb = false,
+  }) async {
+    final response = await _http.put(
+      Uri.parse('$workerUrl/qa-exact-append/v1${thumb ? '?v=thumb' : ''}'),
+      headers: {
+        ...await _auth(),
+        'X-Tenant-Id': owner,
+        'Content-Type': 'image/jpeg',
+        'X-Patient-Name': patientRef(exactPatientToken),
+        'X-File-Name': fileName,
+        if (thumb) 'X-Xray-Variant': 'thumb',
+      },
+      body: bytes,
+    ).timeout(r2UploadTimeout);
+    if (response.statusCode == 412) return false;
+    if (response.statusCode == 403) throw _forbidden('exact_append');
+    if (response.statusCode != 200) {
+      throw StateError('Exact X-ray conditional append unavailable');
+    }
+    final receipt = jsonDecode(response.body);
+    if (receipt is! Map || receipt['protocol'] != 1 ||
+        receipt['key'] != expectedKey || receipt['sha256'] != expectedSha256 ||
+        receipt['size'] != bytes.length ||
+        receipt['variant'] != (thumb ? 'thumb' : 'full')) {
+      throw StateError('Conflicting exact X-ray upload receipt');
+    }
+    return true;
+  }
+
   /// رفعُ المصغّرة الخادمية عبر `PUT ...?v=thumb` (أفضل جهد؛ يُعيد null عند التعذّر).
   Future<R2UploadReceipt?> uploadThumb(
     Uint8List thumbBytes,
@@ -438,10 +494,12 @@ class R2Client implements XrayRemote {
 
   /// HEAD للتحقق قبل التنظيف — الحجم معلوماتي فقط.
   @override
-  Future<R2HeadResult> headObject(String key) async {
+  Future<R2HeadResult> headObject(String key, {bool thumb = false}) async {
     try {
-      final res =
-          await _http.head(Uri.parse(imageUrl(key)), headers: await _auth());
+      final res = await _http.head(
+        Uri.parse('${imageUrl(key)}${thumb ? '?v=thumb' : ''}'),
+        headers: await _auth(),
+      ).timeout(fetchTimeout);
       // 404/410 ⇒ غيابٌ مؤكَّد. أي إخفاق آخر ⇒ وجودٌ مجهول لا غياب.
       if (res.statusCode == 404 || res.statusCode == 410) {
         return const R2HeadResult(ok: false, notFound: true);
@@ -452,7 +510,9 @@ class R2Client implements XrayRemote {
       }
       if (res.statusCode >= 400) return const R2HeadResult(ok: false);
       final len = res.headers['content-length'];
-      return R2HeadResult(ok: true, size: len == null ? null : int.tryParse(len));
+      return R2HeadResult(ok: true,
+          size: len == null ? null : int.tryParse(len),
+          sha256: res.headers['x-content-sha256']);
     } catch (_) {
       // استثناء (مهلة/شبكة) ⇒ لا نعرف أموجودٌ هو أم لا — ليس غياباً.
       return const R2HeadResult(ok: false);

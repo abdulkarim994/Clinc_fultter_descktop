@@ -29,6 +29,7 @@ import '../print/reports.dart' show simpleTablePdf, treatmentTablesPdf;
 import '../print/treatment_tables.dart' show buildTreatmentTables;
 import '../print/treatment_tables.dart' show formatNumber;
 import 'reports_bridge.dart';
+import 'treasury_scope_rows.dart';
 import 'money_tables.dart' show scopedMonthReadsProvider;
 import 'scoped_money_reads.dart'
     show prosCaseDetailTablesFor, prosCaseDetailTablesProvider, prosCaseKeyOf;
@@ -203,6 +204,7 @@ class TreasuryMovesTable extends ConsumerStatefulWidget {
     this.showService = false,
     this.originalPrint = false,
     this.doctorPct = 50,
+    this.allowPrint=true,
   });
 
   /// م154/د — عمود «نوع العلاج» بعد الاسم (حركات العيادات).
@@ -212,6 +214,7 @@ class TreasuryMovesTable extends ConsumerStatefulWidget {
   /// بنسبتي الطبيب/العيادة) حسب الفلترة الظاهرة — لحركات العيادات.
   final bool originalPrint;
   final num doctorPct;
+  final bool allowPrint;
 
   final String title;
 
@@ -308,6 +311,7 @@ class _TreasuryMovesTableState extends ConsumerState<TreasuryMovesTable> {
   }
 
   Future<void> _print() async {
+    if(!widget.allowPrint) return;
     final n = formatNumber;
     final cur = ref.read(currencyProvider);
     final fonts = await loadPdfBrand(ref);
@@ -477,7 +481,7 @@ class _TreasuryMovesTableState extends ConsumerState<TreasuryMovesTable> {
                   size: 18,
                   color: GlassColors.of(context).brandIcon,
                 ),
-                onPressed: visible.isEmpty ? null : _print,
+                onPressed: !widget.allowPrint || visible.isEmpty ? null : _print,
               ),
             ],
           ),
@@ -833,10 +837,12 @@ class TreasuryProsTable extends ConsumerStatefulWidget {
     required this.clinic,
     this.dense = false,
     this.backHandle,
+    this.allowedClinics,
   });
 
   /// م173 — مقبض رجوعٍ اختياري تربطه شاشة التفصيل بزر رجوع النظام.
   final ProsTableBackHandle? backHandle;
+  final Set<String>? allowedClinics;
 
   final List<ProsGroup> groups;
 
@@ -885,6 +891,7 @@ class _TreasuryProsTableState extends ConsumerState<TreasuryProsTable> {
   }
 
   Future<void> _printAll() async {
+    if(widget.allowedClinics!=null) return;
     final fonts = await loadPdfBrand(ref);
     // م159 — الطباعة مرآة الجدول حرفياً: نفس الصفوف الظاهرة (بفلترة
     // البحث القائمة) ونفس تفاصيل كل حالة من الدوال النقية نفسها —
@@ -951,8 +958,8 @@ class _TreasuryProsTableState extends ConsumerState<TreasuryProsTable> {
       final linked = ref.watch(prosCaseDetailTablesProvider(prosCaseKeyOf(oc)));
       final all = prosCaseDetailRows(
         oc,
-        allRecords: linked.records,
-        allPros: linked.prosthetics,
+        allRecords: treasuryStoredScopeRows(ref.read(reposProvider).db,'records',linked.records,widget.allowedClinics),
+        allPros: treasuryStoredScopeRows(ref.read(reposProvider).db,'prosthetics',linked.prosthetics,widget.allowedClinics),
         doctorPct: widget.doctorPct,
       );
       final rows = [
@@ -1086,7 +1093,7 @@ class _TreasuryProsTableState extends ConsumerState<TreasuryProsTable> {
                     size: 18,
                     color: GlassColors.of(context).brandIcon,
                   ),
-                  onPressed: _printAll,
+                  onPressed: widget.allowedClinics==null?_printAll:null,
                 ),
               ],
             ),
@@ -1358,7 +1365,7 @@ class _TreasuryProsTableState extends ConsumerState<TreasuryProsTable> {
                 size: 18,
                 color: GlassColors.of(context).brandIcon,
               ),
-              onPressed: widget.groups.isEmpty ? null : _printAll,
+              onPressed: widget.allowedClinics!=null || widget.groups.isEmpty ? null : _printAll,
             ),
           ],
         ),
@@ -1969,6 +1976,10 @@ class TreasuryTotalsTable extends ConsumerWidget {
     this.det = true,
     this.dense = false,
     this.showAnal = true,
+    this.scopedClinic,
+    this.scopedActor,
+    this.scopedTenant,
+    this.scopedPermissionEpoch,
   });
 
   final String month;
@@ -1994,13 +2005,40 @@ class TreasuryTotalsTable extends ConsumerWidget {
   /// لا تتغير فحساب الصافي كما هو حرفياً (لا مساس بالمنطق المالي).
   final bool showAnal;
 
+  /// Restricted member report excludes unallocated shared expenses and net.
+  final String? scopedClinic;
+  final String? scopedActor;
+  final String? scopedTenant;
+  final int? scopedPermissionEpoch;
+
   /// م200 — تقريرُ الإجمالي: الصفوفُ نفسها المعروضة حرفاً بحرف (كاش/تحويل/
   /// إجمالي + الصافي) فلا يفترق المطبوعُ عن المرئي. يمرّ بالبوابة المركزية
   /// فيرث المعاينةَ على الكمبيوتر وتسجيلَ التدقيق معاً.
+  bool _scopedPrintAllowed(WidgetRef ref) {
+    if (scopedClinic == null) return true;
+    try {
+      final state=ref.read(membershipProvider);
+      final m=state.membership;
+      final auth=ref.read(authProvider);
+      return auth is SignedIn && auth.user.uid==scopedActor &&
+          m?.tenantId==scopedTenant && m?.permissionEpoch==scopedPermissionEpoch &&
+          det && staffAllowed('treasury.details') &&
+          m!=null && m.isClinicScoped && m.active &&
+          !state.locked && !state.permissionLeaseExpired && m.permissions.finance &&
+          m.clinics.length==1 && m.clinics.single==scopedClinic &&
+          ref.read(clinicsProvider).length==1 &&
+          ref.read(clinicsProvider).single==scopedClinic;
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<void> _printTotals(BuildContext context, WidgetRef ref) async {
+    if (!_scopedPrintAllowed(ref)) return;
     final n = formatNumber;
     final cur = ref.read(currencyProvider);
     final fonts = await loadPdfBrand(ref);
+    if (!context.mounted || !_scopedPrintAllowed(ref)) return;
     List<String> r(String label, num cash, num xfer, num total) => [
       label,
       n(cash),
@@ -2008,28 +2046,28 @@ class TreasuryTotalsTable extends ConsumerWidget {
       n(total),
     ];
     final rows = <List<String>>[
-      r('إيراد العيادات', clinicsCash, clinicsXfer, clinicsCash + clinicsXfer),
+      r(scopedClinic == null ? 'إيراد العيادات' : 'إيراد العيادة', clinicsCash, clinicsXfer, clinicsCash + clinicsXfer),
       r('التركيبات (المدفوع)', prosCash, prosXfer, prosCash + prosXfer),
       if (showAnal)
         r('إيراد التحاليل الثلاثية', analCash, analXfer, analCash + analXfer),
-      r('المصروفات', expCash, expXfer, expTotal),
+      r(scopedClinic == null ? 'المصروفات' : 'المصروفات المسندة', expCash, expXfer, expTotal),
     ];
     final netCash = clinicsCash + prosCash + analCash - expCash;
     final netXfer = clinicsXfer + prosXfer + analXfer - expXfer;
     final bytes = await simpleTablePdf(
       fonts,
-      title: 'إجمالي الخزينة',
-      subtitle: '$month — $cur',
+      title: scopedClinic == null ? 'إجمالي الخزينة' : 'مقبوضات $scopedClinic',
+      subtitle: scopedClinic == null ? '$month — $cur' : '$month — $cur — المصروفات المسندة فقط، دون صافي الربح أو الرصيد',
       headers: const ['البند', 'كاش', 'تحويل', 'الإجمالي'],
       rows: rows,
-      totRow: r(
-        'صافي الخزينة (بعد الخصم)',
-        netCash,
-        netXfer,
-        netCash + netXfer,
-      ),
+      totRow: scopedClinic == null
+          ? r('صافي الخزينة (بعد الخصم)', netCash, netXfer, netCash + netXfer)
+          : r('إجمالي المقبوضات', clinicsCash + prosCash + analCash,
+              clinicsXfer + prosXfer + analXfer,
+              clinicsCash + clinicsXfer + prosCash + prosXfer + analCash + analXfer),
+
     );
-    if (!context.mounted) return;
+    if (!context.mounted || !_scopedPrintAllowed(ref)) return;
     final msg = await printOrSharePdf(
       ref.read(dbDirProvider),
       bytes,
@@ -2132,7 +2170,7 @@ class TreasuryTotalsTable extends ConsumerWidget {
                 Expanded(
                   flex: 6,
                   child: Text(
-                    'إجمالي الخزينة — $month',
+                    scopedClinic == null ? 'إجمالي الخزينة — $month' : 'مقبوضات $scopedClinic — $month',
                     textAlign: TextAlign.center,
                     style: TextStyle(
                       fontSize: 13,
@@ -2155,7 +2193,7 @@ class TreasuryTotalsTable extends ConsumerWidget {
                             ? GlassColors.of(context).brandIcon
                             : (GlassColors.active(context) ? GlassColors.of(context).brand700 : BrandColors.brandText)),
                       ),
-                      onPressed: staffAllowed('print')
+                      onPressed: staffAllowed('print') && _scopedPrintAllowed(ref)
                           ? () => _printTotals(context, ref)
                           : null,
                     ),
@@ -2179,7 +2217,7 @@ class TreasuryTotalsTable extends ConsumerWidget {
             Divider(height: 1, color: BrandColors.tableLineBlue),
             // م156 — صف العيادات للحركات وحدها: كاش + تحويل = الإجمالي.
             row(
-              'إيراد العيادات',
+              scopedClinic == null ? 'إيراد العيادات' : 'إيراد العيادة',
               clinicsCash,
               clinicsXfer,
               clinicsCash + clinicsXfer,
@@ -2212,7 +2250,7 @@ class TreasuryTotalsTable extends ConsumerWidget {
             ],
             Divider(height: 1, color: BrandColors.tableLineBlue),
             row(
-              'المصروفات',
+              scopedClinic == null ? 'المصروفات' : 'المصروفات المسندة',
               expCash,
               expXfer,
               expTotal,
@@ -2223,7 +2261,16 @@ class TreasuryTotalsTable extends ConsumerWidget {
             // م156 — الصافي متسق عمودياً: كل عمود يجمع أعمدته فوقه،
             // وقيمته الإجمالية = العيادات + التركيبات + التحاليل −
             // المصروفات (نفس قيمة م111 السابقة حرفياً).
-            row(
+            if (scopedClinic != null)
+              row(
+                'إجمالي المقبوضات',
+                clinicsCash + prosCash + analCash,
+                clinicsXfer + prosXfer + analXfer,
+                clinicsCash + clinicsXfer + prosCash + prosXfer + analCash + analXfer,
+                key: const Key('tr2-tot-scoped-gross'),
+                emphasize: true,
+              )
+            else row(
               'صافي الخزينة (بعد الخصم)',
               clinicsCash + prosCash + analCash - expCash,
               clinicsXfer + prosXfer + analXfer - expXfer,

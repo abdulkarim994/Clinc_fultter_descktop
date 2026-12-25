@@ -499,11 +499,16 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('تركيبات').last, warnIfMissed: false);
       await tester.pumpAndSettle();
-      await tester.tap(
-        find.byKey(const Key('rec-analysis-toggle')),
-        warnIfMissed: false,
-      );
-      await tester.pump(const Duration(milliseconds: 200));
+      // The expanded prosthetics fields move analysis below the visible
+      // part of the single phone viewport. Scroll before tapping, as a user
+      // would; silently missing this tap made rec-analysis-pay absent.
+      final analysis = find.byKey(const Key('rec-analysis-toggle'));
+      await tester.ensureVisible(analysis);
+      await tester.pumpAndSettle();
+      expect(analysis.hitTestable(), findsOneWidget);
+      await tester.tap(analysis);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('rec-analysis-pay')), findsOneWidget);
       final labY = tester.getTopLeft(find.byKey(const Key('rec-labname'))).dy;
       final triY = tester
           .getTopLeft(find.byKey(const Key('rec-analysis-toggle')))

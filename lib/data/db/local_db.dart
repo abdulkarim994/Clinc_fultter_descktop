@@ -37,7 +37,7 @@ typedef OwnerClause = ({String sql, List<Object?> params});
 typedef SyncKick = void Function();
 
 class LocalDb {
-  LocalDb._(this.db, this.deviceId);
+  LocalDb._(this.db, this.deviceId, {this.keyed = false});
 
   /// م268/د-8ب — مخبأُ الإعدادات المُركَّبة، **على القاعدة لا على المستودع**.
   ///
@@ -76,7 +76,8 @@ class LocalDb {
       encryptionKey: encryptionKey,
     );
     final deviceId = _loadOrCreateDeviceId(db, seed: deviceIdSeed);
-    final local = LocalDb._(db, deviceId);
+    final local = LocalDb._(db, deviceId,
+        keyed: encryptionKey != null && encryptionKey.isNotEmpty);
     local._restoreHlc();
     return local;
   }
@@ -90,6 +91,10 @@ class LocalDb {
   }
 
   final sq.Database db;
+
+  /// Successful SQLCipher bootstrap with a supplied key; raw handles and
+  /// unkeyed fixtures cannot persist independent medical projections.
+  final bool keyed;
 
   /// Stable per-install device id (suffix of every HLC this device mints).
   final String deviceId;
