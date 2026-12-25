@@ -136,6 +136,22 @@ void main(){
     expect((await pushOnce(ctx)).attempted,0);expect(server.genericCalls,0);
     expect(countAccountPending(db).isClean,isFalse);
   });
+  test('active clean displayed sequence/HLC is verified and trim-equivalent notes do not save',()async{
+    const noOp=ExactReviewNoteDraft(actor:owner,patient:patient,clinic:clinic,record:record,
+      mutation:'review-noop-000001',oldNotes:'old note ',newNotes:'old note',displayedTxid:4);
+    await expectLater(save(input:noOp),throwsFormatException);
+    expect(server.preflights,0);expect(overlay(),isNull);
+    const stale=ExactReviewNoteDraft(actor:owner,patient:patient,clinic:clinic,record:record,
+      mutation:'review-stale-00001',oldNotes:'old note',newNotes:'new note',
+      displayedSeq:999,displayedHlc:'1760000000000:0:server');
+    await expectLater(save(input:stale),throwsStateError);
+    expect(overlay(),isNull);expect(repos.records.getAll(),isEmpty);
+    const active=ExactReviewNoteDraft(actor:owner,patient:patient,clinic:clinic,record:record,
+      mutation:'review-active-0001',oldNotes:'old note',newNotes:'new note',
+      displayedSeq:3,displayedHlc:'1760000000000:0:server');
+    await save(input:active);
+    expect(overlay()!.intent.expectedSeq,3);expect(current()['_dirty'],0);moneyInvariant();
+  });
   test('non-zero/linked review cannot enter the exact edit proof',(){
     expect(()=>proof(reviewPayload:{...payload,'amount':12}),throwsFormatException);
     expect(()=>proof(reviewPayload:{...payload,'debtId':'some-debt'}),throwsFormatException);
