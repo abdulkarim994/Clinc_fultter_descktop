@@ -58,6 +58,48 @@ class TreasuryMonthTotals {
         json['clinics'] is! Map) {
       return null;
     }
+    return _parseAmounts(json);
+  }
+
+  /// Restricted member: only the single explicitly granted clinic and its
+  /// directly assigned expenses. Owner totals or a scope mismatch are invalid.
+  static TreasuryMonthTotals? parseScoped(
+    Object? json, {
+    required String month,
+    required String actor,
+    required String tenant,
+    required String clinic,
+  }) {
+    if (json is! Map ||
+        json['version'] != 1 ||
+        json['month'] != month ||
+        json['actor'] != actor ||
+        json['tenant'] != tenant ||
+        json['allScope'] != false ||
+        json['clinic'] != clinic ||
+        json['expenseScope'] != 'assigned_only' ||
+        json['clinics'] is! Map) {
+      return null;
+    }
+    final parsed = _parseAmounts(json);
+    if (parsed == null || parsed.clinicCents.length != 1 ||
+        !parsed.clinicCents.containsKey(clinic)) return null;
+    final cents = parsed.cents;
+    // Bound intermediate sums on native and web; never lose a cent through
+    // overflow or large-value cancellation in the scoped display/print.
+    var remaining=9007199254740991;
+    for(final value in cents.values) {
+      if(value.abs()>remaining) return null;
+      remaining-=value.abs();
+    }
+    // Check the claimed clinic gross total against independent categories.
+    final gross = cents['clinicCash']! + cents['clinicXfer']! +
+        cents['prosCash']! + cents['prosXfer']!;
+    if (gross != parsed.clinicCents[clinic]) return null;
+    return parsed;
+  }
+
+  static TreasuryMonthTotals? _parseAmounts(Map json) {
     // Preserve exact integer precision on both Dart native and web.
     bool valid(Object? n) =>
         n is int && n >= -9007199254740991 && n <= 9007199254740991;
@@ -252,5 +294,28 @@ class TreasurySummarySkeleton extends StatelessWidget {
           ),
         ),
     ],
+  );
+}
+
+/// No trustworthy aggregate or locally complete data in sparse QA mode.
+class SparseTreasuryUnavailable extends ConsumerWidget {
+  const SparseTreasuryUnavailable({super.key,required this.month});
+  final String month;
+  @override
+  Widget build(BuildContext context, WidgetRef ref) => Center(
+    key:const Key('treasury-sparse-unavailable'),
+    child:Padding(
+      padding:const EdgeInsets.all(20),
+      child:Column(mainAxisSize:MainAxisSize.min,children:[
+        const Icon(Icons.cloud_off_rounded),
+        const SizedBox(height:12),
+        const Text('ملخص الخزينة غير متاح لهذا الشهر',textAlign:TextAlign.center),
+        const Text('لن نعرض أرقاماً ناقصة من النسخة المحلية التجريبية.',textAlign:TextAlign.center),
+        TextButton.icon(onPressed:(){
+          ref.invalidate(treasuryServerRequestProvider(month));
+          ref.invalidate(treasuryServerMonthProvider(month));
+        },icon:const Icon(Icons.refresh),label:const Text('إعادة تحميل')),
+      ]),
+    ),
   );
 }

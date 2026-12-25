@@ -114,6 +114,7 @@ void main() {
       expect(remote.cursors.length, 2);
       expect(ids(s.hits), List.generate(40, (i) => row(i).id));
       remote.fail = true;
+      s.loadMoreNearEnd(500);
       s.loadMoreNearEnd(0);
       await Future<void>.delayed(Duration.zero);
       expect(s.failure, PatientSearchFailure.unreachable);
@@ -217,6 +218,12 @@ void main() {
       s.loadMoreNearEnd(0);
       await Future<void>.delayed(Duration.zero);
       expect(ids(s.hits), List.generate(40, (i) => row(i).id));
+      // A second layout notification at the same boundary, even after the
+      // synchronous local read finished, must not fetch a second page.
+      s.loadMoreNearEnd(0);
+      await Future<void>.delayed(Duration.zero);
+      expect(ids(s.hits), List.generate(40, (i) => row(i).id));
+      s.loadMoreNearEnd(500);
       s.loadMoreNearEnd(0);
       await Future<void>.delayed(Duration.zero);
       expect(ids(s.hits), List.generate(45, (i) => row(i).id));

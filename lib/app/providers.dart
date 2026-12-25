@@ -418,9 +418,13 @@ final bookingAlertsTransportProvider =
 
 final moneyCloseTransportProvider = Provider<MoneyCloseTransport?>((ref) {
   final cfg = ref.watch(cloudConfigProvider);
+  // Local-mode snapshot reports must not restore auth or switch database
+  // owners merely by asking whether the server close transport is available.
+  if (cfg == null) return null;
   final auth = ref.watch(supabaseAuthProvider);
+  if (auth == null) return null;
   final session = ref.watch(authProvider);
-  if (cfg == null || auth == null || session is! SignedIn) return null;
+  if (session is! SignedIn) return null;
   final transport = MoneyCloseTransport(
     baseUrl: cfg.supabaseUrl,
     anonKey: cfg.anonKey,

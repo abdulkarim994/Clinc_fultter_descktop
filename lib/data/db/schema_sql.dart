@@ -31,6 +31,23 @@ CREATE TABLE IF NOT EXISTS active_patient_cache_activity (
 CREATE INDEX IF NOT EXISTS idx_active_patient_cache_age
   ON active_patient_cache_activity(owner_uid, last_mutation_ms);
 
+-- Materialization provenance only: never a completeness or eviction proof.
+CREATE TABLE IF NOT EXISTS active_patient_cache_provenance (
+  owner_uid TEXT NOT NULL,
+  clinic_id TEXT NOT NULL,
+  patient_id TEXT NOT NULL,
+  generation TEXT NOT NULL,
+  entity TEXT NOT NULL CHECK(entity IN ('records','prosthetics','appointments')),
+  row_id TEXT NOT NULL,
+  server_seq INTEGER NOT NULL CHECK(server_seq > 0),
+  hlc TEXT NOT NULL CHECK(length(hlc) > 0),
+  PRIMARY KEY(entity, row_id)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_active_cache_provenance_scope
+ ON active_patient_cache_provenance(owner_uid, clinic_id, patient_id, generation);
+CREATE INDEX IF NOT EXISTS idx_active_cache_provenance_patient
+ ON active_patient_cache_provenance(patient_id);
+
 CREATE TABLE IF NOT EXISTS patients (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
@@ -394,6 +411,89 @@ CREATE TABLE IF NOT EXISTS merge_log (
 
 CREATE INDEX IF NOT EXISTS idx_merge_log_undone ON merge_log(undone);
 
+
+-- Any direct, repository, migration, sync or acknowledgement write invalidates
+-- sparse-only provenance. A scoped transaction may restore it only after
+-- proving the exact before/after revisions. Shared registry rows are never
+-- marked; an identity rewrite also revokes child provenance.
+CREATE TRIGGER IF NOT EXISTS active_cache_records_insert
+AFTER INSERT ON records BEGIN
+ DELETE FROM active_patient_cache_provenance
+  WHERE entity = 'records' AND row_id IN (NEW.id);
+END;
+CREATE TRIGGER IF NOT EXISTS active_cache_records_update
+AFTER UPDATE ON records BEGIN
+ DELETE FROM active_patient_cache_provenance
+  WHERE entity = 'records' AND row_id IN (OLD.id, NEW.id);
+END;
+CREATE TRIGGER IF NOT EXISTS active_cache_records_delete
+AFTER DELETE ON records BEGIN
+ DELETE FROM active_patient_cache_provenance
+  WHERE entity = 'records' AND row_id IN (OLD.id);
+END;
+CREATE TRIGGER IF NOT EXISTS active_cache_prosthetics_insert
+AFTER INSERT ON prosthetics BEGIN
+ DELETE FROM active_patient_cache_provenance
+  WHERE entity = 'prosthetics' AND row_id IN (NEW.id);
+END;
+CREATE TRIGGER IF NOT EXISTS active_cache_prosthetics_update
+AFTER UPDATE ON prosthetics BEGIN
+ DELETE FROM active_patient_cache_provenance
+  WHERE entity = 'prosthetics' AND row_id IN (OLD.id, NEW.id);
+END;
+CREATE TRIGGER IF NOT EXISTS active_cache_prosthetics_delete
+AFTER DELETE ON prosthetics BEGIN
+ DELETE FROM active_patient_cache_provenance
+  WHERE entity = 'prosthetics' AND row_id IN (OLD.id);
+END;
+CREATE TRIGGER IF NOT EXISTS active_cache_appointments_insert
+AFTER INSERT ON appointments BEGIN
+ DELETE FROM active_patient_cache_provenance
+  WHERE entity = 'appointments' AND row_id IN (NEW.id);
+END;
+CREATE TRIGGER IF NOT EXISTS active_cache_appointments_update
+AFTER UPDATE ON appointments BEGIN
+ DELETE FROM active_patient_cache_provenance
+  WHERE entity = 'appointments' AND row_id IN (OLD.id, NEW.id);
+END;
+CREATE TRIGGER IF NOT EXISTS active_cache_appointments_delete
+AFTER DELETE ON appointments BEGIN
+ DELETE FROM active_patient_cache_provenance
+  WHERE entity = 'appointments' AND row_id IN (OLD.id);
+END;
+CREATE TRIGGER IF NOT EXISTS active_cache_patients_insert
+AFTER INSERT ON patients BEGIN
+ DELETE FROM active_patient_cache_provenance WHERE patient_id IN (NEW.id);
+END;
+CREATE TRIGGER IF NOT EXISTS active_cache_patients_update
+AFTER UPDATE ON patients BEGIN
+ DELETE FROM active_patient_cache_provenance WHERE patient_id IN (OLD.id, NEW.id);
+END;
+CREATE TRIGGER IF NOT EXISTS active_cache_patients_delete
+AFTER DELETE ON patients BEGIN
+ DELETE FROM active_patient_cache_provenance WHERE patient_id IN (OLD.id);
+END;
+
+CREATE TRIGGER IF NOT EXISTS active_cache_generation_update
+AFTER UPDATE ON active_patient_cache_activity
+WHEN OLD.generation <> NEW.generation OR OLD.owner_uid <> NEW.owner_uid
+ OR OLD.clinic_id <> NEW.clinic_id OR OLD.patient_id <> NEW.patient_id BEGIN
+ DELETE FROM active_patient_cache_provenance
+  WHERE owner_uid = OLD.owner_uid AND clinic_id = OLD.clinic_id
+   AND patient_id = OLD.patient_id AND generation = OLD.generation;
+END;
+CREATE TRIGGER IF NOT EXISTS active_cache_generation_delete
+AFTER DELETE ON active_patient_cache_activity BEGIN
+ DELETE FROM active_patient_cache_provenance
+  WHERE owner_uid = OLD.owner_uid AND clinic_id = OLD.clinic_id
+   AND patient_id = OLD.patient_id AND generation = OLD.generation;
+END;
+CREATE TRIGGER IF NOT EXISTS active_cache_generation_insert
+AFTER INSERT ON active_patient_cache_activity BEGIN
+ DELETE FROM active_patient_cache_provenance
+  WHERE owner_uid = NEW.owner_uid AND clinic_id = NEW.clinic_id
+   AND patient_id = NEW.patient_id AND generation <> NEW.generation;
+END;
 ''';
 
 /// The 15 relational tables created by [schemaSql] (used by parity tests).

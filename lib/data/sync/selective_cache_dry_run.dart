@@ -207,13 +207,13 @@ class SelectiveCacheDryRun {
     }
     if (exists('''
       SELECT 1 FROM debts WHERE patient_id = ?
-        AND (owner_uid = ? OR owner_uid IS NULL) LIMIT 1
+        AND ${LocalDb.ownerPredicate()} LIMIT 1
     ''', [scope.patient, owner])) {
       inventory.protections.add(CacheProtection.linkedFinancialData);
     }
     if (exists('''
       SELECT 1 FROM xrays WHERE patient_id = ?
-        AND (owner_uid = ? OR owner_uid IS NULL) LIMIT 1
+        AND ${LocalDb.ownerPredicate()} LIMIT 1
     ''', [scope.patient, owner])) {
       inventory.protections.add(CacheProtection.attachment);
     }
@@ -234,7 +234,7 @@ class SelectiveCacheDryRun {
                ELSE 0 END AS unsafe_payload,
           $extra AS financial_link
         FROM $entity
-        WHERE $identity = ? AND (owner_uid = ? OR owner_uid IS NULL)
+        WHERE $identity = ? AND ${LocalDb.ownerPredicate()}
         LIMIT ?
       ''', [scope.patient, owner, selectiveCacheProofMaxRows + 1 - inventory.rows.length]);
       if (entity == 'patients' && rows.length != 1) {

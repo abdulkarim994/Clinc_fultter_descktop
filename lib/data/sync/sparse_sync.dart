@@ -13,7 +13,9 @@ import 'dart:convert';
 
 import 'context.dart';
 import '../db/local_db.dart';
-import 'pull.dart' show PullResume, kSyncMergeBatchSize, mergePage;
+import 'pull.dart' show PullResume, kSyncMergeBatchSize, mergePage, reconstruct;
+import 'conflict.dart' show mergeRemoteRow;
+import 'sparse_cache_provenance.dart';
 import 'transport.dart';
 
 /// A separate capability; unavailable RPCs must fail, not fall back to a full
@@ -203,8 +205,26 @@ Future<SparsePullResult> _pullSparseScope(
       await Future<void>.delayed(Duration.zero);
       if (!current()) return incomplete();
       final end = start + kSyncMergeBatchSize;
-      merged += mergePage(ctx, page.rows.sublist(
-          start, end > page.rows.length ? page.rows.length : end));
+      final batch = page.rows.sublist(
+          start, end > page.rows.length ? page.rows.length : end);
+      if (scope.isControl) {
+        merged += mergePage(ctx, batch);
+      } else {
+        // A scoped patient's data and provenance are committed together.
+        // No legacy nontransactional salvage fallback is allowed here.
+        ctx.db.transaction(() {
+          for (final row in batch) {
+            mergeWithSparseProvenance(
+              ctx.db, owner: scope.ownerUid, clinic: scope.clinicId!,
+              patientId: scope.patientId!, generation: scope.generation!,
+              remote: row,
+              merge: () => mergeRemoteRow(ctx, row.entity, reconstruct(row)),
+            );
+          }
+        });
+        ctx.touchedEntities.addAll(batch.map((row) => row.entity));
+        merged += batch.length;
+      }
     }
     if (!current()) return incomplete();
     pages++;

@@ -13,12 +13,11 @@ Future<void> scrollToNextPatientSearchPage(WidgetTester tester) async {
   final position = Scrollable.of(tester.element(more)).position;
   expect(position.hasContentDimensions, isTrue);
   expect(position.maxScrollExtent, greaterThan(position.minScrollExtent));
-  // A prior search/scope may have retained a bottom scroll offset. Scroll
-  // away first so this action crosses the continuation threshold exactly once.
-  if (position.extentAfter <= 240) {
-    position.jumpTo(position.minScrollExtent);
-    await tester.pump();
-  }
+  // Deliberately begin each new scroll approach away from the threshold.
+  // Changing content dimensions alone may not notify the controller, so
+  // always move to the top rather than relying on a new maxScrollExtent.
+  position.jumpTo(position.minScrollExtent);
+  await tester.pump();
   position.jumpTo(position.maxScrollExtent);
   await tester.pump();
   await tester.pump(const Duration(milliseconds: 400));

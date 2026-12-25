@@ -2,7 +2,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { PGlite } = require('@electric-sql/pglite');
+const { PGlite } = require(process.env.PGLITE_MODULE || '@electric-sql/pglite');
 const read = p => fs.readFileSync(path.join(__dirname, '..', p), 'utf8');
 const tenant = '00000000-0000-0000-0000-000000000001';
 const other = '00000000-0000-0000-0000-000000000002';
@@ -96,5 +96,45 @@ const migration = 'supabase/migrations/20261225070120_thin_patient_directory.sql
     await db.exec(read('supabase/rollback/20261225070120_thin_patient_directory.sql'));
     await db.exec(read(migration));
     console.log(JSON.stringify({passed:true, ownerRows:47, memberRows:46, pages:member.counts, initialPages:[20,20,5], acl:true}));
+    if (process.env.BENCHMARK_LARGE === '1') {
+      await db.exec("select set_config('test.clinics','',false); truncate public.sync_rows");
+      await db.query(`insert into public.sync_rows(user_id,id,entity,payload,clinic_id,_deleted)
+        select $1,'id-'||i,'patients',jsonb_build_object('name','اسم اختبار '||lpad(i::text,5,'0'),
+          'file_code','SYN-'||i,'notes',repeat('x',512)), 'A',false
+        from generate_series(1,5000) i`,[tenant]);
+      await db.query(`insert into public.sync_rows(user_id,id,entity,payload,clinic_id,_deleted)
+        select $1,'r-'||i,'records',jsonb_build_object('patient_id','id-'||(1+(i%5000)),
+          'date','2025-01-01','notes',repeat('x',128)), 'A',false
+        from generate_series(1,50000) i`,[tenant]);
+      await db.exec('analyze public.sync_rows');
+      const beforeSql = "select id,payload,clinic_id from public.sync_rows where user_id=$1 and entity='patients' and not _deleted";
+      const afterSql = 'select * from public.list_thin_patients_v1(null,null,null,null,20)';
+      const measure = async (sql,args=[])=>{
+        const start=performance.now();
+        const rows=(await db.query(sql,args)).rows;
+        return {rows:rows.length,bytes:Buffer.byteLength(JSON.stringify(rows)),ms:+(performance.now()-start).toFixed(2)};
+      };
+      // Warm both routes, then measure one single request for full-registry JSON
+      // versus one thin page. The former is a synthetic comparator, not a
+      // captured previous app trace; no device or real network is involved.
+      await measure(beforeSql,[tenant]); await measure(afterSql);
+      const full=await measure(beforeSql,[tenant]); const thin=await measure(afterSql);
+      assert.equal(full.rows,5000); assert.equal(thin.rows,20);
+      assert.ok(thin.bytes < full.bytes/100);
+      console.log(JSON.stringify({benchmark:'synthetic full registry projection versus thin first page',patients:5000,clinicalRows:50000,
+        full,thin,bytesReductionPct:+((1-thin.bytes/full.bytes)*100).toFixed(3)}));
+      // Inspect the inner indexed registry keyset, since EXPLAIN on a PL/pgSQL
+      // wrapper only reports a Function Scan, not its nested plan.
+      const plan=(await db.query(`explain (analyze, buffers, format json)
+        select s.id, s.payload->>'name' from public.sync_rows s
+        where s.user_id=$1 and s.entity='patients' and not s._deleted
+          and public.norm_name(s.payload->>'name')<>''
+        order by public.norm_name(s.payload->>'name') collate "C", s.id collate "C" limit 20`,[tenant])).rows[0]['QUERY PLAN'][0];
+      const indexName='idx_sync_rows_live_patient_directory_name';
+      assert.ok(JSON.stringify(plan).includes(indexName));
+      console.log(JSON.stringify({benchmark:'inner registry keyset plan',index:indexName,executionMs:plan['Execution Time'],actualRows:plan.Plan['Actual Rows']}));
+
+    }
+
   } finally { await db.close(); }
 })().catch(error => {console.error(error);process.exitCode=1;});

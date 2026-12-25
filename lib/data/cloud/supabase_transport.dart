@@ -24,6 +24,7 @@ import '../sync/selective_cache_policy.dart' show CacheRowRevision;
 import '../sync/selective_cache_proof.dart' show requestSelectiveCacheProof;
 import '../sync/transport.dart';
 import 'patient_visit_view.dart';
+import 'patient_appointment_preflight.dart';
 import '../sync/sparse_sync.dart' show SparseSyncTransport;
 import 'membership_transport.dart'
     show MembershipRevokedException, isMembershipRevokedPayload;
@@ -76,6 +77,7 @@ class SupabaseTransport
         CancellablePatientSearchTransport,
         PatientVisitViewTransport,
         PatientExactSummaryTransport,
+        PatientAppointmentPreflightTransport,
         PatientSectionViewTransport,
         ThinPatientDirectoryTransport {
   SupabaseTransport({
@@ -736,6 +738,37 @@ class SupabaseTransport
       _checkSearchActive(cancellation);
       return PatientExactSummary.decode(data, actorId: actorId,
           tenantId: tenantId, patientId: patientId);
+    } on http.RequestAbortedException {
+      rethrow;
+    } on http.ClientException {
+      throw const PatientViewTransientException();
+    } on TransportException catch (error) {
+      if (const {408, 429, 500, 502, 503, 504}.contains(error.statusCode)) {
+        throw const PatientViewTransientException();
+      }
+      rethrow;
+    }
+  }
+
+  @override
+  Future<PatientAppointmentRegistryProof> fetchPatientAppointmentRegistry({
+    required String actorId,
+    required String patientId,
+    required String clinicId,
+    required PatientSearchCancellation cancellation,
+  }) async {
+    if ([actorId, patientId, clinicId].any((id) => id.trim().isEmpty)) {
+      throw const FormatException('Invalid appointment registry request');
+    }
+    try {
+      final data = await _searchRpc({
+        'p_patient_id': patientId,
+        'p_clinic_id': clinicId,
+      }, cancellation, rpcName: 'fetch_patient_appointment_registry',
+          requestTimeout: patientViewRequestTimeout);
+      _checkSearchActive(cancellation);
+      return PatientAppointmentRegistryProof.decode(data, actorId: actorId,
+          patientId: patientId, clinicId: clinicId);
     } on http.RequestAbortedException {
       rethrow;
     } on http.ClientException {

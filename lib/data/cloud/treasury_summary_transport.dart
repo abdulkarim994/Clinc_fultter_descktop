@@ -5,3 +5,8 @@ library;
 abstract interface class TreasurySummaryFetchTransport {
   Future<Object?> fetchTreasuryMonthSummary(String month);
 }
+
+/// Explicit single-clinic permission-scoped receipt totals, never owner data.
+abstract interface class ScopedTreasurySummaryFetchTransport {
+  Future<Object?> fetchScopedTreasuryMonthSummary(String month, String clinic);
+}

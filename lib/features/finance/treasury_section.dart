@@ -42,6 +42,7 @@ import 'money_tables.dart'
 import 'scoped_money_reads.dart' show prosCaseLinkTables;
 import 'treasury_logic.dart';
 import 'treasury_month_summary.dart';
+import 'treasury_scoped_summary.dart';
 import 'treasury_tables.dart';
 
 typedef _JMap = Map<String, Object?>;
@@ -60,12 +61,17 @@ class _TreasurySectionState extends ConsumerState<TreasurySection> {
   @override
   Widget build(BuildContext context) {
     final month = ref.watch(selectedMonthProvider);
+    if (ref.watch(treasuryClinicScopedModeProvider)) {
+      return ScopedTreasurySummaryView(month:month);
+    }
+    final sparse = ref.watch(treasurySparseModeProvider);
     final request = ref.watch(treasuryServerRequestProvider(month));
     final remote = request == null
         ? null
         : ref.watch(treasuryServerMonthProvider(month));
     if (remote?.isLoading == true) return const TreasurySummarySkeleton();
     var totals = remote?.asData?.value;
+    if (totals == null && sparse) return SparseTreasuryUnavailable(month:month);
     if (totals == null) {
       // Current month, pending local writes, scoped member, network failure,
       // or invalid response: retain the existing explicit raw-coverage path.
@@ -132,7 +138,7 @@ class _TreasurySectionState extends ConsumerState<TreasurySection> {
                 ),
               ),
             ),
-            TreasuryViewSwitcher(
+            if (!sparse) TreasuryViewSwitcher(
               totals: _totalsView,
               onChanged: (v) => setState(() => _totalsView = v),
             ),
@@ -140,7 +146,7 @@ class _TreasurySectionState extends ConsumerState<TreasurySection> {
         ),
         const SizedBox(height: 12),
 
-        if (_totalsView)
+        if (_totalsView || sparse)
           // ── وضع «الإجمالي»: الجدول الواحد ────────────────────────────
           TreasuryTotalsTable(
             month: month,

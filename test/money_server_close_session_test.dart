@@ -52,6 +52,16 @@ class _Transport extends MoneyCloseTransport {
   }
 }
 
+class _UnexpectedAuth extends AuthController {
+  _UnexpectedAuth(this.onBuild);
+  final void Function() onBuild;
+  @override
+  AuthState build() {
+    onBuild();
+    return const SignedOut();
+  }
+}
+
 ProviderContainer _setup(_Transport transport) => ProviderContainer(
   overrides: [
     appConfigProvider.overrideWithValue(const {}),
@@ -63,6 +73,17 @@ String token(String sub) =>
     'header.${base64Url.encode(utf8.encode(jsonEncode({'sub': sub}))).replaceAll('=', '')}.signature';
 
 void main() {
+  test('local snapshot mode does not restore auth while discovering close transport', () {
+    var restores = 0;
+    final c = ProviderContainer(overrides: [
+      cloudConfigProvider.overrideWithValue(null),
+      authProvider.overrideWith(() => _UnexpectedAuth(() => restores++)),
+    ]);
+    addTearDown(c.dispose);
+    expect(c.read(moneyCloseTransportProvider), isNull);
+    expect(restores, 0);
+  });
+
   test(
     'monthly read queries exactly the selected month, never the year',
     () async {

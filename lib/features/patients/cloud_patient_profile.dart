@@ -5,8 +5,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
 import '../../data/cloud/patient_visit_view.dart';
+import '../../data/cloud/patient_appointment_preflight.dart';
 import '../../data/sync/transport.dart';
 import '../../widgets/app_skeleton.dart';
+import '../appointments/cold_appointment_action.dart';
+import '../appointments/cold_appointment_submit.dart';
 
 /// Developer-only rollout. Default remains the established editable profile
 /// until an exact-ID first committed mutation is safe for a cold file.
@@ -20,7 +23,9 @@ class CloudPatientProfile extends ConsumerWidget {
     super.key,
     required this.patientId,
     required this.clinicId,
+    this.onAppointmentCommitted,
   });
+  final void Function(ColdAppointmentCommit)? onAppointmentCommitted;
   final String patientId;
   final String clinicId;
 
@@ -98,6 +103,9 @@ class CloudPatientProfile extends ConsumerWidget {
       clinicId: clinicId,
       financeAllowed: financeAllowed,
       isScopeCurrent: isCurrent,
+      onAppointmentCommitted: membership.isOwner &&
+          transport is PatientAppointmentPreflightTransport
+          ? onAppointmentCommitted : null,
     );
   }
 }
@@ -117,6 +125,7 @@ class PatientExactReadOnlyPane extends StatefulWidget {
     required this.clinicId,
     required this.financeAllowed,
     required this.isScopeCurrent,
+    this.onAppointmentCommitted,
   });
   final PatientExactSummaryTransport summaryTransport;
   final PatientVisitViewTransport visitsTransport;
@@ -128,6 +137,7 @@ class PatientExactReadOnlyPane extends StatefulWidget {
   final String clinicId;
   final bool financeAllowed;
   final bool Function() isScopeCurrent;
+  final void Function(ColdAppointmentCommit)? onAppointmentCommitted;
 
   @override
   State<PatientExactReadOnlyPane> createState() => _PatientExactReadOnlyPaneState();
@@ -274,6 +284,7 @@ class _PatientExactReadOnlyPaneState extends State<PatientExactReadOnlyPane> {
     final page = session?.page;
     final visible = page?.visibleRows.toList() ?? const <PatientVisitViewRow>[];
     final visits = _openSection == 'records';
+    final knownCount = visits ? summary.exactVisibleRecordCount : null;
     final label = switch (_openSection) {
       'prosthetics' => 'التركيبات',
       'debts' => 'الديون',
@@ -283,15 +294,16 @@ class _PatientExactReadOnlyPaneState extends State<PatientExactReadOnlyPane> {
     };
     return [
       Text('$label المرتبطة بالمعرّف فقط؛ قد لا تشمل كل التاريخ.'),
+      if (knownCount != null)
+        Text('السجلات المرتبطة: $knownCount • المعروض في الصفحة: ${visible.length}',
+            key: const Key('pp-cloud-exact-record-progress')),
       if (_openSection == 'xrays')
         const Text('بيانات المرفقات فقط، دون تنزيل الصور التاريخية تلقائياً.'),
       if (session?.isLoading == true && page == null)
         AppSkeleton(
           key: const Key('pp-cloud-visits-skeleton'),
           variant: AppSkeletonVariant.patientCard,
-          itemCount: !visits || summary.exactVisibleVisitCount == 0
-              ? 1
-              : summary.exactVisibleVisitCount.clamp(1, 3).toInt(),
+          itemCount: (knownCount ?? 1).clamp(1, 3).toInt(),
         ),
       if (page != null) ...[
         if (visible.isEmpty)
@@ -374,6 +386,14 @@ class _PatientExactReadOnlyPaneState extends State<PatientExactReadOnlyPane> {
                 if (summary.phone.isNotEmpty) Text('الهاتف: ${summary.phone}'),
                 if (widget.financeAllowed && summary.paidCents != null)
                   Text('المدفوع المرتبط بالمعرّف: ${_money(summary.paidCents!)} (جزئي)'),
+                if (_openSection == 'appointments' &&
+                    widget.onAppointmentCommitted != null)
+                  ColdAppointmentAction(
+                    actorId: widget.actorId, patientId: widget.patientId,
+                    clinicId: widget.clinicId,
+                    isScopeCurrent: () => _valid,
+                    onCommitted: widget.onAppointmentCommitted!,
+                  ),
                 ..._visitBody(summary),
               ] else _summaryBody(summary),
               const SizedBox(height: 16),

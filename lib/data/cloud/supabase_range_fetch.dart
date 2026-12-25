@@ -34,7 +34,8 @@ class SupabaseEntityRangeFetch
         EntityRangeFetchTransport,
         DebtReferenceFetchTransport,
         AnalysisIncomeFetchTransport,
-        TreasurySummaryFetchTransport {
+        TreasurySummaryFetchTransport,
+        ScopedTreasurySummaryFetchTransport {
   SupabaseEntityRangeFetch(this.transport, {http.Client? httpClient})
     : _http = httpClient ?? http.Client();
 
@@ -96,6 +97,13 @@ class SupabaseEntityRangeFetch
   @override
   Future<Object?> fetchTreasuryMonthSummary(String month) =>
       _rpc('treasury_month_summary', {'p_month': month});
+
+  @override
+  Future<Object?> fetchScopedTreasuryMonthSummary(String month, String clinic) =>
+      _rpc('treasury_single_clinic_summary', {
+        'p_month': month,
+        'p_clinic': clinic,
+      });
 
   @override
   Future<List<PullRow>> fetchEntityRange(

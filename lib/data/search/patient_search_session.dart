@@ -162,6 +162,7 @@ class PatientSearchSession extends ChangeNotifier {
   int _notificationDepth = 0;
   bool _busy = false;
   bool _loadingMore = false;
+  bool _nearEndConsumed = false;
   bool _firstPageDone = false;
   bool _serverActive = false;
   int _budget = 20;
@@ -289,14 +290,24 @@ class PatientSearchSession extends ChangeNotifier {
   /// manual button. The initial debounce cannot widen the budget; a failed
   /// source must not block a healthy local/remote source from continuing.
   void loadMoreNearEnd(double extentAfter) {
-    if (extentAfter > 240 ||
+    if (_disposed) return;
+    // Flutter can notify the old near-end scroll position repeatedly while
+    // a newly loaded page is being laid out. In particular, a local request
+    // can finish synchronously and release _busy before the next notification
+    // from that same scroll action. Spend only one continuation per approach.
+    // Scrolling away rearms it; the explicit "more" button remains available.
+    if (extentAfter > 240) {
+      _nearEndConsumed = false;
+      return;
+    }
+    if (_nearEndConsumed ||
         (_query.isEmpty && !directoryActive) ||
         loadingFirstPage ||
-        _disposed ||
         _busy ||
         !hasMore) {
       return;
     }
+    _nearEndConsumed = true;
     unawaited(loadMore());
   }
 
@@ -344,6 +355,7 @@ class PatientSearchSession extends ChangeNotifier {
     _initialPages = 0;
     _busy = false;
     _loadingMore = false;
+    _nearEndConsumed = false;
     _firstPageDone = false;
     _serverActive = false;
     oldRequest?.cancel();

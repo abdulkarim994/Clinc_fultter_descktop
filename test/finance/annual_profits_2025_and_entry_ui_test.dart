@@ -369,6 +369,13 @@ void main() {
           final auth = c.read(authServiceProvider);
           await auth.register('doc@clinic.ly', 'secret12');
           await auth.login('doc@clinic.ly', 'secret12', remember: true);
+          // Initialize the real restored session and account ownership before
+          // seeding its rows, cursor, evictions and owner-bound parity verdict.
+          // A late AuthController restore can otherwise heal ownership and
+          // erase the deliberately seeded bootstrap metadata.
+          final signedIn = c.read(authProvider);
+          expect(signedIn, isA<SignedIn>());
+          expect(c.read(localDbProvider).getOwnerUid(), (signedIn as SignedIn).user.uid);
           final repos = c.read(reposProvider);
           repos.settings.set('app.config', {
             'centerName': 'مركز الاختبار',

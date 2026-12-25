@@ -21,6 +21,7 @@ import '../../data/license/clinic_access.dart';
 import '../../core/widgets/shiny_fab.dart' show ShinyFab;
 import '../desktop/desktop_gate.dart' show isDesktopUi;
 import '../desktop/widgets/desktop_dialogs.dart' show showDesktopDialog;
+import '../appointments/cold_appointment_submit.dart' show ColdAppointmentCommit;
 import 'cloud_patient_profile.dart'
     show CloudPatientProfile, patientExactReadOnlyPreviewProvider;
 import '../../data/db/active_patient_cache.dart' show ActivePatientCache;
@@ -494,6 +495,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
   String activeSection = 'visits';
   bool _historyLimited = false;
   bool _cloudReadOnly = false;
+  String? _previewAppointmentId;
   bool _cloudMode = false;
   int? _cloudEpochAtOpen;
   String? _cloudActorAtOpen;
@@ -767,7 +769,8 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
       return true;
     }
     final row = repos.patients.getById(widget.patientId);
-    return row == null || '${row['id'] ?? ''}' != widget.patientId;
+    return row == null || '${row['id'] ?? ''}' != widget.patientId ||
+        _patientRow(repos) == null;
   }
 
   @override
@@ -775,6 +778,18 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     super.initState();
     _cloudReadOnly = _useCloudReadOnlyProfile();
     if (_cloudReadOnly) return;
+    _startLocalProfile();
+  }
+
+  void _afterColdAppointment(ColdAppointmentCommit result) {
+    if (!mounted || !_cloudReadOnly || _useCloudReadOnlyProfile()) return;
+    setState(() {
+      _cloudReadOnly = false;
+      _previewAppointmentId = result.appointmentId;
+      activeSection = 'appts';
+      _visitPagePending = true;
+      _historyLimited = true;
+    });
     _startLocalProfile();
   }
 
@@ -1100,6 +1115,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
         oldWidget.clinic != widget.clinic ||
         oldWidget.identity != widget.identity;
     if (!targetChanged) return;
+    _previewAppointmentId = null;
     final wasReadOnly = _cloudReadOnly;
     _cloudReadOnly = _useCloudReadOnlyProfile();
     _printRequestGeneration++;
@@ -2023,6 +2039,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
         return CloudPatientProfile(
           patientId: widget.patientId,
           clinicId: widget.clinic,
+          onAppointmentCommitted: _cloudReadOnly ? _afterColdAppointment : null,
         );
       }
     }
@@ -2207,6 +2224,16 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                                 'سجّل الدخول للحساب الصحيح، ثم افتح المريض من قائمة المرضى '
                                 'واختر الملف المسجّل الصحيح؛ أعد المحاولة بعد استعادة الصلاحية.',
                                 key: Key('pp-profile-identity-unavailable'),
+                              ),
+                            ),
+                          if (_previewAppointmentId case final appointmentId?)
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 8),
+                              child: Text(
+                                repos.appointments.getById(appointmentId)?['_dirty'] == 1
+                                    ? 'تم حفظ الموعد محلياً؛ لم يؤكد الخادم المزامنة بعد.'
+                                    : 'تم إنشاء الموعد محلياً؛ راجع حالة المزامنة للتأكد من وصوله.',
+                                key: const Key('pp-cold-appointment-local-status'),
                               ),
                             ),
                           if (_historyLimited)
@@ -2617,7 +2644,18 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                           // ── بطاقة الملخص القابلة للطي (م65) — توفير مساحة: الشريط
                           // المضغوط يعرض الخلاصة بسطر واحد، واللمس يوسع للبطاقة الكاملة
                           // بترتيب PatientProfile.vue الحرفي. ──
-                          Card(
+                          if (_cloudMode && _historyLimited)
+                            const Card(
+                              child: Padding(
+                                padding: EdgeInsets.all(12),
+                                child: Text(
+                                  'الإجماليات المالية المحلية غير مكتملة؛ لا تُعرض كأرصدة نهائية.',
+                                  key: Key('pp-active-finance-incomplete'),
+                                ),
+                              ),
+                            )
+                          else
+                            Card(
                             clipBehavior: Clip.antiAlias,
                             child: Column(
                               children: [

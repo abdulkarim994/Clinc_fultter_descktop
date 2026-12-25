@@ -229,14 +229,22 @@ void main() {
       expect(treasuryPendingWrites(g.db), isTrue);
       g.db.execute("UPDATE sync_queue SET status='done'");
       expect(treasuryPendingWrites(g.db), isFalse);
-      g.repos.records.upsert({
+      // A server-origin upsert is deliberately clean. Exercise the actual
+      // local writing path, which stamps _dirty and preserves the outbox.
+      g.repos.records.upsertLocal({
         'id': 'dirty',
         'date': dec,
         'clinic': 'A',
         'amount': 10,
       });
+      expect(
+        g.db.queryFirst("SELECT _dirty FROM records WHERE id='dirty'")?['_dirty'],
+        1,
+      );
       expect(treasuryPendingWrites(g.db), isTrue);
+      // Simulate acknowledgement of the locally written record.
       g.db.execute("UPDATE records SET _dirty=0");
+      g.db.execute("UPDATE sync_queue SET status='done'");
       expect(treasuryPendingWrites(g.db), isFalse);
       g.db.execute(
         "DELETE FROM metadata WHERE key='phase1b_rest_dirty_backfilled'",

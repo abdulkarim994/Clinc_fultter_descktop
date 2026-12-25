@@ -332,6 +332,7 @@ class PatientExactSummary {
     required this.phone,
     required this.fileCode,
     required this.exactVisibleVisitCount,
+    this.exactVisibleRecordCount,
     required this.hasUnlinkedNameMatches,
     required this.grossCents,
     required this.paidCents,
@@ -343,6 +344,7 @@ class PatientExactSummary {
   final String phone;
   final String fileCode;
   final int exactVisibleVisitCount;
+  final int? exactVisibleRecordCount;
   final bool hasUnlinkedNameMatches;
   final int? grossCents;
   final int? paidCents;
@@ -370,7 +372,11 @@ class PatientExactSummary {
     }
     final basic = value['basic'] as Map;
     final count = value['exact_visible_visit_count'] as int;
-    if (basic['id'] != patientId || count < 0) malformed();
+    final recordCount = value['exact_visible_record_count'];
+    if (basic['id'] != patientId || count < 0 ||
+        (recordCount != null && (recordCount is! int || recordCount < 0))) {
+      malformed();
+    }
     String text(String key) {
       final field = basic[key];
       if (field == null) return '';
@@ -400,6 +406,7 @@ class PatientExactSummary {
       phone: text('phone'),
       fileCode: text('file_code'),
       exactVisibleVisitCount: count,
+      exactVisibleRecordCount: recordCount as int?,
       hasUnlinkedNameMatches: value['has_unlinked_name_matches'] as bool,
       grossCents: cents('gross'),
       paidCents: cents('paid'),

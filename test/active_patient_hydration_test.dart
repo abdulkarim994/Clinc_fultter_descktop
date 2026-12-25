@@ -133,6 +133,9 @@ void main() {
     expect(repos.records.getById('history-2'), isNotNull);
     expect(repos.records.getById('other'), isNull);
     expect(repos.records.getById('dirty-active')?['_dirty'], 1);
+    final provenance = db.query(
+        'SELECT row_id FROM active_patient_cache_provenance ORDER BY row_id');
+    expect(provenance.map((row) => row['row_id']), ['history-1', 'history-2']);
     server.safe = 200;
     server.serverRows
       ..removeWhere((r) => r.id == 'history-1')
@@ -182,6 +185,8 @@ void main() {
     expect(result.merged, 0);
     expect(result.completedScopes, isEmpty);
     expect(repos.records.getById('late'), isNull);
+    expect(db.query('SELECT row_id FROM active_patient_cache_provenance'),
+        isEmpty);
     expect(repos.records.getById('dirty-active'), isNotNull);
     expect(server.requests, hasLength(1));
   });

@@ -5,6 +5,8 @@ import 'package:dental_clinic_flutter/core/auth/auth_contracts.dart';
 import 'package:dental_clinic_flutter/data/cloud/cloud_config.dart';
 import 'package:dental_clinic_flutter/data/cloud/membership_transport.dart';
 import 'package:dental_clinic_flutter/data/cloud/patient_visit_view.dart';
+import 'package:dental_clinic_flutter/data/cloud/patient_appointment_preflight.dart';
+import 'package:dental_clinic_flutter/data/sync/context.dart';
 import 'package:dental_clinic_flutter/data/db/active_patient_cache.dart';
 import 'package:dental_clinic_flutter/data/sync/fake_server.dart';
 import 'package:dental_clinic_flutter/data/sync/transport.dart';
@@ -53,7 +55,7 @@ class _PreviewServer extends FakeSyncServer
     expect(clinicId,Phase3PatientFixture.clinic);
     return const PatientExactSummary(
       id:'p',name:'Synthetic Target',phone:'',fileCode:'F-1',
-      exactVisibleVisitCount:2,hasUnlinkedNameMatches:true,
+      exactVisibleVisitCount:2,exactVisibleRecordCount:2,hasUnlinkedNameMatches:true,
       grossCents:15000,paidCents:10050,remainingCents:4950,
     );
   }
@@ -90,6 +92,23 @@ class _PreviewServer extends FakeSyncServer
     ], next: null, hasUnlinkedNameMatches: false);
   }
 
+}
+
+class _AppointmentPreviewServer extends _PreviewServer
+    implements PatientAppointmentPreflightTransport {
+  int registryReads = 0;
+  final waiting = Completer<PatientAppointmentRegistryProof>();
+  @override
+  Future<PatientAppointmentRegistryProof> fetchPatientAppointmentRegistry({
+    required String actorId, required String patientId,
+    required String clinicId, required PatientSearchCancellation cancellation,
+  }) {
+    registryReads++;
+    expect(actorId,Phase3PatientFixture.owner);
+    expect(patientId,'p');
+    expect(clinicId,Phase3PatientFixture.clinic);
+    return waiting.future;
+  }
 }
 
 void main() {
@@ -158,4 +177,84 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     expect(tester.takeException(),isNull);
   });
+
+  testWidgets('QA appointment form only downloads registry on confirmed untimed save', (tester) async {
+    final fixture=Phase3PatientFixture();
+    addTearDown(() {
+      fixture.db.close();
+      fixture.directory.deleteSync(recursive:true);
+    });
+    fixture.repos.settings.set('app.config',{
+      'clinics':[Phase3PatientFixture.clinic],
+      'bookingSystem':'traditional',
+    });
+    final server=_AppointmentPreviewServer();
+    final sync=SyncContext(db:fixture.db,repos:fixture.repos,transport:server,
+      isOnline:()=>true);
+    await tester.pumpWidget(ProviderScope(
+      overrides:[
+        dbDirProvider.overrideWithValue(fixture.directory.path),
+        localDbProvider.overrideWithValue(fixture.db),
+        reposProvider.overrideWithValue(fixture.repos),
+        authProvider.overrideWith(_Auth.new),
+        membershipProvider.overrideWith(_Membership.new),
+        cloudConfigProvider.overrideWithValue(const CloudConfig(
+          supabaseUrl:'https://preview.invalid',anonKey:'test')),
+        transportProvider.overrideWithValue(server),
+        syncContextProvider.overrideWithValue(sync),
+        patientExactReadOnlyPreviewProvider.overrideWithValue(true),
+        patientProfileHistoryFetcherProvider.overrideWithValue((_,_) async {
+          throw StateError('First committed appointment must not hydrate full history');
+        }),
+      ],
+      child:const MaterialApp(home:PatientProfileScreen(
+        patientName:'Synthetic Target',patientId:'p',
+        clinic:Phase3PatientFixture.clinic,
+      )),
+    ));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('المواعيد'));
+    await tester.pumpAndSettle();
+    final add=find.byKey(const Key('pp-cold-appointment-add'));
+    await tester.ensureVisible(add);
+    await tester.tap(add);
+    await tester.pumpAndSettle();
+    expect(find.byType(DatePickerDialog),findsOneWidget);
+    expect(server.registryReads,0);
+    expect(fixture.repos.patients.getById('p'),isNull);
+    expect(fixture.repos.appointments.getAll(),isEmpty);
+    await tester.tap(find.text('OK'));
+    await tester.pumpAndSettle();
+    expect(server.registryReads,0);
+    expect(fixture.repos.patients.getById('p'),isNull);
+    await tester.tap(find.byKey(const Key('pp-cold-appointment-confirm')));
+    await tester.pump();
+    expect(server.registryReads,1);
+    expect(fixture.repos.appointments.getAll(),isEmpty);
+    expect(ActivePatientCache(fixture.db).isActive(
+      clinicId:Phase3PatientFixture.clinic,patientId:'p'),isFalse);
+    server.waiting.complete(PatientAppointmentRegistryProof.decode({
+      'version':1,'actor':Phase3PatientFixture.owner,
+      'tenant':Phase3PatientFixture.owner,'scope':'exact_owner_registry',
+      'registry':{
+        'entity':'patients','id':'p','clinic_id':Phase3PatientFixture.clinic,
+        '_hlc':'1760000000000:0:synthetic','_origin':'synthetic',
+        '_deleted':false,'server_seq':4,'txid':3,
+        'payload':{
+          'id':'p','name':'Synthetic Target','clinic_id':Phase3PatientFixture.clinic,
+        },
+      },
+    },actorId:Phase3PatientFixture.owner,patientId:'p',clinicId:Phase3PatientFixture.clinic));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('pp-cloud-view-only')),findsNothing);
+    expect(find.byKey(const Key('pp-cold-appointment-local-status')),findsOneWidget);
+    expect(find.byKey(const Key('pp-active-finance-incomplete')),findsOneWidget);
+    expect(fixture.repos.appointments.getAll().single['patient_id'],'p');
+    expect(fixture.repos.appointments.getAll().single['_dirty'],1);
+    expect(ActivePatientCache(fixture.db).isActive(
+      clinicId:Phase3PatientFixture.clinic,patientId:'p'),isTrue);
+    await tester.pumpWidget(const SizedBox.shrink());
+    expect(tester.takeException(),isNull);
+  });
+
 }

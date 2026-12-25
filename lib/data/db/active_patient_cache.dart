@@ -87,7 +87,8 @@ class ActivePatientCache {
     if (owner == null || owner.isEmpty) return const [];
     return db.query('''
       SELECT clinic_id, patient_id, last_mutation_ms, last_view_ms, generation
-      FROM active_patient_cache_activity WHERE owner_uid = ?
+      FROM active_patient_cache_activity
+      WHERE owner_uid = ? AND last_mutation_ms > 0
       ORDER BY last_mutation_ms DESC
     ''', [owner]);
   }

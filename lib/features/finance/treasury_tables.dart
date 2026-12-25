@@ -1969,6 +1969,10 @@ class TreasuryTotalsTable extends ConsumerWidget {
     this.det = true,
     this.dense = false,
     this.showAnal = true,
+    this.scopedClinic,
+    this.scopedActor,
+    this.scopedTenant,
+    this.scopedPermissionEpoch,
   });
 
   final String month;
@@ -1994,13 +1998,40 @@ class TreasuryTotalsTable extends ConsumerWidget {
   /// لا تتغير فحساب الصافي كما هو حرفياً (لا مساس بالمنطق المالي).
   final bool showAnal;
 
+  /// Restricted member report excludes unallocated shared expenses and net.
+  final String? scopedClinic;
+  final String? scopedActor;
+  final String? scopedTenant;
+  final int? scopedPermissionEpoch;
+
   /// م200 — تقريرُ الإجمالي: الصفوفُ نفسها المعروضة حرفاً بحرف (كاش/تحويل/
   /// إجمالي + الصافي) فلا يفترق المطبوعُ عن المرئي. يمرّ بالبوابة المركزية
   /// فيرث المعاينةَ على الكمبيوتر وتسجيلَ التدقيق معاً.
+  bool _scopedPrintAllowed(WidgetRef ref) {
+    if (scopedClinic == null) return true;
+    try {
+      final state=ref.read(membershipProvider);
+      final m=state.membership;
+      final auth=ref.read(authProvider);
+      return auth is SignedIn && auth.user.uid==scopedActor &&
+          m?.tenantId==scopedTenant && m?.permissionEpoch==scopedPermissionEpoch &&
+          det && staffAllowed('treasury.details') &&
+          m!=null && m.isClinicScoped && m.active &&
+          !state.locked && !state.permissionLeaseExpired && m.permissions.finance &&
+          m.clinics.length==1 && m.clinics.single==scopedClinic &&
+          ref.read(clinicsProvider).length==1 &&
+          ref.read(clinicsProvider).single==scopedClinic;
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<void> _printTotals(BuildContext context, WidgetRef ref) async {
+    if (!_scopedPrintAllowed(ref)) return;
     final n = formatNumber;
     final cur = ref.read(currencyProvider);
     final fonts = await loadPdfBrand(ref);
+    if (!context.mounted || !_scopedPrintAllowed(ref)) return;
     List<String> r(String label, num cash, num xfer, num total) => [
       label,
       n(cash),
@@ -2008,28 +2039,28 @@ class TreasuryTotalsTable extends ConsumerWidget {
       n(total),
     ];
     final rows = <List<String>>[
-      r('إيراد العيادات', clinicsCash, clinicsXfer, clinicsCash + clinicsXfer),
+      r(scopedClinic == null ? 'إيراد العيادات' : 'إيراد العيادة', clinicsCash, clinicsXfer, clinicsCash + clinicsXfer),
       r('التركيبات (المدفوع)', prosCash, prosXfer, prosCash + prosXfer),
       if (showAnal)
         r('إيراد التحاليل الثلاثية', analCash, analXfer, analCash + analXfer),
-      r('المصروفات', expCash, expXfer, expTotal),
+      r(scopedClinic == null ? 'المصروفات' : 'المصروفات المسندة', expCash, expXfer, expTotal),
     ];
     final netCash = clinicsCash + prosCash + analCash - expCash;
     final netXfer = clinicsXfer + prosXfer + analXfer - expXfer;
     final bytes = await simpleTablePdf(
       fonts,
-      title: 'إجمالي الخزينة',
-      subtitle: '$month — $cur',
+      title: scopedClinic == null ? 'إجمالي الخزينة' : 'مقبوضات $scopedClinic',
+      subtitle: scopedClinic == null ? '$month — $cur' : '$month — $cur — المصروفات المسندة فقط، دون صافي الربح أو الرصيد',
       headers: const ['البند', 'كاش', 'تحويل', 'الإجمالي'],
       rows: rows,
-      totRow: r(
-        'صافي الخزينة (بعد الخصم)',
-        netCash,
-        netXfer,
-        netCash + netXfer,
-      ),
+      totRow: scopedClinic == null
+          ? r('صافي الخزينة (بعد الخصم)', netCash, netXfer, netCash + netXfer)
+          : r('إجمالي المقبوضات', clinicsCash + prosCash + analCash,
+              clinicsXfer + prosXfer + analXfer,
+              clinicsCash + clinicsXfer + prosCash + prosXfer + analCash + analXfer),
+
     );
-    if (!context.mounted) return;
+    if (!context.mounted || !_scopedPrintAllowed(ref)) return;
     final msg = await printOrSharePdf(
       ref.read(dbDirProvider),
       bytes,
@@ -2132,7 +2163,7 @@ class TreasuryTotalsTable extends ConsumerWidget {
                 Expanded(
                   flex: 6,
                   child: Text(
-                    'إجمالي الخزينة — $month',
+                    scopedClinic == null ? 'إجمالي الخزينة — $month' : 'مقبوضات $scopedClinic — $month',
                     textAlign: TextAlign.center,
                     style: TextStyle(
                       fontSize: 13,
@@ -2155,7 +2186,7 @@ class TreasuryTotalsTable extends ConsumerWidget {
                             ? GlassColors.of(context).brandIcon
                             : (GlassColors.active(context) ? GlassColors.of(context).brand700 : BrandColors.brandText)),
                       ),
-                      onPressed: staffAllowed('print')
+                      onPressed: staffAllowed('print') && _scopedPrintAllowed(ref)
                           ? () => _printTotals(context, ref)
                           : null,
                     ),
@@ -2179,7 +2210,7 @@ class TreasuryTotalsTable extends ConsumerWidget {
             Divider(height: 1, color: BrandColors.tableLineBlue),
             // م156 — صف العيادات للحركات وحدها: كاش + تحويل = الإجمالي.
             row(
-              'إيراد العيادات',
+              scopedClinic == null ? 'إيراد العيادات' : 'إيراد العيادة',
               clinicsCash,
               clinicsXfer,
               clinicsCash + clinicsXfer,
@@ -2212,7 +2243,7 @@ class TreasuryTotalsTable extends ConsumerWidget {
             ],
             Divider(height: 1, color: BrandColors.tableLineBlue),
             row(
-              'المصروفات',
+              scopedClinic == null ? 'المصروفات' : 'المصروفات المسندة',
               expCash,
               expXfer,
               expTotal,
@@ -2223,7 +2254,16 @@ class TreasuryTotalsTable extends ConsumerWidget {
             // م156 — الصافي متسق عمودياً: كل عمود يجمع أعمدته فوقه،
             // وقيمته الإجمالية = العيادات + التركيبات + التحاليل −
             // المصروفات (نفس قيمة م111 السابقة حرفياً).
-            row(
+            if (scopedClinic != null)
+              row(
+                'إجمالي المقبوضات',
+                clinicsCash + prosCash + analCash,
+                clinicsXfer + prosXfer + analXfer,
+                clinicsCash + clinicsXfer + prosCash + prosXfer + analCash + analXfer,
+                key: const Key('tr2-tot-scoped-gross'),
+                emphasize: true,
+              )
+            else row(
               'صافي الخزينة (بعد الخصم)',
               clinicsCash + prosCash + analCash - expCash,
               clinicsXfer + prosXfer + analXfer - expXfer,

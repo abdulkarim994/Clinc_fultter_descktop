@@ -37,6 +37,7 @@ import '../../finance/money_tables.dart'
 import '../../finance/scoped_money_reads.dart' show prosCaseLinkTables;
 import '../../finance/treasury_logic.dart';
 import '../../finance/treasury_month_summary.dart';
+import '../../finance/treasury_scoped_summary.dart';
 // م168 — رؤية الشهر المركزية للتحاليل (اختفاء شامل بعد تاريخ الإيقاف).
 import '../../settings/analyses3.dart' show triVisibleInMonth;
 // م170 — العيادات المؤرشفة (عرض تاريخي) واللقطات المجمدة للمحذوفة.
@@ -107,17 +108,22 @@ class _DesktopTreasuryScreenState extends ConsumerState<DesktopTreasuryScreen> {
   @override
   Widget build(BuildContext context) {
     final month = ref.watch(selectedMonthProvider);
+    if (ref.watch(treasuryClinicScopedModeProvider)) {
+      return ScopedTreasurySummaryView(month:month);
+    }
+    final sparse = ref.watch(treasurySparseModeProvider);
     final cfg170 = ref.watch(appConfigProvider);
     final triSee = triVisibleInMonth(cfg170, month);
     final effSel = (_sel == 'anal' && !triSee) ? null : _sel;
     final saved = ref.watch(desktopPrefsProvider)[_kViewKey];
-    final totalsView = _totalsView ?? (saved is bool ? saved : false);
+    final totalsView = sparse || (_totalsView ?? (saved is bool ? saved : false));
     final request = ref.watch(treasuryServerRequestProvider(month));
     final remote = request == null
         ? null
         : ref.watch(treasuryServerMonthProvider(month));
     if (remote?.isLoading == true) return const TreasurySummarySkeleton();
     var totals = remote?.asData?.value;
+    if (totals == null && sparse) return SparseTreasuryUnavailable(month:month);
     MoneyTables? tb;
     TreasurySlice? s;
     // A successful master summary requires no raw data. The selected detail
@@ -181,7 +187,7 @@ class _DesktopTreasuryScreenState extends ConsumerState<DesktopTreasuryScreen> {
               ),
             ),
           ),
-          TreasuryViewSwitcher(
+          if (!sparse) TreasuryViewSwitcher(
             totals: totalsView,
             onChanged: (v) {
               setState(() => _totalsView = v);

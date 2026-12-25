@@ -506,7 +506,10 @@ class SyncEngine {
       // In sparse mode the control scope has completed or thrown above.
       // Restrict the unchanged idempotent push path to eligible rows.
       final pr = await _withTimeout(
-          pushOnce(ctx, eligible: scopedEligible), cycleTimeoutMs, 'push');
+          ctx.sparseReplication
+              ? pushOnce(ctx, eligible: scopedEligible!)
+              : pushOnce(ctx),
+          cycleTimeoutMs, 'push');
       if (ctx.isStaleEpoch) return _stoppedCycle;
       pushed = pr.pushed;
       // م472-بطء — «بقيت صفوف» من السحب أيضاً ⇒ دورةٌ فورية تُكمل (فيبقى

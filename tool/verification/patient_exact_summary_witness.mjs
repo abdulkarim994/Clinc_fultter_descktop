@@ -31,7 +31,7 @@ try {
   const read=async()=>(await db.query("select public.fetch_patient_exact_view_summary('p1','A') s")).rows[0].s;
   let s=await read();
   assert.deepEqual(s.known_financial_cents,{gross:54140,paid:33110,remaining:21030});
-  assert.equal(s.financial_is_final,false); assert.equal(s.has_unlinked_name_matches,true); assert.equal(s.identity_scope,'exact_registry_id');
+  assert.equal(s.exact_visible_record_count,4); assert.equal(s.financial_is_final,false); assert.equal(s.has_unlinked_name_matches,true); assert.equal(s.identity_scope,'exact_registry_id');
   assert.deepEqual(Object.keys(s.basic).sort(),['file_code','id','name','phone']);
   await assert.rejects(db.query("select public.fetch_patient_exact_view_summary('p1','B')"),/patient_summary_forbidden/);
   await assert.rejects(db.query("select public.fetch_patient_exact_view_summary('wrong','A')"),/patient_registry_unavailable/);

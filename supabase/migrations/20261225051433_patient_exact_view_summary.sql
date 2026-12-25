@@ -19,7 +19,7 @@ returns jsonb language plpgsql stable security definer set search_path='' as $fn
 declare
   v_tenant uuid; v_clinics text[]; v_key text := nullif(btrim(p_patient_id),'');
   v_clinic text := nullif(btrim(p_clinic_id),''); v_name text; v_basic jsonb;
-  v_known jsonb; v_visits integer; v_unlinked boolean;
+  v_known jsonb; v_visits integer; v_records integer; v_unlinked boolean;
 begin
   if auth.uid() is null then raise exception 'not_authenticated' using errcode='28000'; end if;
   v_tenant := app_private.my_tenant(); v_clinics := app_private.my_clinics();
@@ -34,11 +34,13 @@ begin
    where s.user_id=v_tenant and s.entity='patients' and s.id=v_key and not s._deleted
      and app_private.can_see_row(s.entity,s.id,s.clinic_id,s.payload);
   if not found then raise exception 'patient_registry_unavailable' using errcode='42501'; end if;
-  select count(*)::integer into v_visits from public.sync_rows s
+  select count(*) filter (where not app_private.m_truthy(s.payload->'isDebt')
+      and not app_private.m_truthy(s.payload->'isAnalysis'))::integer,
+    count(*) filter (where s.entity='records')::integer
+    into v_visits,v_records from public.sync_rows s
    where s.user_id=v_tenant and s.entity in ('records','prosthetics') and not s._deleted
      and nullif(btrim(s.payload->>'patient_id'),'')=v_key and (v_clinic is null or s.clinic_id=v_clinic)
-     and app_private.can_see_row(s.entity,s.id,s.clinic_id,s.payload)
-     and not app_private.m_truthy(s.payload->'isDebt') and not app_private.m_truthy(s.payload->'isAnalysis');
+     and app_private.can_see_row(s.entity,s.id,s.clinic_id,s.payload);
   select exists(select 1 from public.sync_rows s
     where s.user_id=v_tenant and s.entity in ('records','prosthetics','debts') and not s._deleted
       and nullif(btrim(s.payload->>'patient_id'),'') is null and (v_clinic is null or s.clinic_id=v_clinic)
@@ -91,7 +93,7 @@ begin
   end if;
   return jsonb_build_object('version',1,'actor',auth.uid(),'tenant',v_tenant,'identity_scope','exact_registry_id',
     'legacy_resolution','unverified','has_unlinked_name_matches',v_unlinked,'basic',v_basic,
-    'exact_visible_visit_count',v_visits,'known_financial_cents',v_known,'financial_is_final',false);
+    'exact_visible_visit_count',v_visits,'exact_visible_record_count',v_records,'known_financial_cents',v_known,'financial_is_final',false);
 end $fn$;
 revoke all on function public.fetch_patient_exact_view_summary(text,text) from public,anon;
 grant execute on function public.fetch_patient_exact_view_summary(text,text) to authenticated;
