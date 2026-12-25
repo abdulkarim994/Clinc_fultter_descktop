@@ -55,7 +55,10 @@ class IndependentAppointmentCleanup {
     }
     for(final table in const ['sync_meta','metadata']) {
       if (_exists("""SELECT 1 FROM $table WHERE key LIKE 'sync.sparse.write.conflict.v1.%'
-        OR key LIKE 'qa.appointment.note.cas.v1.%' OR key LIKE 'xray.upload.attempt.%'
+        OR key LIKE 'qa.appointment.note.cas.v1.%'
+        OR key LIKE 'qa.exact.clinical.note.pending.v1.%'
+        OR key LIKE 'qa.exact.clinical.note.blocked.v1.%'
+        OR key LIKE 'xray.upload.attempt.%'
         OR key LIKE 'xray.upload.reserved.%' OR
         (key IN ('sync.quarantine','dental_xray_pending_deletes') AND COALESCE(value,'') NOT IN ('','null','[]')) LIMIT 1""")) {
         return null;

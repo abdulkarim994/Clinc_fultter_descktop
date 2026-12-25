@@ -161,6 +161,28 @@ void main() {
     expect(proofOrder,['row-least-viewed','row-actively-viewed']);
   });
 
+  test('pending or blocked clinical note outbox also protects independent snapshots',() async {
+    seed('protected-note',45);
+    for(final prefix in const [
+      'qa.exact.clinical.note.pending.v1.',
+      'qa.exact.clinical.note.blocked.v1.',
+    ]) {
+      final key='${prefix}synthetic';
+      db.execute('INSERT INTO sync_meta(key,value,user_id) VALUES(?,?,?)',
+        [key,'unparsed durable intent',qaEvictionOwner]);
+      final result=await coordinator.runDue();
+      expect(result.blocked,1);
+      expect(result.removed,0);
+      expect(ids(),{'row-protected-note'});
+      expect(server.proofCalls,0);
+      // Only the synthetic fixture removes its own test guard, not cleanup.
+      db.execute('DELETE FROM sync_meta WHERE key=?',[key]);
+      now=now.add(const Duration(hours:24));
+    }
+    expect((await coordinator.runDue()).removed,1);
+    expect(server.mutationCalls,0);
+  });
+
   test('durable queue/upload guards, backward clock and invalid metadata are fail-closed',() async {
     seed('blocked',45);
     db.execute("INSERT INTO pending_uploads(id,file_key) VALUES('qa','qa-key')");
