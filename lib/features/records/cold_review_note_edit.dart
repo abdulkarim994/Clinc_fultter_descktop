@@ -28,13 +28,21 @@ Future<ReviewNoteCommit> submitExactReviewNoteEdit({
   bool current()=>!context.isStaleEpoch&&!cancellation.isCancelled&&
       db.getOwnerUid()==draft.actor&&mayCommitNow();
   void requireCurrent(){
-    if(!current())throw StateError('Review note scope changed');
+    if(!current()) {
+      throw StateError('Review note scope changed');
+    }
   }
   requireCurrent();
-  if(outbox.prior(draft))return ReviewNoteCommit(draft.record,alreadySaved:true);
-  if(!context.isOnline())throw StateError('Online exact review verification required');
+  if(outbox.prior(draft)) {
+    return ReviewNoteCommit(draft.record,alreadySaved:true);
+  }
+  if(!context.isOnline()) {
+    throw StateError('Online exact review verification required');
+  }
   final transport=context.transport;
-  if(transport is! ExactReviewNoteTransport)throw UnsupportedError('Exact review CAS unavailable');
+  if(transport is! ExactReviewNoteTransport) {
+    throw UnsupportedError('Exact review CAS unavailable');
+  }
   final proof=await fetchPatientViewWithRetry<ExactReviewNoteProof>(
     cancellation:cancellation,isCurrent:current,
     fetch:(request)=>(transport as ExactReviewNoteTransport).fetchExactReviewNote(
@@ -55,16 +63,22 @@ Future<ReviewNoteCommit> submitExactReviewNoteEdit({
   }
   return db.transaction((){
     requireCurrent();
-    if(outbox.prior(draft))return ReviewNoteCommit(draft.record,alreadySaved:true);
+    if(outbox.prior(draft)) {
+      return ReviewNoteCommit(draft.record,alreadySaved:true);
+    }
     Row? raw(String table,String key)=>db.queryFirst('SELECT * FROM $table WHERE id=?',[key]);
     Row materialize(PullRow remote,String table){
       bool same(Row row)=>row['owner_uid']==draft.actor&&row['clinic_id']==draft.clinic&&
           row['_deleted']==0&&row['_dirty']==0&&row['server_seq']==remote.serverSeq&&row['_hlc']==remote.hlc;
       final local=raw(table,remote.id);
-      if(local!=null&&!same(local))throw StateError('Local exact review revision changed');
+      if(local!=null&&!same(local)) {
+        throw StateError('Local exact review revision changed');
+      }
       if(local==null)mergeRemoteRow(context,table,reconstruct(remote)..['owner_uid']=draft.actor);
       final retained=raw(table,remote.id);
-      if(retained==null||!same(retained))throw StateError('Exact review row unavailable');
+      if(retained==null||!same(retained)) {
+        throw StateError('Exact review row unavailable');
+      }
       return retained;
     }
     materialize(proof.registry.row,'patients');

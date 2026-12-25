@@ -63,7 +63,7 @@ class ExactReviewNoteDraft {
     if([actor,patient,clinic,record].any((x)=>x.isEmpty||x.trim()!=x||x.length>512) ||
        !RegExp(r'^[A-Za-z0-9_-]{16,96}$').hasMatch(mutation) ||
        (!remote&&!local) || newNotes.length>2000 || newNotes!=newNotes.trim() ||
-       oldNotes==newNotes){
+       oldNotes.trim()==newNotes){
       throw const FormatException('Invalid review note edit');
     }
   }
@@ -84,15 +84,21 @@ class ExactReviewNoteIntent {
     'p_registry_seq':registrySeq,'p_expected_seq':expectedSeq,'p_expected_txid':expectedTxid,
     'p_expected_hlc':expectedHlc,'p_new_hlc':newHlc,'p_origin':origin,'p_notes':notes};
   static ExactReviewNoteIntent decode(Object? raw){
-    if(raw is! Map||raw['protocol']!=1)throw const FormatException('Invalid review note intent');
+    if(raw is! Map||raw['protocol']!=1) {
+      throw const FormatException('Invalid review note intent');
+    }
     String t(String key,{bool empty=false}){
       final v=raw[key];
-      if(v is! String||(!empty&&v.isEmpty))throw const FormatException('Invalid review note field');
+      if(v is! String||(!empty&&v.isEmpty)) {
+        throw const FormatException('Invalid review note field');
+      }
       return v;
     }
     int n(String key){
       final v=raw[key];
-      if(v is! int||v<=0)throw const FormatException('Invalid review note revision');
+      if(v is! int||v<=0) {
+        throw const FormatException('Invalid review note revision');
+      }
       return v;
     }
     final r=ExactReviewNoteIntent(actor:t('actor'),patient:t('patient'),clinic:t('clinic'),
@@ -116,7 +122,9 @@ class ExactReviewNoteAck {
         raw['record_id']!=r.record||raw['mutation_id']!=r.mutation){
       throw const FormatException('Invalid review note acknowledgment');
     }
-    if(raw['state']=='conflict')return const ExactReviewNoteAck(conflict:true);
+    if(raw['state']=='conflict') {
+      return const ExactReviewNoteAck(conflict:true);
+    }
     final seq=raw['server_seq'];
     if((raw['state']!='applied'&&raw['state']!='already_applied')||
        seq is! int||seq<=r.expectedSeq||raw['applied_hlc']!=r.newHlc){

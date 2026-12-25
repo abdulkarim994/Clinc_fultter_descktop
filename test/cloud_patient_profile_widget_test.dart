@@ -10,6 +10,9 @@ import 'package:dental_clinic_flutter/data/license/license_state.dart' show xray
 import 'package:dental_clinic_flutter/data/cloud/membership_transport.dart';
 import 'package:dental_clinic_flutter/data/cloud/patient_visit_view.dart';
 import 'package:dental_clinic_flutter/data/cloud/exact_clinical_notes.dart';
+import 'package:dental_clinic_flutter/data/cloud/exact_review_note.dart';
+import 'package:dental_clinic_flutter/data/sync/exact_review_note_queue.dart';
+import 'package:dental_clinic_flutter/features/records/exact_review_note_action.dart';
 import 'package:dental_clinic_flutter/data/sync/exact_clinical_note_queue.dart';
 import 'package:dental_clinic_flutter/features/patients/exact_clinical_notes_pane.dart';
 import 'package:dental_clinic_flutter/data/cloud/patient_appointment_preflight.dart';
@@ -204,6 +207,31 @@ class _AppointmentPreviewServer extends _PreviewServer
     registryScopes.add(scope);
     validateScope(scope == _expectedRegistryScope);
     return waiting.future;
+  }
+}
+
+class _ReviewNotePreviewServer extends _PreviewServer implements ExactReviewNoteTransport{
+  int preflights=0,patches=0;
+  final proof=Completer<ExactReviewNoteProof>();
+  static const reviewPayload=<String,Object?>{
+    'id':'r','patient_id':'p','name':'Synthetic Target','clinic_id':Phase3PatientFixture.clinic,
+    'clinic':Phase3PatientFixture.clinic,'service':'مراجعة','amount':0,'payment':'',
+    'date':'2026-12-25','notes':'Synthetic old review note','isDebt':0,'isPros':0,
+    '_rateSnapshot':{'doctorPct':50}
+  };
+  @override
+  Future<ExactReviewNoteProof> fetchExactReviewNote({
+    required String actor,required String patient,required String clinic,
+    required String record,required PatientSearchCancellation cancellation,
+  }){
+    preflights++;
+    validateScope((actor,patient,clinic)==_expectedRegistryScope && record=='r');
+    return proof.future;
+  }
+  @override
+  Future<ExactReviewNoteAck> patchExactReviewNote(ExactReviewNoteIntent intent)async{
+    patches++;
+    throw StateError('Widget acceptance only verifies local overlay');
   }
 }
 
@@ -827,6 +855,78 @@ void main({void Function(Map<String, Object?>)? onQaMetric}) {
     server.assertScopes();
     await tester.pumpWidget(const SizedBox.shrink());
     expect(tester.takeException(),isNull);
+  });
+
+  testWidgets('QA existing zero review notes-only confirmation activates durable overlay without dirtying financial row', (tester)async{
+    final fixture=Phase3PatientFixture();
+    addTearDown((){fixture.db.close();fixture.directory.deleteSync(recursive:true);});
+    fixture.repos.settings.set('app.config',{'clinics':[Phase3PatientFixture.clinic]});
+    final server=_ReviewNotePreviewServer();
+    addTearDown(server.finishPending);
+    server.pending.complete(PatientVisitViewPage(rows:const [
+      PatientVisitViewRow(id:'r',txid:4,deleted:false,payload:_ReviewNotePreviewServer.reviewPayload),
+    ],next:null,hasUnlinkedNameMatches:false));
+    final sync=SyncContext(db:fixture.db,repos:fixture.repos,transport:server,isOnline:()=>true);
+    await tester.pumpWidget(ProviderScope(overrides:[
+      dbDirProvider.overrideWithValue(fixture.directory.path),localDbProvider.overrideWithValue(fixture.db),
+      reposProvider.overrideWithValue(fixture.repos),bookingAlertsRepositoryProvider.overrideWithValue(null),
+      authProvider.overrideWith(_Auth.new),membershipProvider.overrideWith(_Membership.new),
+      cloudConfigProvider.overrideWithValue(const CloudConfig(supabaseUrl:'https://preview.invalid',anonKey:'test')),
+      transportProvider.overrideWithValue(server),onlineProvider.overrideWith((ref)=>true),
+      syncContextProvider.overrideWithValue(sync),patientExactReadOnlyPreviewProvider.overrideWithValue(true),
+      exactReviewNotePreviewProvider.overrideWithValue(true),
+      patientProfileHistoryFetcherProvider.overrideWithValue((_,_)async{throw StateError('Review note must not hydrate history');}),
+    ],child:const MaterialApp(home:PatientProfileScreen(patientName:'Synthetic Target',
+      patientId:'p',clinic:Phase3PatientFixture.clinic))));
+    await _waitForWidget(tester,find.byKey(const Key('pp-cloud-open-visits')),server:server);
+    await _tapVisible(tester,find.byKey(const Key('pp-cloud-open-visits')));
+    final edit=find.byKey(const ValueKey('pp-review-note-edit-r'));
+    await _waitForWidget(tester,edit,server:server);
+    await _tapVisible(tester,edit);
+    await _waitForWidget(tester,find.byKey(const Key('pp-review-note-text')));
+    await tester.pumpAndSettle(const Duration(milliseconds:100),
+      EnginePhase.sendSemanticsUpdate,const Duration(seconds:5));
+    expect(server.preflights,0);expect(fixture.repos.records.getAll(),isEmpty);
+    // No-op confirmation is still not an edit or activation.
+    await _tapVisible(tester,find.byKey(const Key('pp-review-note-confirm')));
+    await tester.pumpAndSettle(const Duration(milliseconds:100),
+      EnginePhase.sendSemanticsUpdate,const Duration(seconds:5));
+    expect(server.preflights,0);
+    await _tapVisible(tester,edit);
+    await _waitForWidget(tester,find.byKey(const Key('pp-review-note-text')));
+    await tester.pumpAndSettle(const Duration(milliseconds:100),
+      EnginePhase.sendSemanticsUpdate,const Duration(seconds:5));
+    await tester.enterText(find.byKey(const Key('pp-review-note-text')),'Synthetic new review note');
+    expect(server.preflights,0);expect(fixture.repos.records.getAll(),isEmpty);
+    await _tapVisible(tester,find.byKey(const Key('pp-review-note-confirm')));
+    await _waitFor(tester,()=>server.preflights==1,'Review exact save preflight',server:server);
+    expect(fixture.repos.patients.getById('p'),isNull);
+    expect(ActivePatientCache(fixture.db).isActive(clinicId:Phase3PatientFixture.clinic,patientId:'p'),isFalse);
+    server.proof.complete(ExactReviewNoteProof.decode({
+      'protocol':1,'actor':Phase3PatientFixture.owner,'tenant':Phase3PatientFixture.owner,
+      'registry':{'entity':'patients','id':'p','clinic_id':Phase3PatientFixture.clinic,
+        '_deleted':false,'_hlc':'1760000000000:0:synthetic','_origin':'synthetic',
+        'server_seq':1,'txid':1,'payload':{'id':'p','name':'Synthetic Target',
+          'clinic_id':Phase3PatientFixture.clinic}},
+      'record':{'user_id':Phase3PatientFixture.owner,'entity':'records','id':'r',
+        'clinic_id':Phase3PatientFixture.clinic,'_deleted':false,
+        '_hlc':'1760000000000:0:synthetic','_origin':'synthetic','server_seq':3,'txid':4,
+        'payload':_ReviewNotePreviewServer.reviewPayload},
+    },actor:Phase3PatientFixture.owner,patient:'p',clinic:Phase3PatientFixture.clinic,recordId:'r'));
+    await _waitForWidget(tester,find.byKey(const Key('pp-active-cached-pane')),server:server);
+    await _waitForWidget(tester,find.byKey(const ValueKey('pp-review-overlay-r')),server:server);
+    expect(find.text('Synthetic new review note'),findsOneWidget);
+    expect(find.byKey(const Key('pp-review-note-committed')),findsOneWidget);
+    final record=fixture.repos.records.getById('r')!;
+    expect(record['notes'],'Synthetic old review note');
+    expect(record['_dirty'],0);expect(record['amount'],0);expect(record['payment'],'');
+    expect(ReviewNoteOutbox(fixture.db).read(owner:Phase3PatientFixture.owner,
+      patient:'p',clinic:Phase3PatientFixture.clinic,record:'r')!.intent.notes,'Synthetic new review note');
+    expect(server.preflights,1);expect(server.patches,0);expect(server.visits,1);
+    expect(server.summaries,1);expect(server.sectionCalls,isEmpty);
+    expect(fixture.repos.debts.getAll(),isEmpty);
+    server.assertScopes();
+    await tester.pumpWidget(const SizedBox.shrink());expect(tester.takeException(),isNull);
   });
 
   testWidgets('exact clinical journal is lazy and confirmed note save activates the file', (tester)async{

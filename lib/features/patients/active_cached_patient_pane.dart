@@ -13,6 +13,8 @@ import '../finance/finance_screen.dart' show financeRevProvider;
 import '../records/cold_review_action.dart';
 import '../xrays/cold_exact_xray_action.dart';
 import 'exact_clinical_notes_pane.dart';
+import '../records/exact_review_note_action.dart';
+import '../../core/locked_services.dart' show kReviewService;
 import 'patients_tab.dart' show patientsRevProvider;
 
 /// Restricted QA profile after a committed mutation. The source is an exact
@@ -27,6 +29,7 @@ class ActiveCachedPatientPane extends ConsumerStatefulWidget {
     this.commitBanner,
     this.allowScopedAppend = false,
     this.showClinicalNotes = false,
+    this.showReviewNoteEdit = false,
   });
 
   final ActivePatientLocalReader reader;
@@ -34,6 +37,7 @@ class ActiveCachedPatientPane extends ConsumerStatefulWidget {
   final String? commitBanner;
   final bool allowScopedAppend;
   final bool showClinicalNotes;
+  final bool showReviewNoteEdit;
 
   @override
   ConsumerState<ActiveCachedPatientPane> createState() =>
@@ -196,6 +200,12 @@ class _ActiveCachedPatientPaneState extends ConsumerState<ActiveCachedPatientPan
                       key: ValueKey('pp-active-pending-${row.id}'))
                 else if (!row.revision.hasLocalAcknowledgement)
                   const Text('إصدار الخادم غير مؤكد'),
+                if (_section==ActiveLocalSection.records && widget.showReviewNoteEdit &&
+                    row.fields['service']==kReviewService)
+                  ExactReviewNoteAction(key:ValueKey(('active-review-note',row.id)),
+                    actor:_reader.ownerUid,patient:_reader.patientId,clinic:_reader.clinicId,
+                    recordId:row.id,isScopeCurrent:()=>mounted&&_reader.current,
+                    onCommitted:(_)=>_onAppended('review-note')),
                 if (_section == ActiveLocalSection.appointments && row.revision.dirty &&
                     widget.allowScopedAppend)
                   AppointmentNoteConflictAction(
@@ -278,6 +288,9 @@ class _ActiveCachedPatientPaneState extends ConsumerState<ActiveCachedPatientPan
             if (banner == 'appointment-note')
               const Text('تم تعديل الملاحظة محلياً؛ راجع حالة المزامنة الآمنة في السجل.',
                 key: Key('pp-cold-appointment-note-local-status')),
+            if (banner == 'review-note')
+              const Text('تم حفظ تعديل الملاحظة محلياً؛ راجع تأكيد المزامنة.',
+                key:Key('pp-review-note-committed')),
             if (banner == 'review')
               const Text('تم حفظ المراجعة محلياً؛ راجع حالة مزامنتها في السجل.',
                   key: Key('pp-cold-review-committed')),

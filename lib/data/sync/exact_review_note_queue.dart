@@ -31,10 +31,14 @@ class ReviewNoteOutbox {
     'SELECT count(*) n FROM sync_meta WHERE user_id=? AND key LIKE ?',
     [owner,'$prefix%'])?['n'] as int? ??0;
   ReviewNoteOverlay? read({required String owner,required String patient,required String clinic,required String record}){
-    if(db.getOwnerUid()!=owner)return null;
+    if(db.getOwnerUid()!=owner) {
+      return null;
+    }
     for(final prefix in [reviewNotePendingPrefix,reviewNoteBlockedPrefix]){
       final row=_meta(db,reviewNoteKey(prefix,owner,record));
-      if(row==null)continue;
+      if(row==null) {
+        continue;
+      }
       try{
         final r=ExactReviewNoteIntent.decode(jsonDecode('${row['value']}'));
         if(row['user_id']==owner&&r.actor==owner&&r.patient==patient&&r.clinic==clinic&&r.record==record){
@@ -45,12 +49,16 @@ class ReviewNoteOutbox {
     return null;
   }
   bool prior(ExactReviewNoteDraft d){
-    if(db.getOwnerUid()!=d.actor)throw StateError('Review note owner changed');
+    if(db.getOwnerUid()!=d.actor) {
+      throw StateError('Review note owner changed');
+    }
     final receipt=_meta(db,reviewNoteReceiptKey(d.actor,d.mutation));
     final pending=_meta(db,reviewNoteKey(reviewNotePendingPrefix,d.actor,d.record));
     final blocked=_meta(db,reviewNoteKey(reviewNoteBlockedPrefix,d.actor,d.record));
     if(receipt==null){
-      if(pending!=null||blocked!=null)throw StateError('Review note already pending');
+      if(pending!=null||blocked!=null) {
+        throw StateError('Review note already pending');
+      }
       return false;
     }
     final v=jsonDecode('${receipt['value']}');
@@ -60,9 +68,13 @@ class ReviewNoteOutbox {
         v['displayed_seq']!=d.displayedSeq||v['displayed_hlc']!=d.displayedHlc){
       throw StateError('Review mutation reused');
     }
-    if(v['state']=='applied')return true;
+    if(v['state']=='applied') {
+      return true;
+    }
     final row=pending??blocked;
-    if(row==null||row['user_id']!=d.actor)throw StateError('Review pending intent missing');
+    if(row==null||row['user_id']!=d.actor) {
+      throw StateError('Review pending intent missing');
+    }
     final r=ExactReviewNoteIntent.decode(jsonDecode('${row['value']}'));
     if(r.mutation!=d.mutation||r.actor!=d.actor||r.record!=d.record||
         r.patient!=d.patient||r.clinic!=d.clinic||r.notes!=d.newNotes){
@@ -105,22 +117,32 @@ enum ReviewNoteDispatchState{applied,deferred,blocked,stale}
 Future<ReviewNoteDispatchState?> dispatchOneReviewNote(SyncContext ctx)async{
   final db=ctx.db,owner=ctx.db.getOwnerUid();
   bool current()=>owner!=null&&!ctx.isStaleEpoch&&db.getOwnerUid()==owner&&ctx.isOnline();
-  if(!current())return null;
+  if(!current()) {
+    return null;
+  }
   final row=db.queryFirst('SELECT key,value,user_id FROM sync_meta WHERE user_id=? AND key LIKE ? ORDER BY key LIMIT 1',
       [owner,'$reviewNotePendingPrefix%']);
-  if(row==null)return null;
+  if(row==null) {
+    return null;
+  }
   final key='${row['key']}',value='${row['value']}';
   bool stillSame(){
-    if(!current())return false;
+    if(!current()) {
+      return false;
+    }
     final local=_meta(db,key);
     return local?['user_id']==owner&&local?['value']==value;
   }
   ReviewNoteDispatchState block(){
-    if(!stillSame())return ReviewNoteDispatchState.stale;
+    if(!stillSame()) {
+      return ReviewNoteDispatchState.stale;
+    }
     final blocked='$reviewNoteBlockedPrefix${key.substring(reviewNotePendingPrefix.length)}';
     try{
       db.transaction((){
-        if(!stillSame()||_meta(db,blocked)!=null)throw StateError('Review park changed');
+        if(!stillSame()||_meta(db,blocked)!=null) {
+          throw StateError('Review park changed');
+        }
         db.execute('UPDATE sync_meta SET key=? WHERE key=? AND user_id=?',[blocked,key,owner]);
       });
       return ReviewNoteDispatchState.blocked;
@@ -128,9 +150,13 @@ Future<ReviewNoteDispatchState?> dispatchOneReviewNote(SyncContext ctx)async{
   }
   final ExactReviewNoteIntent r;
   try{r=ExactReviewNoteIntent.decode(jsonDecode(value));}catch(_){return block();}
-  if(r.actor!=owner||key!=reviewNoteKey(reviewNotePendingPrefix,r.actor,r.record))return block();
+  if(r.actor!=owner||key!=reviewNoteKey(reviewNotePendingPrefix,r.actor,r.record)) {
+    return block();
+  }
   final transport=ctx.transport;
-  if(transport is! ExactReviewNoteTransport)return block();
+  if(transport is! ExactReviewNoteTransport) {
+    return block();
+  }
   final registry=_row(db,'patients',r.patient);
   final local=_row(db,'records',r.record);
   if(registry==null||registry['owner_uid']!=owner||registry['clinic_id']!=r.clinic||
@@ -142,12 +168,18 @@ Future<ReviewNoteDispatchState?> dispatchOneReviewNote(SyncContext ctx)async{
   try{ack=await (transport as ExactReviewNoteTransport).patchExactReviewNote(r);}
   on MembershipRevokedException{rethrow;}
   on TransportException catch(e){
-    if(const {400,401,403,404,409,422}.contains(e.statusCode))return block();
+    if(const {400,401,403,404,409,422}.contains(e.statusCode)) {
+      return block();
+    }
     return ReviewNoteDispatchState.deferred;
   }on FormatException{return block();}catch(_){return ReviewNoteDispatchState.deferred;}
-  if(!stillSame())return ReviewNoteDispatchState.stale;
+  if(!stillSame()) {
+    return ReviewNoteDispatchState.stale;
+  }
   final seq=ack.serverSeq;
-  if(ack.conflict||seq==null||seq<=r.expectedSeq)return block();
+  if(ack.conflict||seq==null||seq<=r.expectedSeq) {
+    return block();
+  }
   // A matching server receipt is not permission to overwrite a newer local
   // revision. Park the original overlay on a mismatch; it stays recoverable.
   final after=_row(db,'records',r.record);
@@ -155,7 +187,9 @@ Future<ReviewNoteDispatchState?> dispatchOneReviewNote(SyncContext ctx)async{
       !exactReviewRowMatches(after,r,applied:true,serverSeq:seq))return block();
   try{
     db.transaction((){
-      if(!stillSame())throw StateError('Review ack state changed');
+      if(!stillSame()) {
+        throw StateError('Review ack state changed');
+      }
       final latest=_row(db,'records',r.record);
       if(exactReviewRowMatches(latest,r,applied:false)){
         final parsed=parseRowDataInPlace(Map<String,Object?>.from(latest!));
@@ -171,7 +205,9 @@ Future<ReviewNoteDispatchState?> dispatchOneReviewNote(SyncContext ctx)async{
       }
       final receipt=reviewNoteReceiptKey(r.actor,r.mutation);
       final saved=_meta(db,receipt);
-      if(saved==null||saved['user_id']!=owner)throw StateError('Review receipt missing');
+      if(saved==null||saved['user_id']!=owner) {
+        throw StateError('Review receipt missing');
+      }
       final data=jsonDecode('${saved['value']}');
       if(data is! Map||data['state']!='pending'||data['record']!=r.record||
           data['new_digest']!=reviewTextDigest(r.notes))throw StateError('Review receipt mismatch');
