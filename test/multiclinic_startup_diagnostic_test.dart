@@ -40,7 +40,7 @@ class _Server extends FakeSyncServer implements SelectiveSyncCapabilityTransport
   String actor=owner;
   int safe=100;
   Completer<void>? hold;
-  final rows=[control(1,'cfg:s:centerName','Synthetic'),
+  final controlRows=[control(1,'cfg:s:centerName','Synthetic'),
     control(2,'cfg:l:clinics:one','one'),control(3,'cfg:l:clinics:two','two'),
     control(4,'cfg:s:setupStep',3),control(5,'cfg:s:bookingSystem','traditional')];
   @override
@@ -64,7 +64,7 @@ class _Server extends FakeSyncServer implements SelectiveSyncCapabilityTransport
     }
     await hold?.future;
     if(controlUnsupported)throw const SparseControlUnsupportedException();
-    return PullPage(safe:safe,rows:rows.where((row)=>pageTxid==null ||
+    return PullPage(safe:safe,rows:controlRows.where((row)=>pageTxid==null ||
         row.txid>pageTxid || (row.txid==pageTxid && row.serverSeq>pageSeq)).take(limit).toList());
   }
   @override
@@ -123,9 +123,9 @@ void main(){
     expect(changed.clinicCount,0);expect(changed.admitted,isFalse);noWrites();
   });
   test('invalid broad response and incomplete exact clinic split fail closed',()async{
-    server.rows.add(control(6,'app.config',{'medical':'not allowed'}));
+    server.controlRows.add(control(6,'app.config',{'medical':'not allowed'}));
     final invalid=await run();expect(invalid.status,MultiClinicStartupDiagnosticStatus.invalidResponse);
-    server.rows.removeLast();server.rows.removeAt(2);
+    server.controlRows.removeLast();server.controlRows.removeAt(2);
     final incomplete=await run();expect(incomplete.status,MultiClinicStartupDiagnosticStatus.incompleteControl);
     expect(incomplete.admitted,isFalse);noWrites();
   });
@@ -137,7 +137,7 @@ void main(){
     noWrites();
   });
   test('control diagnostic never exceeds two bounded pages',()async{
-    for(var i=6;i<80;i++){server.rows.add(control(i,'cfg:l:clinics:extra$i','extra$i'));}
+    for(var i=6;i<80;i++){server.controlRows.add(control(i,'cfg:l:clinics:extra$i','extra$i'));}
     final r=await run();
     expect(r.status,MultiClinicStartupDiagnosticStatus.incompleteControl);
     expect(r.controlRows,64);expect(server.controls,2);expect(r.requests,5);
