@@ -31,7 +31,9 @@ import '../xrays/cold_exact_xray_submit.dart';
 final patientExactReadOnlyPreviewProvider = Provider<bool>((ref) =>
     ref.watch(clinicStabilizationRuntimeFlagsProvider).exactProfileRequested ||
     // Never expose an unrestricted legacy profile on a partial replica.
-    ref.watch(sparseReplicationProvider));
+    // Use the exact session context already used by the route, rather than
+    // constructing a second admission/transport graph.
+    ref.watch(syncContextProvider).sparseReplication);
 
 /// Shared phone/desktop QA route. Cold profiles are ephemeral; only an
 /// already-committed exact active generation uses the bounded local pane.
