@@ -455,7 +455,9 @@ Future<RangeLoadResult> _loadIncomeMonths(
       return RangeLoadResult.failed;
     }
     proof.add(month);
-    while (proof.length > kFetchedMoneyMonthsCap) proof.remove(proof.first);
+    while (proof.length > kFetchedMoneyMonthsCap) {
+      proof.remove(proof.first);
+    }
   }
   return RangeLoadResult.loaded;
 }

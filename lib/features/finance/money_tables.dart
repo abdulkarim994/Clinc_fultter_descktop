@@ -373,7 +373,9 @@ List<Map<String, Object?>> moneyRecordsForRange(Repositories repos,
     final row = parseRowDataInPlace(raw);
     final flag = row['isAnalysis'];
     if ((flag == true || flag == 1 || flag == '1' || flag == 'true') &&
-      ids.add('${row['id']}')) records.add(row);
+        ids.add('${row['id']}')) {
+      records.add(row);
+    }
   }
   return records;
 }
