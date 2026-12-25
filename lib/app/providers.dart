@@ -920,8 +920,25 @@ final accountPendingGateProvider = Provider<bool>(
 final clinicStabilizationBuildFlagsProvider = Provider<ClinicStabilizationBuildFlags>((ref) =>
     clinicStabilizationBuildFlags);
 
+/// The combined APK is an account-specific test build. Keep the raw build
+/// switch independent of authentication; only this downstream provider may
+/// activate preview routes after signed-in UID and local owner both match.
+/// AuthController.build does not depend on this provider or syncContext.
+final clinicStabilizationRuntimeFlagsProvider = Provider<ClinicStabilizationBuildFlags>((ref) {
+  final flags = ref.watch(clinicStabilizationBuildFlagsProvider);
+  if (!flags.preview) return flags;
+  if (!flags.hasPreviewOwner || ref.watch(cloudConfigProvider) == null) {
+    return flags.forSignedInOwner(null);
+  }
+  ref.watch(accountEpochProvider);
+  final auth = ref.watch(authProvider);
+  final owner = ref.watch(localDbProvider).getOwnerUid();
+  final uid = auth is SignedIn ? auth.user.uid : null;
+  return flags.forSignedInOwner(uid == owner ? uid : null);
+});
+
 final selectiveProfileReadyProvider = Provider<bool>((ref) =>
-    ref.watch(clinicStabilizationBuildFlagsProvider).exactProfileRequested);
+    ref.watch(clinicStabilizationRuntimeFlagsProvider).exactProfileRequested);
 
 final selectiveSessionAdmissionProvider = StateProvider<SelectiveSessionAdmission?>(
     (ref) => null);
@@ -960,7 +977,11 @@ final syncContextProvider = Provider<SyncContext>((ref) {
   final negotiatedSparse = sparse && mode == SelectiveSyncMode.sparse &&
       admission?.mode == SelectiveSyncMode.sparse &&
       admission?.applies(db.getOwnerUid(), epoch) == true;
-  final flags = ref.watch(clinicStabilizationBuildFlagsProvider);
+  // Independent cache is irrelevant until actual sparse admission. Do not
+  // pull authentication into the ordinary sync-context startup path.
+  final flags = negotiatedSparse
+      ? ref.watch(clinicStabilizationRuntimeFlagsProvider)
+      : ref.watch(clinicStabilizationBuildFlagsProvider);
   final context = SyncContext(
     db: db,
     repos: ref.watch(reposProvider),

@@ -17,7 +17,7 @@ import 'cold_exact_clinical_note_submit.dart';
 
 /// New exact immutable journal; independent of legacy medical/treatment config.
 final exactClinicalNotePreviewProvider=Provider<bool>((ref)=>
-    ref.watch(clinicStabilizationBuildFlagsProvider).clinicalNotesRequested);
+    ref.watch(clinicStabilizationRuntimeFlagsProvider).clinicalNotesRequested);
 class ExactClinicalNotesPane extends ConsumerStatefulWidget {
   const ExactClinicalNotesPane({super.key,required this.actorId,required this.patientId,
     required this.clinicId,required this.isScopeCurrent,required this.onCommitted,

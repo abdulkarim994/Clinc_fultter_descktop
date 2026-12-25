@@ -1,5 +1,6 @@
 import 'package:dental_clinic_flutter/app/providers.dart';
 import 'package:dental_clinic_flutter/core/clinic_stabilization_flags.dart';
+import 'package:dental_clinic_flutter/core/auth/auth_contracts.dart';
 import 'package:dental_clinic_flutter/data/cloud/cloud_config.dart';
 import 'package:dental_clinic_flutter/data/db/local_db.dart';
 import 'package:dental_clinic_flutter/data/repositories/repositories.dart';
@@ -14,6 +15,16 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 const owner='synthetic-owner';
+const otherOwner='synthetic-other-owner';
+
+class _PreviewAuth extends AuthController {
+  _PreviewAuth(this.uid);
+  final String? uid;
+  @override
+  AuthState build()=>uid==null?const SignedOut():SignedIn(AuthUser(uid:uid!,email:'synthetic@example.invalid'));
+  void switchTo(String? next)=>state=next==null?const SignedOut():SignedIn(
+      AuthUser(uid:next,email:'synthetic@example.invalid'));
+}
 
 class _CapabilityServer extends FakeSyncServer implements SelectiveSyncCapabilityTransport {
   int requests=0;
@@ -43,7 +54,10 @@ void main(){
   });
 
   test('umbrella requests every guarded surface, never an unnegotiated sparse fixture',(){
-    const flags=ClinicStabilizationBuildFlags(preview:true,unnegotiatedSparseFixture:true);
+    const raw=ClinicStabilizationBuildFlags(preview:true,previewOwnerUid:owner,
+        unnegotiatedSparseFixture:true);
+    expect(raw.exactProfileRequested,isFalse,reason:'raw umbrella is inert');
+    final flags=raw.forSignedInOwner(owner);
     expect(flags.exactProfileRequested,isTrue);
     expect(flags.clinicalNotesRequested,isTrue);
     expect(flags.exactXrayRequested,isTrue);
@@ -54,14 +68,32 @@ void main(){
     expect(flags.sparseFixtureAllowed(syntheticScopedTransport:true),isFalse);
   });
 
+  test('unset or mismatched UID never activates combined preview even with old flags',(){
+    const missing=ClinicStabilizationBuildFlags(preview:true,exactProfile:true,
+        clinicalNotes:true,exactXray:true,independentAppointments:true,unnegotiatedSparseFixture:true);
+    const targeted=ClinicStabilizationBuildFlags(preview:true,previewOwnerUid:owner,
+        exactProfile:true,clinicalNotes:true,exactXray:true,independentAppointments:true);
+    for(final flags in [missing.forSignedInOwner(owner),targeted.forSignedInOwner(otherOwner),
+        targeted.forSignedInOwner(null)]) {
+      expect(flags.exactProfileRequested,isFalse);expect(flags.clinicalNotesRequested,isFalse);
+      expect(flags.exactXrayRequested,isFalse);
+      expect(flags.independentAppointmentsAllowed(negotiatedSparse:true,encrypted:true),isFalse);
+      expect(flags.sparseFixtureAllowed(syntheticScopedTransport:true),isFalse);
+    }
+    const developer=ClinicStabilizationBuildFlags(exactProfile:true,clinicalNotes:true,exactXray:true);
+    expect(developer.forSignedInOwner(null).exactProfileRequested,isTrue);
+  });
+
   late LocalDb db;
-  ProviderContainer create(ClinicStabilizationBuildFlags flags,SyncTransport transport) {
-    db=LocalDb.open(':memory:',encryptionKey:'c'*64)..setOwnerUid(owner);
+  ProviderContainer create(ClinicStabilizationBuildFlags flags,SyncTransport transport,
+      {String? actor=owner,String localOwner=owner}) {
+    db=LocalDb.open(':memory:',encryptionKey:'c'*64)..setOwnerUid(localOwner);
     final container=ProviderContainer(overrides:[
       localDbProvider.overrideWithValue(db),
       reposProvider.overrideWithValue(Repositories(db)),
       cloudConfigProvider.overrideWithValue(const CloudConfig(supabaseUrl:'https://synthetic.invalid',anonKey:'test')),
       transportProvider.overrideWithValue(transport),
+      authProvider.overrideWith(()=>_PreviewAuth(actor)),
       clinicStabilizationBuildFlagsProvider.overrideWithValue(flags),
     ]);
     addTearDown((){container.dispose();db.close();});
@@ -74,7 +106,7 @@ void main(){
 
   test('combined preview leaves unsupported cloud account legacy and exact routes requested',()async{
     final server=_CapabilityServer();
-    final c=create(const ClinicStabilizationBuildFlags(preview:true,unnegotiatedSparseFixture:true),server);
+    final c=create(const ClinicStabilizationBuildFlags(preview:true,previewOwnerUid:owner,unnegotiatedSparseFixture:true),server);
     expect(c.read(selectiveSyncModeProvider),SelectiveSyncMode.undecided);
     expect(c.read(syncContextProvider).replicationAdmitted,isFalse);
     expect(c.read(selectiveProfileReadyProvider),isTrue);
@@ -92,7 +124,7 @@ void main(){
   });
 
   test('independent cache requires current negotiated admission; sparse always restricts profile',(){
-    final c=create(const ClinicStabilizationBuildFlags(preview:true),_CapabilityServer());
+    final c=create(const ClinicStabilizationBuildFlags(preview:true,previewOwnerUid:owner),_CapabilityServer());
     expect(c.read(syncContextProvider).independentAppointmentCache,isFalse);
     setMode(c,SelectiveSyncMode.sparse);
     expect(c.read(syncContextProvider).independentAppointmentCache,db.keyed);
@@ -100,6 +132,43 @@ void main(){
     setMode(c,SelectiveSyncMode.blocked);
     expect(c.read(syncContextProvider).replicationAdmitted,isFalse);
     expect(c.read(syncContextProvider).independentAppointmentCache,isFalse);
+  });
+
+  test('same APK mismatched signed-in account stays normal; switching exact owner toggles preview',()async{
+    final server=_CapabilityServer();
+    final c=create(const ClinicStabilizationBuildFlags(preview:true,previewOwnerUid:owner,
+        exactProfile:true,clinicalNotes:true,exactXray:true),server,actor:otherOwner,localOwner:otherOwner);
+    expect(c.read(selectiveProfileReadyProvider),isFalse);
+    expect(c.read(patientExactReadOnlyPreviewProvider),isFalse);
+    expect(c.read(exactClinicalNotePreviewProvider),isFalse);
+    expect(c.read(exactXrayAppendPreviewProvider),isFalse);
+    final mode=await negotiateSelectiveSync(db:db,ownerUid:otherOwner,transport:server,
+        isCurrent:()=>true,pendingClean:()=>true,clientReady:c.read(selectiveProfileReadyProvider));
+    expect(mode,SelectiveSyncMode.legacy);
+    c.read(selectiveSessionAdmissionProvider.notifier).state=SelectiveSessionAdmission(
+      ownerUid:otherOwner,epoch:c.read(accountEpochProvider),mode:mode);
+    expect(c.read(selectiveSyncModeProvider),SelectiveSyncMode.legacy);
+    expect(c.read(syncContextProvider).independentAppointmentCache,isFalse);
+    final auth=c.read(authProvider.notifier) as _PreviewAuth;
+    auth.switchTo(owner); // local owner still differs: fail closed.
+    expect(c.read(patientExactReadOnlyPreviewProvider),isFalse);
+    db.setOwnerUid(owner);
+    c.read(accountEpochProvider.notifier).state++;
+    expect(c.read(patientExactReadOnlyPreviewProvider),isTrue);
+    expect(c.read(exactClinicalNotePreviewProvider),isTrue);
+    expect(c.read(exactXrayAppendPreviewProvider),isTrue);
+    auth.switchTo(null);
+    expect(c.read(patientExactReadOnlyPreviewProvider),isFalse);
+    expect(c.read(exactClinicalNotePreviewProvider),isFalse);
+    expect(c.read(exactXrayAppendPreviewProvider),isFalse);
+  });
+
+  test('missing build UID does not enable any umbrella runtime preview',(){
+    final c=create(const ClinicStabilizationBuildFlags(preview:true),_CapabilityServer());
+    expect(c.read(selectiveProfileReadyProvider),isFalse);
+    expect(c.read(patientExactReadOnlyPreviewProvider),isFalse);
+    expect(c.read(exactClinicalNotePreviewProvider),isFalse);
+    expect(c.read(exactXrayAppendPreviewProvider),isFalse);
   });
 
   test('old sparse flag cannot bypass any capability-capable transport',(){
