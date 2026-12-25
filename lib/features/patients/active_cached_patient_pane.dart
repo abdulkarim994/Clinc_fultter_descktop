@@ -12,6 +12,7 @@ import '../appointments/appointment_note_conflict_action.dart';
 import '../finance/finance_screen.dart' show financeRevProvider;
 import '../records/cold_review_action.dart';
 import '../xrays/cold_exact_xray_action.dart';
+import 'exact_clinical_notes_pane.dart';
 import 'patients_tab.dart' show patientsRevProvider;
 
 /// Restricted QA profile after a committed mutation. The source is an exact
@@ -25,12 +26,14 @@ class ActiveCachedPatientPane extends ConsumerStatefulWidget {
     this.initialSection,
     this.commitBanner,
     this.allowScopedAppend = false,
+    this.showClinicalNotes = false,
   });
 
   final ActivePatientLocalReader reader;
   final ActiveLocalSection? initialSection;
   final String? commitBanner;
   final bool allowScopedAppend;
+  final bool showClinicalNotes;
 
   @override
   ConsumerState<ActiveCachedPatientPane> createState() =>
@@ -45,6 +48,7 @@ class _ActiveCachedPatientPaneState extends ConsumerState<ActiveCachedPatientPan
   Object? _lastRevision;
   int _appendCycle = 0;
   String? _lastAppendBanner;
+  bool _clinicalOpen = false;
 
   void _onAppended(String banner) {
     if (!mounted || !_reader.current) return;
@@ -59,6 +63,7 @@ class _ActiveCachedPatientPaneState extends ConsumerState<ActiveCachedPatientPan
   void initState() {
     super.initState();
     _section = widget.initialSection;
+    _clinicalOpen = widget.showClinicalNotes && widget.commitBanner == 'clinical-note';
     _loadFirst();
     // Viewing an existing active generation may record last_view only. It
     // never creates an activity marker or extends the mutation expiry.
@@ -109,8 +114,9 @@ class _ActiveCachedPatientPaneState extends ConsumerState<ActiveCachedPatientPan
   }
 
   void _open(ActiveLocalSection? section) {
-    if (_section == section || !_reader.current) return;
+    if ((_section == section && !_clinicalOpen) || !_reader.current) return;
     setState(() {
+      _clinicalOpen = false;
       _section = section;
       _loadFirst();
     });
@@ -275,6 +281,9 @@ class _ActiveCachedPatientPaneState extends ConsumerState<ActiveCachedPatientPan
             if (banner == 'review')
               const Text('تم حفظ المراجعة محلياً؛ راجع حالة مزامنتها في السجل.',
                   key: Key('pp-cold-review-committed')),
+            if (banner == 'clinical-note')
+              const Text('تم حفظ الملاحظة السريرية محلياً؛ راجع حالة تأكيد الخادم.',
+                  key: Key('pp-exact-clinical-note-committed')),
             if (banner == 'xray')
               const Text('تم حفظ الصورة محلياً؛ تأكيد تسجيلها على الخادم لم يكتمل بعد.',
                   key: Key('pp-cold-xray-committed')),
@@ -292,8 +301,19 @@ class _ActiveCachedPatientPaneState extends ConsumerState<ActiveCachedPatientPan
             Wrap(
               spacing: 8,
               children: [
-                ChoiceChip(label: const Text('الملخص'), selected: _section == null,
+                ChoiceChip(label: const Text('الملخص'), selected: _section == null && !_clinicalOpen,
                     onSelected: (_) => _open(null)),
+                if (widget.showClinicalNotes)
+                  ChoiceChip(key: const Key('pp-active-open-clinical-notes'),
+                    label: const Text('ملاحظات سريرية'), selected: _clinicalOpen,
+                    onSelected: (_) {
+                      if (!_reader.current || _clinicalOpen) return;
+                      setState(() {
+                        _clinicalOpen = true;
+                        _section = null;
+                        _loadFirst();
+                      });
+                    }),
                 for (final section in ActiveLocalSection.values)
                   if ((section != ActiveLocalSection.debts || _reader.financeAllowed) &&
                       (section != ActiveLocalSection.xrays || _reader.xraysAllowed))
@@ -337,7 +357,12 @@ class _ActiveCachedPatientPaneState extends ConsumerState<ActiveCachedPatientPan
                 isScopeCurrent: () => mounted && _reader.current,
                 onCommitted: (_) => _onAppended('xray'),
               ),
-            if (_section != null) ..._rows(),
+            if (_clinicalOpen && widget.showClinicalNotes)
+              ExactClinicalNotesPane(active:true,actorId:_reader.ownerUid,
+                patientId:_reader.patientId,clinicId:_reader.clinicId,
+                isScopeCurrent:()=>mounted&&_reader.current,
+                onCommitted:(_)=>_onAppended('clinical-note'))
+            else if (_section != null) ..._rows(),
             if (suppressed && remote is PatientSectionViewTransport)
               SuppressedAppointmentView(
                 key: ValueKey((_reader.generation, remote)),
@@ -348,7 +373,6 @@ class _ActiveCachedPatientPaneState extends ConsumerState<ActiveCachedPatientPan
               )
             else if (suppressed)
               const Text('نُظفت نسخة المواعيد المحلية؛ يلزم اتصال بالخادم لعرضها مؤقتاً.'),
-
             const SizedBox(height: 16),
             const Text('تعديل الملف الكامل والطباعة غير متاحين حتى التحقق من اكتمال البيانات.',
                 key: Key('pp-cloud-edit-not-ready')),

@@ -5,10 +5,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
 import '../../data/cloud/patient_visit_view.dart';
+import '../../data/cloud/exact_clinical_notes.dart';
 import '../../data/cloud/patient_appointment_preflight.dart';
 import '../../data/db/active_patient_cache.dart';
 import '../../data/repositories/active_patient_local_reader.dart';
 import 'active_cached_patient_pane.dart';
+import 'exact_clinical_notes_pane.dart';
+import 'cold_exact_clinical_note_submit.dart';
 import 'patients_tab.dart' show patientsRevProvider;
 import '../../data/sync/transport.dart';
 import '../../widgets/app_skeleton.dart';
@@ -64,6 +67,7 @@ class _CloudPatientProfileState extends ConsumerState<CloudPatientProfile> {
     final patientId = widget.patientId;
     final clinicId = widget.clinicId;
     final preview = ref.watch(patientExactReadOnlyPreviewProvider);
+    final clinicalPreview = ref.watch(exactClinicalNotePreviewProvider);
     ref.watch(patientsRevProvider);
     final db = ref.watch(localDbProvider);
     final auth = ref.watch(authProvider);
@@ -98,9 +102,11 @@ class _CloudPatientProfileState extends ConsumerState<CloudPatientProfile> {
     }
     final actor = auth.user.uid;
     final tenant = membership.tenantId.isEmpty ? actor : membership.tenantId;
+    final clinicalAllowed = preview && clinicalPreview && membership.isOwner &&
+        transport is ExactClinicalNoteTransport;
     final scope = (actor, tenant, epoch, membership.permissionEpoch,
         db, clinicId, patientId, financeAllowed, transport, preview,
-        membership.isOwner, membership.isClinicScoped);
+        membership.isOwner, membership.isClinicScoped, clinicalPreview);
     bool isCurrent({bool requireTransport = false}) {
       try {
         final nowAuth = ref.read(authProvider);
@@ -109,6 +115,7 @@ class _CloudPatientProfileState extends ConsumerState<CloudPatientProfile> {
         return mounted && widget.patientId == patientId &&
             widget.clinicId == clinicId &&
             ref.read(patientExactReadOnlyPreviewProvider) == preview &&
+            ref.read(exactClinicalNotePreviewProvider) == clinicalPreview &&
             nowAuth is SignedIn &&
             nowAuth.user.uid == actor &&
             nowMember != null &&
@@ -174,10 +181,11 @@ class _CloudPatientProfileState extends ConsumerState<CloudPatientProfile> {
         return ActiveCachedPatientPane(
           key: ValueKey((actor, tenant, epoch, membership.permissionEpoch,
               db, clinicId, patientId, generation, financeAllowed,
-              !membership.isClinicScoped)),
+              !membership.isClinicScoped, clinicalAllowed)),
           reader: reader,
           initialSection: _committedSection,
           commitBanner: _commitBanner,
+          showClinicalNotes: clinicalAllowed,
           allowScopedAppend: membership.isOwner &&
               transport is PatientAppointmentPreflightTransport,
         );
@@ -210,6 +218,14 @@ class _CloudPatientProfileState extends ConsumerState<CloudPatientProfile> {
       financeAllowed: financeAllowed,
       isScopeCurrent: () => isCurrent(requireTransport: true),
       allowColdReview: canFirstCommit,
+      showClinicalNotes: clinicalAllowed,
+      onClinicalNoteCommitted: clinicalAllowed ? (result) {
+        if (!mounted || !isCurrent()) return;
+        setState(() {
+          _committedSection = null;
+          _commitBanner = 'clinical-note';
+        });
+      } : null,
       onXrayCommitted: canFirstCommit && !membership.isClinicScoped ? (result) {
         if (!mounted || !isCurrent()) return;
         setState(() {
@@ -264,6 +280,8 @@ class PatientExactReadOnlyPane extends StatefulWidget {
     this.onAppointmentNoteCommitted,
     this.onReviewCommitted,
     this.onXrayCommitted,
+    this.showClinicalNotes = false,
+    this.onClinicalNoteCommitted,
   });
   final PatientExactSummaryTransport summaryTransport;
   final PatientVisitViewTransport visitsTransport;
@@ -280,6 +298,8 @@ class PatientExactReadOnlyPane extends StatefulWidget {
   final void Function(ColdAppointmentNoteCommit)? onAppointmentNoteCommitted;
   final void Function(ColdReviewCommit)? onReviewCommitted;
   final void Function(ColdExactXrayCommit)? onXrayCommitted;
+  final bool showClinicalNotes;
+  final void Function(ExactClinicalNoteCommit)? onClinicalNoteCommitted;
 
   @override
   State<PatientExactReadOnlyPane> createState() => _PatientExactReadOnlyPaneState();
@@ -342,7 +362,7 @@ class _PatientExactReadOnlyPaneState extends State<PatientExactReadOnlyPane> {
     _visits?.close();
     _visits = null;
     setState(() => _openSection = section);
-    if (section == 'summary') return;
+    if (section == 'summary' || section == 'clinical-notes') return;
     final PatientVisitViewTransport transport;
     if (section == 'records') {
       transport = widget.visitsTransport;
@@ -527,6 +547,11 @@ class _PatientExactReadOnlyPaneState extends State<PatientExactReadOnlyPane> {
                 children: [
                   ChoiceChip(label: const Text('الملخص'), selected: _openSection == 'summary',
                       onSelected: (_) => _section('summary')),
+                  if (widget.showClinicalNotes && widget.onClinicalNoteCommitted != null)
+                    ChoiceChip(key: const Key('pp-cloud-open-clinical-notes'),
+                        label: const Text('ملاحظات سريرية'),
+                        selected: _openSection == 'clinical-notes',
+                        onSelected: (_) => _section('clinical-notes')),
                   ChoiceChip(key: const Key('pp-cloud-open-visits'), label: const Text('السجلات'),
                       selected: _openSection == 'records', onSelected: (_) => _section('records')),
                   if (widget.sectionsTransport != null) ...[
@@ -576,7 +601,11 @@ class _PatientExactReadOnlyPaneState extends State<PatientExactReadOnlyPane> {
                     clinicId: widget.clinicId, isScopeCurrent: () => _valid,
                     onCommitted: widget.onXrayCommitted!,
                   ),
-                ..._visitBody(summary),
+                if (_openSection == 'clinical-notes' && widget.onClinicalNoteCommitted != null)
+                  ExactClinicalNotesPane(actorId:widget.actorId,patientId:widget.patientId,
+                    clinicId:widget.clinicId,isScopeCurrent:()=>_valid,
+                    onCommitted:widget.onClinicalNoteCommitted!)
+                else ..._visitBody(summary),
               ] else _summaryBody(summary),
               const SizedBox(height: 16),
               const Text('تعديل هذا الملف والطباعة الكاملة غير متاحين في العرض المؤقت حتى يكتمل مسار تحديث آمن للملف.',
