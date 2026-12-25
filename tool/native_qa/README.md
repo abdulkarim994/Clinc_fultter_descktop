@@ -122,3 +122,9 @@ GPU backend instead of deprecated `swiftshader_indirect`, rejects early
 process exits, limits boot to 300 seconds, and prints emulator stderr on
 failure. It does not retry automatically or disable CPU acceleration.
 Official options: https://developer.android.com/studio/run/emulator-acceleration
+
+Ubuntu CI also installs the distribution's signed runtime libraries for
+PulseAudio, ALSA, graphics and XCB because the hosted runner is missing
+`libpulse.so.0` even when emulator audio is disabled. It prints targeted
+`ldd` diagnostics before starting the official SDK emulator; no extra package
+repositories or third-party installer scripts are used.

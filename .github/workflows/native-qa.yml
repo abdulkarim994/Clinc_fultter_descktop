@@ -78,6 +78,18 @@ jobs:
           flutter --version
           flutter config --android-sdk "$ANDROID_HOME"
           flutter pub get
+      - name: Install Ubuntu emulator runtime libraries
+        shell: bash
+        run: |
+          # The current hosted Ubuntu image omits libpulse.so.0, even with
+          # -no-audio. Use only the distro's official signed packages. Also
+          # install the standard headless GL/XCB/ALSA/Vulkan runtime libraries
+          # used by the emulator and its bundled Qt software renderer.
+          sudo apt-get -o Acquire::Retries=3 update
+          sudo env DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 install -y --no-install-recommends \
+            libpulse0 libasound2t64 libgl1 libegl1 libgbm1 libvulkan1 \
+            libxcb-cursor0 libxkbcommon-x11-0 libnss3
+          ldconfig -p | grep -F 'libpulse.so.0'
       - name: Start fresh Android emulator
         shell: bash
         run: |
@@ -89,6 +101,17 @@ jobs:
           test -x "$ANDROID_HOME/platform-tools/adb"
           test -x "$ANDROID_HOME/emulator/emulator"
           "$ANDROID_HOME/platform-tools/adb" version
+          # Inspect the official SDK binaries before launch. Bundled Qt/GLES
+          # paths mirror the SDK layout for useful loader diagnostics; the
+          # actual emulator launcher still owns its real library search path.
+          emu_dir="$ANDROID_HOME/emulator"
+          for binary in "$emu_dir/emulator" "$emu_dir/qemu/linux-x86_64/qemu-system-x86_64"; do
+            if [[ -x "$binary" ]]; then
+              echo "Runtime link check: $(basename "$binary")"
+              env LD_LIBRARY_PATH="$emu_dir/lib64:$emu_dir/lib64/qt/lib:$emu_dir/lib64/gles_swiftshader:$emu_dir/lib64/vulkan" \
+                ldd "$binary" | grep -E 'not found|libpulse' || true
+            fi
+          done
           echo no | "$ANDROID_CMDLINE_TOOLS/avdmanager" create avd --force --name clinic_qa --package "system-images;android-35;google_apis;x86_64" --device pixel_2
           bash tool/native_qa/start_android_emulator.sh
       - name: Run Android device-hosted integration tests

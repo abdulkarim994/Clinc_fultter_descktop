@@ -71,8 +71,17 @@ void main() {
     });
     final oldCursor = getMetaValue(qa.db, scope.cursorKey);
     expect(oldCursor, '100');
+    // Field-merge materialization records a recoverability witness even
+    // when there was no competing local edit. These are not conflicts and
+    // must remain preserved; only the proven cache rows are removable.
+    final witnesses = qa.db.query('SELECT id,local_json FROM conflict_log ORDER BY id');
+    expect(witnesses, hasLength(2));
+    expect(witnesses.map((row) => row['local_json']), everyElement('null'));
     final result = await evict();
-    expect(result, (status: SyntheticEvictionStatus.evicted, removed: 2));
+    expect(result, (status: SyntheticEvictionStatus.evicted, removed: 2),
+        reason: qa.lastBlocker);
+    expect(qa.db.query('SELECT id,local_json FROM conflict_log ORDER BY id'),
+        witnesses);
     expect(qa.server.proofCalls, 1);
     expect(qa.server.mutationCalls, 0);
     expect(qa.server.source, hasLength(2));
@@ -108,9 +117,29 @@ void main() {
     expect(qa.server.mutationCalls, 0);
   });
 
+  test('a stale initial import witness cannot authorize eviction', () async {
+    qa.db.execute("UPDATE conflict_log SET remote_json = "
+        "json_set(remote_json, '\$.server_seq', 999) WHERE entity_id = ?",
+        ['hydrated-1']);
+    expect((await evict()).status, SyntheticEvictionStatus.blocked);
+    expect(qa.lastBlocker, 'actual_or_unknown_conflict');
+    expect(qa.server.proofCalls, 0);
+    retained();
+  });
+
+  test('a competing local value is a real conflict even with exact remote revision', () async {
+    qa.db.execute('UPDATE conflict_log SET local_json = ? WHERE entity_id = ?',
+        ['{"service":"competing synthetic edit"}', 'hydrated-1']);
+    expect((await evict()).status, SyntheticEvictionStatus.blocked);
+    expect(qa.lastBlocker, 'actual_or_unknown_conflict');
+    expect(qa.server.proofCalls, 0);
+    retained();
+  });
+
   test('failure after first physical delete rolls back source, cursor and provenance', () async {
     final result = await evict(failAfterFirst: () => throw StateError('injected failure'));
-    expect(result, (status: SyntheticEvictionStatus.rolledBack, removed: 0));
+    expect(result, (status: SyntheticEvictionStatus.rolledBack, removed: 0),
+        reason: qa.lastBlocker);
     retained();
     expect(getMetaValue(qa.db, scope.cursorKey), '100');
     expect(qa.db.query('SELECT row_id FROM active_patient_cache_provenance'),

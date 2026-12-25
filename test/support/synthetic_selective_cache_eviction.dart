@@ -103,6 +103,12 @@ class SyntheticScopedEviction {
   final Set<String> _hydrating = {};
   final Set<String> _drained = {};
   bool _evicting = false;
+  String? lastBlocker;
+
+  _Captured? _block(String reason) {
+    lastBlocker = reason;
+    return null;
+  }
 
   void close() {
     context.invalidate();
@@ -158,34 +164,49 @@ class SyntheticScopedEviction {
     Set<CacheProtection>? Function() runtimeProtections,
   ) {
     if (!_current(scope) || !online || !idle ||
-        _hydrating.isNotEmpty || !_drained.contains(scope.cursorKey)) return null;
+        _hydrating.isNotEmpty || !_drained.contains(scope.cursorKey)) {
+      return _block('scope_or_window_not_drained');
+    }
     // Unknown runtime visibility/lock state is not permission to delete.
     final runtime = runtimeProtections();
-    if (runtime == null || runtime.isNotEmpty) return null;
+    if (runtime == null || runtime.isNotEmpty) {
+      return _block('runtime_protected_or_unknown');
+    }
     final cursor = int.tryParse('${db.queryFirst(
       'SELECT value FROM sync_meta WHERE key = ?', [scope.cursorKey])?['value'] ?? ''}');
     if (cursor == null || cursor <= 0 || cursor != server.safe ||
-        _exists('SELECT 1 FROM sync_meta WHERE key = ?', [scope.resumeKey])) return null;
+        _exists('SELECT 1 FROM sync_meta WHERE key = ?', [scope.resumeKey])) {
+      return _block('cursor_not_pinned_and_drained');
+    }
     // This test-only DB must never carry whole-account/legacy coverage,
     // range hydration, archive state, or unknown cursor/repair metadata.
     if (_exists("""SELECT 1 FROM sync_meta
       WHERE key NOT LIKE 'sync.sparse.v1.%'
         AND key NOT LIKE 'sync.sparse.v2.control.%'
-        AND key NOT LIKE 'shadow:%' LIMIT 1""")) return null;
+        AND key NOT LIKE 'shadow:%' LIMIT 1""")) {
+      return _block('global_or_unknown_sync_metadata');
+    }
     if (_exists("""SELECT 1 FROM metadata WHERE key LIKE 'sync.%'
       OR key LIKE 'range.%' OR key LIKE 'window.%'
-      OR key LIKE 'clinical.evicted.%' LIMIT 1""")) return null;
+      OR key LIKE 'clinical.evicted.%' LIMIT 1""")) {
+      return _block('global_or_legacy_metadata');
+    }
     // In this deliberately isolated fixture any pending change or unresolved
     // dependency anywhere protects the candidate, including unknown ownership.
     if (_exists("SELECT 1 FROM sync_queue WHERE IFNULL(status,'pending') <> 'done' LIMIT 1") ||
         _exists('SELECT 1 FROM pending_uploads LIMIT 1') ||
-        _exists('SELECT 1 FROM conflict_log LIMIT 1') ||
-        _exists('SELECT 1 FROM audit_events WHERE pushed <> 1 LIMIT 1')) return null;
+        _exists('SELECT 1 FROM audit_events WHERE pushed <> 1 LIMIT 1')) {
+      return _block('pending_queue_upload_or_audit');
+    }
     for (final table in syncEntities) {
-      if (_exists('SELECT 1 FROM $table WHERE IFNULL(_dirty,1) <> 0 LIMIT 1')) return null;
+      if (_exists('SELECT 1 FROM $table WHERE IFNULL(_dirty,1) <> 0 LIMIT 1')) {
+        return _block('dirty_or_unknown_row');
+      }
     }
     for (final untracked in ['debts', 'xrays', 'queue_patients']) {
-      if (_exists('SELECT 1 FROM $untracked LIMIT 1')) return null;
+      if (_exists('SELECT 1 FROM $untracked LIMIT 1')) {
+        return _block('untracked_dependency');
+      }
     }
     final clinic = scope.clinicId!;
     final patient = scope.patientId!;
@@ -199,15 +220,21 @@ class SyntheticScopedEviction {
         registry['name'] is! String || (registry['name'] as String).trim().isEmpty ||
         registry['name'] == patient ||
         registry['server_seq'] is! int || (registry['server_seq'] as int) <= 0 ||
-        registry['_hlc'] is! String || (registry['_hlc'] as String).isEmpty) return null;
+        registry['_hlc'] is! String || (registry['_hlc'] as String).isEmpty) {
+      return _block('registry_revision_or_scope');
+    }
     final name = registry['name'] as String;
     // Do not infer aliases. Possible shared/name-only associations block.
     if (_exists('SELECT 1 FROM patients WHERE name = ? AND id <> ? LIMIT 1',
-        [name, patient])) return null;
+        [name, patient])) {
+      return _block('registry_alias');
+    }
 
     final marker = ActivePatientCache(db).activity(clinicId: clinic, patientId: patient);
     final mutationMs = marker?['last_mutation_ms'];
-    if (mutationMs is! int || mutationMs <= 0) return null;
+    if (mutationMs is! int || mutationMs <= 0) {
+      return _block('unknown_mutation');
+    }
     final rows = <CacheRowRevision>[];
     for (final table in sparseProvenanceEntities) {
       final financial = table == 'records'
@@ -228,14 +255,18 @@ class SyntheticScopedEviction {
             row['_deleted'] != 0 || row['money_link'] != 0 ||
             row['server_seq'] is! int || (row['server_seq'] as int) <= 0 ||
             row['_hlc'] is! String || (row['_hlc'] as String).isEmpty ||
-            row['id'] is! String || (row['id'] as String).isEmpty) return null;
+            row['id'] is! String || (row['id'] as String).isEmpty) {
+          return _block('child_scope_revision_or_financial_link');
+        }
         // Synthetic closed payload contract. Any unfamiliar extra fields
         // could hide links/attachments and prevent eviction.
         if (row['data'] != null) {
           final data = jsonDecode(row['data'] as String);
           if (data is! Map ||
               data.keys.any((key) => key != 'name') ||
-              (data.containsKey('name') && data['name'] != name)) return null;
+              (data.containsKey('name') && data['name'] != name)) {
+            return _block('unknown_payload_fields');
+          }
         }
         final revision = (
           owner: qaEvictionOwner, clinic: clinic, entity: table,
@@ -248,9 +279,13 @@ class SyntheticScopedEviction {
             AND patient_id=? AND generation=? AND server_seq=? AND hlc=?
         ''', [table, revision.id, qaEvictionOwner, clinic, patient,
           scope.generation, revision.serverSeq, revision.hlc]);
-        if (provenance == null) return null;
+        if (provenance == null) {
+          return _block('missing_exact_provenance');
+        }
         rows.add(revision);
-        if (rows.length > selectiveCacheProofMaxRows) return null;
+        if (rows.length > selectiveCacheProofMaxRows) {
+          return _block('inventory_budget');
+        }
       }
     }
     // A stale extra provenance marker is equally unsafe. Compare inventory
@@ -259,7 +294,12 @@ class SyntheticScopedEviction {
       SELECT COUNT(*) AS n FROM active_patient_cache_provenance
       WHERE owner_uid=? AND clinic_id=? AND patient_id=? AND generation=?
     ''', [qaEvictionOwner, clinic, patient, scope.generation])?['n'];
-    if (rows.isEmpty || count != rows.length) return null;
+    if (rows.isEmpty || count != rows.length) {
+      return _block('incomplete_provenance_inventory');
+    }
+    if (!_onlyExactInitialImportWitnesses(rows, scope)) {
+      return _block('actual_or_unknown_conflict');
+    }
     final snapshot = PatientCacheSnapshot(
       owner: qaEvictionOwner, clinic: clinic, patientId: patient,
       accountEpoch: currentAccountEpoch, generation: scope.generation!,
@@ -268,9 +308,61 @@ class SyntheticScopedEviction {
     );
     if (evaluateCacheCandidate(snapshot, owner: qaEvictionOwner,
         clinic: clinic, accountEpoch: currentAccountEpoch, now: now,
-        online: online, idle: idle) != CacheEligibility.candidate) return null;
+        online: online, idle: idle) != CacheEligibility.candidate) {
+      return _block('retention_or_snapshot_protected');
+    }
     return (snapshot: snapshot, cursor: cursor, registrySeq: registry['server_seq'] as int,
       registryHlc: registry['_hlc'] as String);
+  }
+
+  /// Initial inserts in the field merge path also create a conflict_log
+  /// recoverability witness, with no competing local value (JSON null).
+  /// Permit only this exact synthetic import witness matching the candidate
+  /// revision. A genuine, duplicate, stale, SQL-null or unknown conflict is
+  /// still a blocker. These audit rows are retained, never deleted.
+  bool _onlyExactInitialImportWitnesses(
+    List<CacheRowRevision> rows, SparseScope scope,
+  ) {
+    final witnesses = db.query('''
+      SELECT entity,entity_id,local_json,remote_json,resolved_to
+      FROM conflict_log LIMIT ?
+    ''', [selectiveCacheProofMaxRows + 1]);
+    if (witnesses.length > rows.length) {
+      return false;
+    }
+    final expected = <(Object?, Object?), CacheRowRevision>{
+      for (final row in rows) (row.entity, row.id): row,
+    };
+    for (final witness in witnesses) {
+      if (witness['local_json'] != 'null' ||
+          witness['resolved_to'] != 'remote' ||
+          witness['remote_json'] is! String) {
+        return false;
+      }
+      final row = expected.remove((witness['entity'], witness['entity_id']));
+      if (row == null) {
+        return false;
+      }
+      Object? remote;
+      try {
+        remote = jsonDecode(witness['remote_json'] as String);
+      } catch (_) {
+        return false;
+      }
+      if (remote is! Map ||
+          remote['id'] != row.id ||
+          remote['_entity'] != row.entity ||
+          remote['clinic_id'] != scope.clinicId ||
+          remote['patient_id'] != scope.patientId ||
+          remote['_deleted'] != 0 ||
+          remote['server_seq'] != row.serverSeq ||
+          remote['_hlc'] != row.hlc ||
+          (remote['owner_uid'] != null &&
+              remote['owner_uid'] != row.owner)) {
+        return false;
+      }
+    }
+    return true;
   }
 
   /// Physically remove only verified sparse materializations, in a single
@@ -284,6 +376,7 @@ class SyntheticScopedEviction {
     if (_evicting) return (status: SyntheticEvictionStatus.blocked, removed: 0);
     _evicting = true;
     try {
+      lastBlocker = null;
       final before = db.transaction(() => _capture(scope, now, runtimeProtections));
       if (before == null) return (status: SyntheticEvictionStatus.blocked, removed: 0);
       List<CacheRowRevision>? proof;
