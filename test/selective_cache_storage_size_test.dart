@@ -43,10 +43,14 @@ void main() {
     expect(File(reportedPath as String).resolveSymbolicLinksSync() ==
         File(path).resolveSymbolicLinksSync(), isTrue,
         reason: 'SQLCipher main path corroborates storage fixture');
-    // In WAL mode the rollback journal is absent; typed path absence must
-    // measure as zero without trusting a platform-specific error code.
+    // In WAL mode the journal is absent. Dart typeSync alone cannot
+    // distinguish this from inaccessible paths; the native length lookup
+    // must carry the exact supported missing-file error.
     expect(FileSystemEntity.typeSync('$path-journal', followLinks: false),
         FileSystemEntityType.notFound);
+    expect(() => File('$path-journal').lengthSync(),
+        throwsA(isA<FileSystemException>().having(
+            (error) => error.osError?.errorCode, 'missing-file OS code', 2)));
     // SQLCipher's keyed PRAGMA page_size is a codec override: unlike
     // ordinary SQLite, its single cell is decimal TEXT and the column is
     // called cipher_page_size. Do not silently use a default page size.
@@ -149,6 +153,27 @@ void main() {
     journalDirectory.createSync();
     final sample = measureSelectiveCacheStorage(db);
     expect(sample.status, CacheStoragePressureStatus.unknown);
+    expect(sample.unknownReason, CacheStorageUnknownReason.optionalSidecar);
+    expect(sample.database, isNull);
+    expect(sample.mayEvict, isFalse);
+  });
+
+  test('dangling optional sidecar link is unknown, not absence', () {
+    if (Platform.isWindows) return; // Link creation requires extra privileges.
+    final directory = Directory.systemTemp.createTempSync('qa_link_sidecar_');
+    final path = p.join(directory.path, 'synthetic.db');
+    final db = LocalDb.open(path, encryptionKey: 'c' * 64)
+      ..setOwnerUid('synthetic-storage-account');
+    final journalLink = Link('$path-journal');
+    addTearDown(() {
+      if (journalLink.existsSync()) journalLink.deleteSync();
+      db.close();
+      directory.deleteSync(recursive: true);
+    });
+    journalLink.createSync(p.join(directory.path, 'absent-target'));
+    expect(FileSystemEntity.typeSync(journalLink.path, followLinks: false),
+        FileSystemEntityType.link);
+    final sample = measureSelectiveCacheStorage(db);
     expect(sample.unknownReason, CacheStorageUnknownReason.optionalSidecar);
     expect(sample.database, isNull);
     expect(sample.mayEvict, isFalse);

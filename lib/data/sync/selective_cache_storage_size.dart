@@ -226,17 +226,23 @@ int? _fileLength(String path, {bool mustExist = false}) {
     // Do not follow a sidecar symlink, directory, socket or special file.
     if (type == FileSystemEntityType.notFound) {
       if (mustExist) return null;
-      // typeSync reports notFound for BOTH absence and lookup errors. Do
-      // not infer zero from that ambiguous result or platform errno. Ask
-      // the native path resolver for a typed absence. A resolved path means
-      // it changed between probes; a generic/access error stays unknown.
+      // typeSync collapses both missing paths and lookup failures. The
+      // native length probe preserves stat/GetFileAttributes errors. Dart
+      // SDK versions differ in whether that error has a typed exception,
+      // so accept only ENOENT (POSIX) or ERROR_FILE_NOT_FOUND (Windows).
+      // Access denied, invalid path, missing parent (Windows code 3), and
+      // any unsupported platform/error remain unknown. Never follow a
+      // dangling link or accept a path that appears between probes.
       try {
-        File(path).resolveSymbolicLinksSync();
+        File(path).lengthSync();
         return null;
-      } on PathNotFoundException {
-        return 0;
-      } on FileSystemException {
-        return null;
+      } on FileSystemException catch (error) {
+        final supported = Platform.isLinux || Platform.isAndroid ||
+            Platform.isMacOS || Platform.isIOS || Platform.isWindows;
+        if (!supported || error.osError?.errorCode != 2) return null;
+        return FileSystemEntity.typeSync(path, followLinks: false) ==
+                FileSystemEntityType.notFound
+            ? 0 : null;
       }
     }
     if (type != FileSystemEntityType.file) return null;

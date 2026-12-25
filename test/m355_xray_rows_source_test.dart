@@ -29,7 +29,7 @@ import 'package:dental_clinic_flutter/data/repositories/patients_repository.dart
     show patientKeyFor;
 import 'package:dental_clinic_flutter/data/sync/feature_flags.dart' show syncFlags;
 import 'package:dental_clinic_flutter/data/sync/db_sync.dart' show setMetaValue;
-import 'package:dental_clinic_flutter/data/db/local_db.dart' show LocalDb, Row;
+import 'package:dental_clinic_flutter/data/db/local_db.dart' show Row;
 import 'package:dental_clinic_flutter/data/repositories/repositories.dart' show Repositories;
 import 'package:dental_clinic_flutter/features/patients/profile_actions.dart'
     show deletePatientData;
