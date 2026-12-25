@@ -22,7 +22,7 @@ import '../../data/search/patient_search_session.dart';
 import '../../data/sync/feature_flags.dart' show isColdNameSearchEnabled;
 import '../../data/sync/transport.dart';
 import '../staff/staff_clinics.dart' show staffClinicsOf;
-import '../staff/staff_session.dart' show currentStaffProvider;
+import '../staff/staff_session.dart' show currentStaffProvider, staffIsAdmin;
 import 'patient_search_scope.dart';
 
 /// Create in initState (never build), dispose with the owning widget. All
@@ -148,6 +148,13 @@ PatientSearchSession createAppPatientSearchSession(
     remoteRowProjection: (row) {
       final scope = readScope();
       if (scope == null) return null;
+      if (!row.registered) {
+        final staff = ref.read(currentStaffProvider);
+        if (!ref.read(membershipProvider).isOwner ||
+            (staff != null && !staffIsAdmin(staff))) {
+          return null;
+        }
+      }
       return projectPatientSearchRemoteRow(ref.read(reposProvider), scope, row);
     },
     localPageSearch: (query, after, limit) {

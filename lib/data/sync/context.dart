@@ -13,6 +13,7 @@ import 'account_epoch.dart';
 import 'transport.dart';
 
 class SyncContext {
+  bool startupAccessReady = false;
   SyncContext({
     required this.db,
     required this.repos,

@@ -72,6 +72,10 @@ void main() {
   testWidgets('🔴 ضغط مطوّل يحدد صفاً وتحديد متعدد يجمع القيم و40% منه',
       (t) async {
     await mount(t);
+    expect(find.byKey(const Key('st-list')), findsNothing);
+    expect(find.byKey(const Key('st-total')), findsNothing);
+    await t.tap(find.byKey(const Key('st-show')));
+    await t.pumpAndSettle();
     final a = find.byKey(const Key('st-row-st-a'));
     final b = find.byKey(const Key('st-row-st-b'));
     expect(a, findsOneWidget);

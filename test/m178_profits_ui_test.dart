@@ -160,6 +160,9 @@ void main() {
           warnIfMissed: false);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.byKey(const Key('st-show')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
       expect(find.byKey(const Key('st-search')), findsOneWidget);
       expect(find.byKey(const Key('st-range')), findsOneWidget);
       expect(find.byKey(const Key('st-total')), findsOneWidget);
@@ -229,6 +232,9 @@ void main() {
           warnIfMissed: false);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.byKey(const Key('st-show')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
     }
 
     testWidgets('الأعمدة الستة بترتيب المالك (التاريخ أولاً)',

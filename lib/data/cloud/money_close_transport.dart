@@ -45,6 +45,17 @@ class ClosedMonthRow {
         : num.tryParse('${j['doctor_pct']}'),
     closedAt: j['closed_at'] == null ? null : DateTime.tryParse('${j['closed_at']}'),
   );
+  Map<String, Object?> toJson() => {
+    'month': month,
+    'clinic_key': clinicKey,
+    'source': source,
+    'revision': revision,
+    'pending_reclose': pendingReclose,
+    'fields': fields,
+    'doctor_pct': doctorPct,
+    'closed_at': closedAt?.toIso8601String(),
+  };
+
   final String month;
   final String clinicKey;
   final String source; // closed | live | unclosed | empty
@@ -147,6 +158,18 @@ class MoneyCloseTransport {
     await _rpc('get_money_year', {'p_year': year}),
     ClosedMonthRow.fromJson,
   );
+
+  Future<Map<String,int>> versions(List<String> months) async {
+    final data = await _rpc('clinic_period_versions', {'p_months': months});
+    final result = {
+      for (final row in data as List)
+        row['period'] as String: row['version_no'] as int,
+    };
+    if (result.length != months.length || !months.every(result.containsKey)) {
+      throw const FormatException('Invalid period versions');
+    }
+    return result;
+  }
 
   Future<Object?> treasury(String month) =>
       _rpc('treasury_month_summary', {'p_month': month});

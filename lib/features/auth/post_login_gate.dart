@@ -55,7 +55,7 @@ import '../../core/locked_services.dart'
         kVariablePriceLabel,
         kVariablePriceServices,
         kZeroPriceLabel;
-import 'boot_spinner.dart' show BootPhase, BootSpinner, bootPhaseFraction;
+import 'boot_spinner.dart' show BootPhase, BootSpinner;
 import 'license_service.dart'
     show
         LicenseGateResult,
@@ -91,8 +91,6 @@ import '../../data/sync/transport.dart' show NotificationsTransport;
 import '../../core/theme/app_theme.dart' show BrandColors;
 
 // ثوابت توقيت الترحيب — حرفياً من الأصل (تنسيق الحركة فقط؛ التحميل حقيقي).
-const _fadeInDelay = Duration(milliseconds: 300); // FADE_IN_DELAY_MS
-const _fadeOut = Duration(milliseconds: 500); // FADE_OUT_MS
 
 // ── لوحة الهوية (main.css :root) ────────────────────────────────────────────
 // م476 — ثوابت الهوية صارت متكيّفة: الأصل الفاتح محفوظ في *Light،
@@ -123,11 +121,14 @@ class _StartupAttempt {
   final int epoch;
   _StartupLoad? load;
   Future<bool>? versionDecision;
+  final licenseChecks = <Future<LicenseSnapshot>>{};
   bool enteredShell = false;
 }
 
 class _StartupLoad {
   final ready = Completer<bool>();
+  final accessReady = Completer<bool>();
+  bool coreConfirmed = false;
   late final Future<CycleResult> work;
   void Function()? detach;
   Timer? deadline;
@@ -139,7 +140,11 @@ class _StartupLoad {
     final remove = detach;
     detach = null;
     if (remove != null) scheduleMicrotask(remove);
-    if (!ready.isCompleted) ready.complete(value);
+    if (!ready.isCompleted) {
+      coreConfirmed = value;
+      ready.complete(value);
+    }
+    if (!accessReady.isCompleted) accessReady.complete(value);
   }
 }
 
@@ -174,7 +179,6 @@ class PostLoginGate extends ConsumerStatefulWidget {
 class _PostLoginGateState extends ConsumerState<PostLoginGate>
     with WidgetsBindingObserver {
   _GateState _state = _GateState.loading;
-  bool _welcomeOut = false;
   int _welcomeRevision = 0;
   _StartupAttempt? _startup;
   // إعدادات وصلت أثناء الاستعادة ليست دليلاً محلياً سابقاً عند إعادة المحاولة.
@@ -221,6 +225,8 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
         load.finish(false);
       } else if (status.boot?.coreReady == true) {
         load.finish(true);
+      } else if (engine.ctx.startupAccessReady && !load.accessReady.isCompleted) {
+        load.accessReady.complete(true);
       }
     }
     // الاشتراك يسبق بدء العمل أو الانضمام إليه؛ لا نقرأ تقدماً مخبأً قديماً.
@@ -240,7 +246,7 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
     return load;
   }
 
-  /// م472-إقلاع — آخرُ مرحلةٍ **تحقّقت فعلاً** (تُغذّي النسبةَ في الدائرة)،
+  /// م472-إقلاع — آخرُ مرحلةٍ **تحقّقت فعلاً**،
   /// وعددُ السجلات المُدمَجة المقيس (يُعرض تحت الدائرة أثناء التحميل).
   BootPhase _bootPhase = BootPhase.start;
   int _bootRows = 0;
@@ -251,10 +257,7 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
   // عند أول عبورٍ لحالة `done` في عمر هذه البوابة (لا تتكرر مع إعادة البناء).
   bool _notifShown = false;
   bool _fileCodeSweepQueued = false;
-  // ظهور الأسطر الأربعة المتدرّج (wm-line 1..4).
-  final List<bool> _lineIn = [false, false, false, false];
   String _centerName = '';
-  String _greetName = ''; // م88 — اسم Google لسطر الترحيب.
   String _formError = '';
   bool _saving = false;
 
@@ -395,7 +398,9 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
         !_isCurrent(attempt) || !live.contains(_state)) {
       return;
     }
-    final snap = await ref.read(licenseServiceProvider).evaluate();
+    final check = ref.read(licenseServiceProvider).evaluate();
+    attempt.licenseChecks.add(check);
+    final snap = await check.whenComplete(() => attempt.licenseChecks.remove(check));
     if (!_isCurrent(attempt) ||
         _state == _GateState.mustUpdate) {
       return;
@@ -788,11 +793,11 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
       // (انظر `_startAccountProbe`)؛ وإن غاب نطلبه الآن. ونتيجةُ null تعني
       // فشلاً ⇒ نُعالجها كما نُعالج الاستثناء أدناه (بلا إعادة نداء).
       if (probe != null) {
-        final pre = await probe;
+        final pre = await probe.timeout(const Duration(seconds: 12));
         if (pre == null) throw StateError('account-probe-failed');
         res = pre;
       } else {
-        res = await probe0.accountConfigProbe();
+        res = await probe0.accountConfigProbe().timeout(const Duration(seconds: 12));
       }
     } catch (_) {
       // تعذّر السؤال (أوفلاين/خادمٌ أقدم/خطأ). قد يكون الحساب مهيَّأً
@@ -904,12 +909,14 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
       // إعدادٍ بحالٍ — حسابُه موجودٌ ومعروفٌ اسمُه وعددُ عياداته.
       setState(() {
         _state = _GateState.verifying;
-        _verifyError = 'حسابك موجود وإعداداته لم تُكتمل تحميلاً بعد.';
+        _verifyError = r.db.cfgStamp != prevStamp
+            ? 'تعذّر التحقق من اكتمال الإعدادات.'
+            : 'تعذّر تحميل إعدادات الحساب. تحقق من الاتصال ثم أعد المحاولة.';
       });
       return false;
     } finally {
       final load = attempt.load;
-      if (_isCurrent(attempt) && _state == _GateState.clinicsPick &&
+      if (_isCurrent(attempt) && (_state == _GateState.clinicsPick || attempt.enteredShell) &&
           load != null && !load.ready.isCompleted) {
         // يبقى شاهد النواة حياً خلف المنتقي، لكن بمهلة الاستعادة نفسها.
         load.deadline = timeout;
@@ -1077,7 +1084,7 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
 
   Future<bool> _checkLicense() async {
     if (!mounted) return false;
-    setState(() => _state = _GateState.loading);
+    if (_state != _GateState.verifying) setState(() => _state = _GateState.loading);
     final attempt = _startup;
     final snap = await ref.read(licenseServiceProvider).evaluate();
     if (!mounted || (attempt != null && !_isCurrent(attempt))) return false;
@@ -1423,42 +1430,53 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
     final load = _startStartupLoad(attempt);
     setState(() {
       _centerName = ref.read(centerNameProvider);
-      // م88 — اسم حساب Google (إن وُجد) لترحيبٍ شخصيّ: «أهلاً بك مجدداً، د. أحمد».
-      final a = ref.read(authProvider);
-      _greetName = a is SignedIn ? (a.user.displayName ?? '') : '';
       _state = _GateState.welcome;
-      _welcomeOut = false;
-      for (var i = 0; i < 4; i++) {
-        _lineIn[i] = false;
-      }
     });
-    await Future<void>.delayed(_fadeInDelay);
-    if (!currentWelcome()) return;
-    // تدرّج ظهور الأسطر — transition-delay: 0/140/300/460ms.
-    const delays = [0, 140, 300, 460];
-    for (var i = 0; i < 4; i++) {
-      Future<void>.delayed(Duration(milliseconds: delays[i]), () {
-        if (currentWelcome()) {
-          setState(() => _lineIn[i] = true);
-        }
-      });
+    // The membership gate and lock screen still wrap the shell. Keep
+    // unsynchronised clinical writes fenced until this engine proves readiness.
+    if (!localReady && ref.read(membershipProvider).membership == null &&
+        ref.read(membershipTransportProvider) != null) {
+      await ref.read(membershipProvider.notifier).renewIfDue()
+          .timeout(const Duration(seconds: 8),onTimeout:()=>false);
+      if (!currentWelcome()) return;
     }
-    if (!localReady && !await load.ready.future) {
-      if (currentWelcome()) {
+    final access = ref.read(membershipProvider);
+    final canBrowse = access.membership?.active == true &&
+        !access.locked && !access.permissionLeaseExpired &&
+        attempt.db.getOwnerUid() == attempt.uid &&
+        isSetupComplete(attempt.db, attempt.uid, _configFresh());
+    if (!localReady) {
+      final decision = canBrowse ? load.accessReady : load.ready;
+      final ready = await decision.future.timeout(
+        const Duration(seconds: 30), onTimeout: () => false);
+      if (!currentWelcome()) return;
+      if (!ready) {
         setState(() {
           _state = _GateState.verifying;
-          _verifyError = 'حسابك موجود وإعداداته لم تُكتمل تحميلاً بعد.';
+          _verifyError = 'وصلت الإعدادات وتعذّر تأكيد جاهزية بيانات الحساب. تحقق من الاتصال ثم أعد المحاولة.';
         });
+        return;
       }
-      return;
     }
-    if (!currentWelcome()) return;
-    if (!localReady) _promoteLocalSetupEvidence(attempt);
-    if (!_checkClinicsWithinPlan()) return;
-    setState(() => _welcomeOut = true);
-    await Future<void>.delayed(_fadeOut);
+    // An earlier clinic-plan approval cannot outrun a later pending denial.
+    while (currentWelcome() && attempt.licenseChecks.isNotEmpty) {
+      await Future.wait(attempt.licenseChecks.toList());
+      await Future<void>.microtask(() {});
+    }
     if (!currentWelcome() || !_checkClinicsWithinPlan()) return;
-    load.finish(false);
+    if (!localReady && canBrowse && !load.coreConfirmed) {
+      ref.read(initialDataPendingProvider.notifier).state = true;
+      unawaited(load.ready.future.then((ready) {
+        if (ready && _isCurrent(attempt)) {
+          ref.read(initialDataPendingProvider.notifier).state = false;
+          _sweepFileCodes();
+        }
+      }));
+    }
+    if ((hasLockVerifier(attempt.db) || biometricEnabled(attempt.db)) &&
+        lockOnStartEnabled(attempt.db) && !ref.read(authProvider.notifier).justLoggedIn) {
+      ref.read(lockedProvider.notifier).state = true;
+    }
     _goHome();
   }
 
@@ -1484,7 +1502,7 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
     if (!_fileCodeSweepQueued) {
       _fileCodeSweepQueued = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _sweepFileCodes();
+        if (mounted && !ref.read(initialDataPendingProvider)) _sweepFileCodes();
       });
     }
     // م96 — أُزيل اقتراحُ «رمز قفل التطبيق» عند أول دخول (قرار المالك):
@@ -2523,7 +2541,11 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
                     'يرجى الانتظار قليلاً...',
                     sub: 'يتم تجهيز حسابك لأول مرة.',
                   ),
-                  _ => _spinnerCard('يرجى الانتظار قليلاً...'),
+                  _ => _spinnerCard(switch (_bootPhase) {
+                    BootPhase.start => 'جارٍ التحقق من إصدار التطبيق',
+                    BootPhase.version => 'جارٍ التحقق من الاشتراك',
+                    _ => 'جارٍ تجهيز العيادات',
+                  }),
                 },
               ),
             ),
@@ -2572,14 +2594,13 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
   );
 
   // ── .pg-spinner: حلقة 44px بسماكة 3 — مسار ذهبي 22% ورأس ذهبي ─────────────
-  // م472-إقلاع — صارت **محدَّدةً بمرحلة الإقلاع الحقيقية** (ونسبةً في وسطها)،
   // وفي `RepaintBoundary` فلا يُعاد رسمُ نقش الذهب مع كلّ إطارٍ من دورانها.
   Widget _pgSpinner() {
     final gold = GlassColors.active(context)
         ? GlassColors.of(context).gold
         : _gold;
     return BootSpinner(
-      value: bootPhaseFraction(_bootPhase),
+      // The server reports page counts without an overall row count.
       color: gold,
       backgroundColor: gold.withValues(alpha: .22),
     );
@@ -3199,9 +3220,9 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
     try {
       // المهلة لا تلغي الطلب الأصلي؛ التقاعد يسبق انتظار إيقاف المحرك.
       oldContext.invalidate();
-      await oldEngine.stopEngine();
-      if (!unchangedAccount()) return;
       try {
+        await oldEngine.stopEngine().timeout(const Duration(seconds: 10));
+        if (!unchangedAccount()) return;
         resetSyncReadPositions(r.db);
       } finally {
         // حتى عند فشل المعاملة لا نعيد استعمال السياق المتقاعد أو جاهزيته.
@@ -3226,23 +3247,11 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
   }
 
   /// سطرُ التشخيص — حقائقُ لا تخميناتٌ، ولا اسمَ مريضٍ فيه ولا سرّ.
-  String _verifyDiagnostics() {
-    final r = _r;
-    final cfg = _configFresh();
-    final clinics = (cfg['clinics'] as List? ?? const []).length;
-    final center = '${cfg['centerName'] ?? ''}'.trim();
-    final step = setupStepOf(cfg);
-    return 'الحالة: إعدادات ${cfg.isEmpty ? 'لم تصل' : 'وصلت'}'
-        ' · مركز ${center.isEmpty ? '—' : '✓'}'
-        ' · عيادات $clinics'
-        ' · علم ${isSetupFlagSet(r.db, r.uid) ? '✓' : '—'}'
-        ' · خطوة $step';
-  }
-
   Widget _verifyCard() {
     final known = _verifyCenter.trim().isNotEmpty;
     final retrying = _verifyError.isEmpty;
     return _glass(
+      padding: const EdgeInsets.symmetric(vertical: 24, horizontal: 22),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -3253,20 +3262,22 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
               Icons.cloud_off_rounded,
               size: 40,
               color: (GlassColors.active(context)
-                  ? GlassColors.of(context).goldLight
-                  : _goldL),
+                  ? GlassColors.of(context).brandText
+                  : _ink),
             ),
           const SizedBox(height: 18),
           Text(
-            known ? 'جارٍ تحميل إعدادات حسابك' : 'جارٍ التحقق من حسابك',
+            !retrying ? 'تعذّر إكمال الدخول' : _repairing
+                ? 'جارٍ استعادة بيانات الحساب'
+                : known ? 'جارٍ تحميل إعدادات حسابك' : 'جارٍ التحقق من حسابك',
             key: const Key('gate-verify-title'),
             textAlign: TextAlign.center,
             style: TextStyle(
               fontSize: 14,
               fontWeight: FontWeight.bold,
               color: (GlassColors.active(context)
-                  ? GlassColors.of(context).goldLight
-                  : _goldL),
+                  ? GlassColors.of(context).brandText
+                  : _ink),
             ),
           ),
           if (known) ...[
@@ -3281,11 +3292,7 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
           ],
           const SizedBox(height: 8),
           Text(
-            _verifyError.isNotEmpty
-                ? '$_verifyError لن نطلب منك إعداد الحساب من جديد — '
-                      'إعداداتك محفوظة على الخادم وتصل عند أول اتصالٍ ناجح.'
-                : 'حسابك مُهيَّأ مسبقاً، ونحضر إعداداته الآن. '
-                      'لن يُطلب منك إدخالها من جديد.',
+            retrying ? 'يمكنك متابعة العمل فور التحقق من صلاحياتك.' : _verifyError,
             key: const Key('gate-verify-msg'),
             textAlign: TextAlign.center,
             style: TextStyle(
@@ -3380,18 +3387,10 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
               ),
             ),
             const SizedBox(height: 10),
-            SelectableText(
-              _verifyDiagnostics(),
-              key: const Key('gate-verify-diag'),
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                fontSize: 10.5,
-                color:
-                    (GlassColors.active(context)
-                            ? GlassColors.of(context).ink
-                            : _ink)
-                        .withValues(alpha: .55),
-              ),
+            TextButton(
+              key: const Key('gate-back-to-login'),
+              onPressed: _repairing ? null : _logoutFromActivation,
+              child: const Text('العودة إلى تسجيل الدخول'),
             ),
           ],
         ],
@@ -3412,8 +3411,8 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
             fontSize: 14,
             fontWeight: FontWeight.bold,
             color: (GlassColors.active(context)
-                ? GlassColors.of(context).goldLight
-                : _goldL),
+                ? GlassColors.of(context).brandText
+                : _ink),
           ),
         ),
         if (sub != null) ...[
@@ -3452,96 +3451,17 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
     ),
   );
 
-  // ── سطر ترحيب متدرّج (wm-line): تلاشٍ + انزلاق 12px بمنحنى الأصل ──────────
-  Widget _wmLine(int i, Widget child, {double targetOpacity = 1}) {
-    const curve = Cubic(0.22, 1, 0.36, 1);
-    const dur = Duration(milliseconds: 600);
-    return AnimatedSlide(
-      offset: _lineIn[i] ? Offset.zero : const Offset(0, 0.18),
-      duration: dur,
-      curve: curve,
-      child: AnimatedOpacity(
-        opacity: _lineIn[i] ? targetOpacity : 0,
-        duration: dur,
-        curve: curve,
-        child: child,
-      ),
-    );
-  }
-
-  // ── شاشة الترحيب (wm-card): 4 أسطر متدرجة + خروج بتلاشٍ وانزياح ───────────
-  Widget _welcomeCard() => AnimatedScale(
-    scale: _welcomeOut ? 0.99 : 1,
-    duration: _fadeOut,
-    child: AnimatedSlide(
-      offset: _welcomeOut ? const Offset(0, -0.01) : Offset.zero,
-      duration: _fadeOut,
-      child: AnimatedOpacity(
-        opacity: _welcomeOut ? 0 : 1,
-        duration: _fadeOut,
-        child: _glass(
-          padding: const EdgeInsets.fromLTRB(28, 48, 28, 48),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              _wmLine(
-                0,
-                Text(
-                  _greetName.isEmpty
-                      ? 'أهلاً بك مجدداً'
-                      : 'أهلاً بك مجدداً، $_greetName',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    fontSize: 14,
-                    color:
-                        (GlassColors.active(context)
-                                ? GlassColors.of(context).goldLight
-                                : _goldL)
-                            .withValues(alpha: .9),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 12),
-              _wmLine(
-                1,
-                Text(
-                  _centerName,
-                  key: const Key('gate-welcome-name'),
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    fontSize: 24,
-                    height: 1.25,
-                    fontWeight: FontWeight.w900,
-                    color: (GlassColors.active(context)
-                        ? GlassColors.of(context).goldLight
-                        : _goldL),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 16),
-              _wmLine(
-                2,
-                Text(
-                  'يتم الآن تجهيز الإعدادات والبيانات...',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    fontSize: 12,
-                    color:
-                        (GlassColors.active(context)
-                                ? GlassColors.of(context).ink
-                                : _ink)
-                            .withValues(alpha: .7),
-                  ),
-                ),
-                targetOpacity: 0.7,
-              ),
-              const SizedBox(height: 20),
-              _wmLine(3, _pgSpinner()),
-            ],
-          ),
-        ),
-      ),
-    ),
+  Widget _welcomeCard() => _glass(
+    child: Column(mainAxisSize: MainAxisSize.min, children: [
+      Icon(Icons.local_hospital_outlined, color: BrandColors.brandIcon, size: 38),
+      const SizedBox(height: 14),
+      Text(_centerName, key: const Key('gate-welcome-name'),
+          textAlign: TextAlign.center, style: Theme.of(context).textTheme.titleLarge),
+      const SizedBox(height: 12),
+      const Text('جارٍ تجهيز بيانات الحساب', textAlign: TextAlign.center),
+      const SizedBox(height: 16),
+      _pgSpinner(),
+    ]),
   );
 
   // ── .sec-h: شريط ذهبي يمين 3px + نص أخضر داكن عريض ────────────────────────

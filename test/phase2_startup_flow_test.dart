@@ -108,6 +108,7 @@ class _Server extends FakeSyncServer
         };
   }
 
+  Completer<void>? clinical;
   List<PullRow> settings() => [
     for (final (i, id, value) in <(int, String, Object)>[
       (1, 'cfg:s:centerName', 'Restored'),
@@ -138,6 +139,7 @@ class _Server extends FakeSyncServer
   }) async {
     windows++;
     phases.add(after!.phase);
+    if (after.phase == 3) await clinical?.future;
     if (after.phase == 0) await core?.future;
     if (after.phase == 6) await archive?.future;
     return BootstrapWindowPage(
@@ -380,6 +382,24 @@ void main() {
     },
   );
 
+  testWidgets('verified access opens while clinical data is pending and prevents premature writes', (tester) async {
+    twoClinics();
+    setMetaValue(db,kMembershipCacheKey,jsonEncode({'tenant_id':'startup-user','is_owner':true}));
+    setMetaValue(db,kMembershipRenewedKey,'${DateTime.now().millisecondsSinceEpoch}');
+    server.clinical=Completer<void>();
+    await mount(tester,explicit:true);
+    try {
+      await tick(tester,1500);
+      expect(find.byType(AppShellScreen),findsOneWidget);
+      expect(container.read(initialDataPendingProvider),isTrue);
+      expect(()=>db.guardMemberWrite!('records',null),throwsStateError);
+    } finally {
+      server.clinical!.complete();
+      await tick(tester,1500);
+    }
+    expect(container.read(initialDataPendingProvider),isFalse);
+  });
+
   for (final explicit in [true, false]) {
     testWidgets(
       '${explicit ? 'explicit empty device' : 'restored cold session'} joins one restore cycle, waits for current core not settings',
@@ -509,7 +529,7 @@ void main() {
     );
   }
 
-  for (final denialAt in ['pending core', 'fade-out']) {
+  for (final denialAt in ['pending core', 'completed core']) {
     for (final status in ['frozen', 'banned']) {
       testWidgets(
         'round2 F1 picker upgrade cannot overwrite $status denial during $denialAt',
@@ -549,22 +569,12 @@ void main() {
           await tick(tester, 350);
           expect(find.byKey(const Key('gate-welcome-name')), findsOneWidget);
           expect(server.core!.isCompleted, isFalse);
-          if (denialAt == 'fade-out') {
+          if (denialAt == 'completed core') {
             server.core!.complete();
             await tick(tester, 100);
           }
-          // نثبت موضع السباق من هدف تلاشي البطاقة، لا من الزمن وحده.
-          final cardOpacity = tester.widget<AnimatedOpacity>(
-            find.ancestor(
-              of: find.byKey(const Key('gate-welcome-name')),
-              matching: find.byWidgetPredicate(
-                (widget) =>
-                    widget is AnimatedOpacity &&
-                    widget.duration == const Duration(milliseconds: 500),
-              ),
-            ),
-          );
-          expect(cardOpacity.opacity, denialAt == 'fade-out' ? 0 : 1);
+          expect(find.byKey(const Key('boot-spinner-percent')), findsNothing);
+          expect(find.byKey(const Key('gate-welcome-name')), findsOneWidget);
           expect(find.byType(AppShellScreen), findsNothing);
           denial.complete({
             ...license.payload,
@@ -701,7 +711,7 @@ void main() {
       await mount(tester);
       await tick(tester, 91500);
       expect(
-        find.textContaining('حسابك موجود وإعداداته لم تُكتمل تحميلاً بعد.'),
+        find.textContaining('تعذّر تحميل إعدادات الحساب.'),
         findsOneWidget,
       );
       expect(find.byType(AppShellScreen), findsNothing);

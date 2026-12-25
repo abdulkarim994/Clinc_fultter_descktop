@@ -150,6 +150,31 @@ run("""insert into sync_rows(entity,id,payload) values('records','payment','{"da
 assert value("select app_private.money_close_worker()")==1
 run("""insert into sync_rows(entity,id,payload) values('debts','d1','{"date":"2022-09-01","type":"prosthetic"}')""")
 assert value("select count(*) from app_private.money_close_queue where month='2023-01'")==1
+run(migration('20261225165718'))
+assert value("select version_no from clinic_period_versions(array['2023-01'])")==-1
+run(migration('0148').split('create or replace function app_private.patient_key_of')[0])
+run(migration('20261225165722'))
+run("""
+insert into app_private.patient_directory(tenant_id,patient_key,display_name,norm_name,clinic_ids)
+select auth.uid(), 'old'||i, 'أحمد علي '||i,public.norm_name('أحمد علي '||i),array['A']
+from generate_series(1,90000) i;
+insert into sync_rows(entity,id,payload,clinic_id)
+select 'records','oldvisit'||i,'{"patient_id":"old11","service":"زيارة"}',case when i=23 then 'B' else 'A' end
+from generate_series(1,23)i;
+analyze app_private.patient_directory;
+""")
+assert value("select count(*) from clinic_directory_search('احمد',p_clinic=>'B')")==0
+first=measure("select * from clinic_directory_search('علي احمد')")
+assert len(first)==20 and all(not row[6] for row in first)
+c.execute("select * from clinic_directory_search('علي احمد',%s,%s,%s)",(first[-1][4],first[-1][5],first[-1][0]))
+assert len({row[0] for row in first+c.fetchall()})==40
+assert value("select id from clinic_directory_search('احمد علي ١١') limit 1")=='old11'
+rows=measure("select * from clinic_history_page('old11','A')")
+assert len(rows)==21
+c.execute("select * from clinic_history_page('old11','A',%s,%s)",(rows[19][1],rows[19][0]))
+assert len(c.fetchall())==2
+for n in ['20261225165718','20261225165722']:
+    run(next(Path('supabase/rollback').glob(n+'*')).read_text())
 run(next(Path('supabase/rollback').glob('20261225160000*')).read_text())
 run(next(Path('supabase/rollback').glob('20261225155900*')).read_text())
 assert value(core)=='1'

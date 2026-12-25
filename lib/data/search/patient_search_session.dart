@@ -37,6 +37,7 @@ import '../sync/transport.dart'
         PatientSearchResult,
         PatientSearchRow,
         PatientSearchCancellation,
+        ClinicPatientSearchTransport,
         CancellablePatientSearchTransport,
         UnifiedPatientSearchTransport;
 
@@ -44,8 +45,12 @@ enum PatientSearchStatus { idle, loading, results, noResults, error }
 
 /// نتيجةٌ واحدةٌ في القائمة الموحّدة.
 class PatientSearchHit {
+  final bool registered;
+  final String lastActivity;
   const PatientSearchHit({
     required this.id,
+    this.registered = true,
+    this.lastActivity = '',
     required this.name,
     this.fileCode = '',
     this.clinicId = '',
@@ -56,6 +61,7 @@ class PatientSearchHit {
 
   factory PatientSearchHit.fromRow(PatientSearchRow r) => PatientSearchHit(
     id: r.id,
+          registered: r.registered, lastActivity: r.lastActivity,
     name: r.name,
     fileCode: r.fileCode,
     clinicId: r.clinicId,
@@ -435,7 +441,11 @@ class PatientSearchSession extends ChangeNotifier {
         return;
       }
       _request = signal;
-      result = await (transport is CancellablePatientSearchTransport
+      result = await (transport is ClinicPatientSearchTransport
+          ? (transport as ClinicPatientSearchTransport).searchPatientsV2Cancellable(
+              query:_query,after:source.cursor,limit:pageSize+1,
+              cancellation:signal,clinic:clinicFilter)
+          : transport is CancellablePatientSearchTransport
           ? (transport as CancellablePatientSearchTransport)
                 .searchPatientsV2Cancellable(
                   query: _query,
@@ -511,6 +521,7 @@ class PatientSearchSession extends ChangeNotifier {
         if (clinic != null && r.clinicId.trim() != clinic) continue;
         final hit = PatientSearchHit(
           id: r.id,
+          registered: rawRow.registered, lastActivity: rawRow.lastActivity,
           name: r.name,
           fileCode: r.fileCode,
           clinicId: r.clinicId,

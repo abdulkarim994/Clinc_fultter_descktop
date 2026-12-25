@@ -1,26 +1,11 @@
-/// م472-إقلاع — دائرةُ الإقلاع ذاتُ النسبة الحقيقية.
-///
-/// ## لماذا
-/// كانت دائرةُ البوابة دوّاراً أعمى (`value: null`) يتعثّر (لاغُ إعادة رسم
-/// نقش الذهب مع كلِّ إطار)، ويُخفي عن المستخدم هل العملُ يتقدّم أم تجمّد.
-/// صارت محدَّدةً على مراحلِ الإقلاع الحقيقيّة (`BootPhase`)، والنسبةُ في
-/// وسطها، وعددُ السجلات المُدمَجة المقيس تحتها.
-///
-/// ## ما يُحرَس هنا
-/// 1. رتيبةُ `bootPhaseFraction`: صعودٌ فقط، `start = 0` و`ready = 1`.
-/// 2. المحدَّدُ يعرض النسبةَ (`boot-spinner-percent`) — دليلُ تقدّمٍ حيّ.
-/// 3. شاهدٌ سالب: غيرُ المحدَّد (و`0`) **بلا** نسبة — فلا «0٪» تبدو كعطل.
-/// 4. الدوّارُ في `RepaintBoundary` خاصٍّ به — إصلاحُ اللاغ بنيويٌّ لا وعدٌ.
-/// 5. نقشُ الذهب في البوابة داخل `RepaintBoundary` — فلا يُعاد رسمُه مع
-///    كلِّ إطار دوران.
-/// 6. البوابةُ تُظهر عدّادَ السجلات (`gate-verify-rows`/`gate-spinner-rows`)
-///    حيّاً في الشفرة — العددُ المقيس لا تخمينٌ زمنيّ.
+/// يتحرك المؤشر بلا نسبة عند غياب إجمالي قابل للقياس.
+/// يمكنه عرض نسبة عندما يملك المستدعي تقدماً فعلياً، وتُعزل إعادة رسمه.
 library;
 
 import 'dart:io';
 
 import 'package:dental_clinic_flutter/features/auth/boot_spinner.dart'
-    show BootPhase, BootSpinner, bootPhaseFraction;
+    show BootSpinner;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -47,37 +32,9 @@ class _SpinnerProbe extends StatelessWidget {
 }
 
 void main() {
-  group('م472-إقلاع/أ — النسبةُ رتيبةٌ وحقيقية', () {
-    test('start = 0 وready = 1 وبينهما صعودٌ فقط', () {
-      expect(bootPhaseFraction(BootPhase.start), 0);
-      expect(bootPhaseFraction(BootPhase.ready), 1);
-      var prev = -1.0;
-      for (final p in BootPhase.values) {
-        final f = bootPhaseFraction(p);
-        expect(f, greaterThanOrEqualTo(prev),
-            reason: 'المرحلة $p نزلت عن سابقتها — النسبةُ يجب ألا تتراجع');
-        expect(f, inInclusiveRange(0, 1));
-        prev = f;
-      }
-    });
-
-    test('كلُّ مرحلةٍ وسيطةٍ نسبةٌ موجبةٌ دون الواحد', () {
-      for (final p in [
-        BootPhase.version,
-        BootPhase.license,
-        BootPhase.clinics,
-        BootPhase.settings,
-      ]) {
-        final f = bootPhaseFraction(p);
-        expect(f, greaterThan(0), reason: '$p بلا تقدّمٍ مرئيّ');
-        expect(f, lessThan(1), reason: '$p تدّعي الاكتمالَ مبكّراً');
-      }
-    });
-  });
-
   group('م472-إقلاع/ب — الدوّارُ يعرض النسبةَ أو لا يعرض', () {
     testWidgets('المحدَّدُ يعرض النسبةَ في الوسط', (tester) async {
-      _probeValue = bootPhaseFraction(BootPhase.license); // 0.40
+      _probeValue = 0.40;
       await tester.pumpWidget(
         const MaterialApp(home: Scaffold(body: _SpinnerProbe())),
       );
@@ -137,7 +94,7 @@ void main() {
 
     test('البوابةُ تُغذّي الدائرةَ بمرحلةٍ حقيقيةٍ لا مؤقّت', () {
       final live = _liveCode(gate);
-      expect(live.contains('bootPhaseFraction(_bootPhase)'), isTrue);
+      expect(live.contains('bootPhaseFraction(_bootPhase)'), isFalse);
       expect(live.contains('_setBoot(BootPhase.version)'), isTrue);
       expect(live.contains('_setBoot(BootPhase.license)'), isTrue);
       expect(live.contains('_setBoot(BootPhase.clinics)'), isTrue);

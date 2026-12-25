@@ -57,7 +57,7 @@ import '../../data/search/patient_search_session.dart'
     show PatientSearchSession;
 import 'unified_search_section.dart'
     show UnifiedSearchServerSection, createAppPatientSearchSession;
-import 'legacy_history_search_section.dart' show LegacyHistorySearchSection;
+import 'legacy_history_search_section.dart' show LegacyHistorySearchSection, showLegacyVisits;
 import '../staff/staff_gate.dart' show gateStaff, staffAllowed;
 import '../../core/widgets/app_toast.dart' show showAppToast;
 import '../../core/widgets/double_confirm.dart' show confirmDelete;
@@ -1890,6 +1890,8 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
                     ),
                   ],
                 )
+              : filtered.isEmpty && ref.watch(initialDataPendingProvider)
+              ? const PendingPatientList()
               : filtered.isEmpty
               ? Center(
                   child: Text(
@@ -2459,10 +2461,7 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
       autoPrint: print,
     );
     if (target == null) {
-      showAppToast(
-        context,
-        'تعذّر تحديد الملف بدقة — استخدم البحث بالهاتف أو رقم الملف',
-      );
+      showLegacyVisits(context,name,widget.clinicName);
       return;
     }
     Navigator.of(
@@ -2755,3 +2754,25 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
 
 /// نبضة القفز للرئيسية — تلتقطها الصدفة (كسر الاستيراد الدائري).
 final homeJumpProvider = StateProvider<int>((ref) => 0);
+
+
+class PendingPatientList extends ConsumerWidget {
+  const PendingPatientList({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final active = ref.watch(syncActivityProvider.select((s) => s.active));
+    if (active) {
+      return const SingleChildScrollView(
+        child: AppSkeleton(variant: AppSkeletonVariant.patientCard, itemCount: 6),
+      );
+    }
+    return Center(
+      child: TextButton.icon(
+        icon: const Icon(Icons.refresh),
+        onPressed: () => ref.read(syncEngineProvider).syncNow(),
+        label: const Text('لم يكتمل تحميل المرضى • إعادة المحاولة'),
+      ),
+    );
+  }
+}

@@ -20,7 +20,7 @@ library;
 import '../../core/theme/phone_glass_theme.dart';
 import '../../core/money.dart' show toCents, fromCents;
 import '../../core/widgets/full_text_toast.dart';
-import 'dart:async';
+
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -34,16 +34,20 @@ import '../print/reports.dart' show simpleTablePdf;
 import '../print/treatment_tables.dart' show formatNumber;
 import '../records/home_logic.dart' show kNoClinic;
 import 'money_tables.dart'
-    show scopedDebtReadsProvider, scopedMonthReadsProvider;
+    show scopedDebtReadsProvider;
 import 'scoped_money_reads.dart'
     show
         statementFetchRange,
         statementPatientExact,
-        statementPatientHistoryProvider,
+
         statementPatientScoped,
-        statementTables,
-        statementTablesFilteredProvider;
+        statementTables;
 import 'statement_logic.dart';
+import '../../widgets/app_skeleton.dart';
+import '../appointments/appointments_range.dart' show apptRangeFetcherProvider;
+import '../../data/sync/money_coverage.dart' show ensureMoneyMonthsLoaded, moneyMonthsOfClosed, moneyCoverage;
+import '../../data/sync/range_fetch.dart' show RangeLoadResult;
+import 'finance_screen.dart' show financeRevProvider;
 import '../../core/widgets/app_toast.dart' show showAppToast;
 
 /// صفُّ الجدول المسطّح (م178/ب) + النوع (م360).
@@ -88,29 +92,72 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
 
   @override
   void dispose() {
-    _searchDebounce?.cancel();
+    _request++;
     _nameCtl.dispose();
     super.dispose();
   }
 
-  /// م262/ب-4 — مهلةُ بحثٍ بنفس نمط م261 حرفياً (الحلُّ يُنسخ لا يُعاد
-  /// اكتشافُه): `setState` لكلِّ حرفٍ كان يُعيد بناءَ جدول الكشف كاملاً.
-  Timer? _searchDebounce;
-
-  /// نصُّ البحث **المُطبَّق** بعد المهلة — لا محتوى الحقل لحظةَ الكتابة.
   String _nameQuery = '';
+  int _request = 0;
+  bool _ready = false;
+  bool _loading = false;
+  String? _failure;
 
-  static const _searchDebounceMs = 280;
+  void _resetResults() {
+    _request++;
+    _ready = _loading = false;
+    _failure = null;
+    _selectedRowIds.clear();
+    _selectedPercent = null;
+  }
 
-  void _onSearchChanged(String _) {
-    _searchDebounce?.cancel();
-    _searchDebounce = Timer(
-      const Duration(milliseconds: _searchDebounceMs),
-      () {
-        if (!mounted) return;
-        setState(() => _nameQuery = _nameCtl.text);
-      },
-    );
+  void _onSearchChanged(String text) {
+    if (_ready || _loading || _failure != null) setState(_resetResults);
+    _nameQuery = text.trim();
+  }
+
+  Future<void> _showStatement() async {
+    if (_loading) return;
+    final contextAtStart = ref.read(syncContextProvider);
+    final fetcher = ref.read(apptRangeFetcherProvider);
+    final months = moneyMonthsOfClosed(_from, _to);
+    final name = _nameQuery;
+    final repos = ref.read(reposProvider);
+    setState(() {
+      _resetResults();
+      _loading = true;
+    });
+    final request = _request;
+    bool current() => mounted && request == _request &&
+        identical(ref.read(syncContextProvider), contextAtStart) &&
+        !contextAtStart.isStaleEpoch;
+    String? failure;
+    try {
+      if (months == null) throw const FormatException();
+      if (fetcher != null && !moneyCoverage(contextAtStart, fetcher, months).covered) {
+        if (statementPatientScoped(name) && statementPatientExact(repos, name)) {
+          final id = repos.patients.profileCandidates(name).single['id'] as String;
+          final result = await ref.read(syncEngineProvider).fetchPatientHistoryOutcome(key: id);
+          if (!result.ok || result.capped) failure = 'تعذّر تحميل كامل سجل المريض';
+        } else if (statementFetchRange(_from, _to).capped) {
+          failure = 'اختر فترة لا تتجاوز 12 شهراً';
+        } else {
+          final result = await ensureMoneyMonthsLoaded(contextAtStart, fetcher, months);
+          if (result != RangeLoadResult.loaded || !moneyCoverage(contextAtStart, fetcher, months).covered) {
+            failure = 'تعذّر استكمال بيانات الفترة';
+          }
+        }
+        if (current()) ref.read(financeRevProvider.notifier).state++;
+      }
+    } catch (_) {
+      failure = 'تعذّر تحميل الكشف. تحقق من الاتصال وأعد المحاولة';
+    }
+    if (!current()) return;
+    setState(() {
+      _loading = false;
+      _failure = failure;
+      _ready = failure == null;
+    });
   }
 
   void _toggleSelection(_StRow row) {
@@ -179,6 +226,7 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
     );
     if (picked == null || !mounted) return;
     setState(() {
+      _resetResults();
       _from = _fmt(picked.start);
       _to = _fmt(picked.end);
     });
@@ -229,6 +277,8 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
                   TextButton(
                     key: const Key('st-clear-filters'),
                     onPressed: () => setSheet(() => setState(() {
+                          if (!_ready) _resetResults();
+                          _selectedRowIds.clear();
                           _clinics.clear();
                           _cats.clear();
                         })),
@@ -281,21 +331,8 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
       final repos = ref.read(reposProvider);
       final cur = ref.read(currencyProvider);
       final n = formatNumber;
-      // م470 — صفوفُ المدى وديونُ مفاتيحِها (برهانُه عند [statementTables])،
-      // طازجةً عند الطلب كما كانت. ومخرجُ الطوارئ: المفتاحُ مطفأٌ ⇒ القراءاتُ
-      // الكاملةُ الثلاثُ حرفياً.
-      final src = ref.read(scopedMonthReadsProvider)
-          ? statementTables(repos,
-              from: _from,
-              to: _to,
-              scopedDebts: ref.read(scopedDebtReadsProvider),
-              nameQuery: _nameQuery,
-              clinics: _clinics)
-          : (
-              records: repos.records.getAll(),
-              prosthetics: repos.prosthetics.getAll(),
-              debts: repos.debts.getAll(),
-            );
+      final src = statementTables(repos, from:_from, to:_to,
+          scopedDebts:ref.read(scopedDebtReadsProvider),nameQuery:_nameQuery,clinics:_clinics);
       final groups = financialStatement(
         src.records,
         src.prosthetics,
@@ -366,19 +403,14 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
 
   @override
   Widget build(BuildContext context) {
-    // م230 — من المصدر المذكّر المشترك بدل قراءتين كاملتين في كلِّ إعادةِ
-    // بناء. وكشفُ الحساب **يُعاد بناؤه مع كلِّ حرفٍ في حقل الاسم** ومع كلِّ
-    // تغييرِ مدّةٍ أو عيادةٍ أو فئة — ولا واحدةٌ منها تُغيّر صفاً.
-    // وهذه الشاشةُ مشتركةٌ بين النسختين، فالمكسبُ للاثنين.
-    // م470 — والمذكَّرُ صار **مقصوراً على المدى المعروض** بدل التاريخِ كلِّه:
-    // `financialStatement` يرشّح `from <= date <= to` أوّلاً، والديونُ لا
-    // تُلمس إلا بمفاتيحِ صفوفِ المدى. والمفتاحُ لا يتغيّر مع البحث والفلاتر.
-    final src = ref.watch(statementTablesFilteredProvider((
-      from: _from,
-      to: _to,
-      name: _nameQuery.trim(),
-      clinics: (_clinics.toList()..sort()).join('\u0001'),
-    )));
+    ref.listen(syncContextProvider, (previous, next) {
+      if (!identical(previous, next)) setState(_resetResults);
+    });
+    if (_ready) ref.watch(financeRevProvider);
+    final src = _ready
+        ? statementTables(ref.watch(reposProvider), from: _from, to: _to,
+            scopedDebts: ref.watch(scopedDebtReadsProvider), nameQuery: _nameQuery, clinics: _clinics)
+        : (records: <Map<String, Object?>>[], prosthetics: <Map<String, Object?>>[], debts: <Map<String, Object?>>[]);
     final cur = ref.watch(currencyProvider);
     final n = formatNumber;
     final groups = financialStatement(
@@ -513,7 +545,7 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
               child: InkWell(
                 key: const Key('st-print'),
                 borderRadius: BorderRadius.circular(10),
-                onTap: _printing ? null : _print,
+                onTap: !_ready || _printing ? null : _print,
                 child: SizedBox(
                   width: 40,
                   height: 38,
@@ -529,50 +561,19 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
             ),
           ]),
         ),
-        // R3 — حالةُ الجلب: تاريخُ المريض (كشفُ مريض) أو سقفُ 12 شهراً.
-        if (statementPatientScoped(_nameQuery) &&
-            ref
-                .watch(statementPatientHistoryProvider(
-                    (from: _from, to: _to, name: _nameQuery.trim())))
-                .isLoading)
-          Padding(
-            key: const Key('st-patient-loading'),
-            padding: const EdgeInsets.fromLTRB(14, 6, 14, 0),
-            child: Row(children: const [
-              SizedBox(
-                  width: 13,
-                  height: 13,
-                  child: CircularProgressIndicator(strokeWidth: 1.8)),
-              SizedBox(width: 8),
-              Text('جارٍ جلب سجلّ المريض من السحابة…',
-                  style: TextStyle(fontSize: 11.5)),
-            ]),
+        if (!_ready) ...[
+          FilledButton.icon(
+            key: const Key('st-show'),
+            onPressed: _loading ? null : _showStatement,
+            icon: const Icon(Icons.receipt_long_outlined),
+            label: Text(_failure == null ? 'عرض الكشف' : 'إعادة المحاولة'),
           ),
-        if (statementPatientScoped(_nameQuery) &&
-            statementPatientExact(ref.read(reposProvider), _nameQuery) &&
-            ref
-                    .watch(statementPatientHistoryProvider(
-                        (from: _from, to: _to, name: _nameQuery.trim())))
-                    .value ==
-                false)
-          Padding(
-            key: const Key('st-patient-failed'),
-            padding: const EdgeInsets.fromLTRB(14, 6, 14, 0),
-            child: Text('تعذّر جلب سجل المريض — الأرقام قد تكون ناقصة',
-                style: TextStyle(
-                    fontSize: 11.5, color: GlassColors.of(context).red)),
-          ),
-        if (!statementPatientScoped(_nameQuery) &&
-            statementFetchRange(_from, _to).capped)
-          Padding(
-            key: const Key('st-capped-note'),
-            padding: const EdgeInsets.fromLTRB(14, 6, 14, 0),
-            child: Text(
-                'المدى أوسع من 12 شهراً: يُجلب من السحابة آخر 12 شهراً فقط — '
-                'اختر مريضاً أو ضيّق المدى لكشفٍ أقدم.',
-                style: TextStyle(
-                    fontSize: 11, color: GlassColors.of(context).red)),
-          ),
+          if (_failure != null) Text(_failure!, textAlign: TextAlign.center),
+          if (_loading)
+            const Expanded(child: SingleChildScrollView(
+              child: AppSkeleton(variant: AppSkeletonVariant.tableRow, itemCount: 6),
+            )),
+        ] else ...[
         const Divider(height: 14),
         // م178/ب — النتائج **جدول أبيض واحد مسطّح بهوية جدول الخزينة
         // حرفياً** (قرار المالك): لا تجميع بالعيادة ولا مجاميع فرعية —
@@ -659,6 +660,7 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
                     color: GlassColors.of(context).goldDark)),
           ]),
         ),
+        ],
       ],
     );
   }
@@ -1045,6 +1047,8 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
               checkmarkColor: GlassColors.of(context).brandIcon,
               onSelected: (on) {
                 setState(() {
+                  if (!_ready) _resetResults();
+                  _selectedRowIds.clear();
                   if (on) {
                     selected.add(o);
                   } else {

@@ -309,8 +309,7 @@ void main() {
     expect(find.byKey(const Key('server-hit-B')), findsOneWidget);
     expect(find.textContaining('101A'), findsOneWidget);
     expect(find.textContaining('202B'), findsOneWidget);
-    expect(find.byIcon(Icons.storage_outlined), findsOneWidget);
-    expect(find.byIcon(Icons.cloud_outlined), findsOneWidget);
+    expect(find.byIcon(Icons.person_outline), findsNWidgets(2));
     seed('B');
     await tester.tap(find.byKey(const Key('server-hit-B')));
     await tester.pumpAndSettle();

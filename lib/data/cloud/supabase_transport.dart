@@ -67,7 +67,7 @@ class SupabaseTransport
         ActivePatientsTransport,
         PagedPatientSearchTransport,
         UnifiedPatientSearchTransport,
-        CancellablePatientSearchTransport {
+        ClinicPatientSearchTransport {
   SupabaseTransport({
     required this.baseUrl,
     required this.anonKey,
@@ -374,7 +374,7 @@ class SupabaseTransport
 
   @override
   Future<PatientSearchResult> searchPatientsV2Cancellable({
-    required String query,
+    required String query, String? clinic,
     PatientSearchCursor? after,
     int limit = 21,
     required PatientSearchCancellation cancellation,
@@ -395,7 +395,7 @@ class SupabaseTransport
         'p_after_key': after?.sortKey,
         'p_after_id': after?.id,
         'p_limit': limit,
-      }, cancellation);
+      }, cancellation, clinic:clinic);
       _checkSearchActive(cancellation);
       // Decode the entire raw page, including its lookahead row, atomically.
       // An invalid element must never shorten a page into false exhaustion.
@@ -431,6 +431,8 @@ class SupabaseTransport
         rows.add(
           PatientSearchRow(
             id: id,
+            registered: (value['registered'] ?? true) as bool,
+            lastActivity: display('last_activity'),
             name: display('name'),
             fileCode: display('file_code'),
             clinicId: display('clinic_id'),
@@ -512,12 +514,22 @@ class SupabaseTransport
 
   /// Request-scoped abort. Other RPCs retain their established
   /// behavior. HTTP abort is best effort on supporting clients, not SQL cancel.
+  Future<List<Map>> historyPage(String id, String clinic, Map? cursor,
+      PatientSearchCancellation token) async {
+    final page = await _searchRpc({
+      'p_patient_id':id, 'p_clinic_id':clinic,
+      'p_after_txid':cursor?['change_id'], 'p_after_id':cursor?['item_key'],
+    },token,endpoint:'clinic_history_page');
+    return (page as List).cast<Map>();
+  }
+
   Future<Object?> _searchRpc(
     Map<String, Object?> params,
-    PatientSearchCancellation cancellation, {String? endpoint}
+    PatientSearchCancellation cancellation, {String? endpoint, String? clinic}
   ) async {
+    const directory = 'clinic_directory_search';
     const ranked = 'search_patients_ranked_v4';
-    var rpc = endpoint ?? (rankedSearch && !_missingFns.contains(ranked)
+    var rpc = endpoint ?? (rankedSearch && !_missingFns.contains(directory) ? directory : rankedSearch && !_missingFns.contains(ranked)
         ? ranked : 'search_patients_v2');
     Future<http.Response> call(String? token) async {
       _checkSearchActive(cancellation);
@@ -537,7 +549,8 @@ class SupabaseTransport
               if (token != null && token.isNotEmpty)
                 'Authorization': 'Bearer $token',
             })
-            ..body = jsonEncode(params);
+            ..body = jsonEncode(rpc==directory && clinic!=null
+              ? {...params,'p_clinic':clinic} : params);
       final response = () async {
         final stream = await _http.send(request);
         // Keep consuming the stream so timeout covers both headers and body.
@@ -572,6 +585,12 @@ class SupabaseTransport
       }
     }
     _checkSearchActive(cancellation);
+    if (rpc == directory && res.statusCode == 404 &&
+        res.body.contains('PGRST202') && params['p_after_id'] == null) {
+      _missingFns.add(directory);
+      rpc = ranked;
+      res = await call(token);
+    }
     if (rpc == ranked && res.statusCode == 404 &&
         res.body.contains('PGRST202') && params['p_after_id'] == null) {
       _missingFns.add(ranked);

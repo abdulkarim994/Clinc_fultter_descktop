@@ -1,4 +1,8 @@
+import 'dart:async';
 import 'dart:convert';
+import 'package:dental_clinic_flutter/features/finance/money_server_close.dart';
+import 'package:dental_clinic_flutter/data/sync/transport.dart'
+    show PatientSearchCancellation;
 
 import 'package:dental_clinic_flutter/app/providers.dart';
 import 'package:dental_clinic_flutter/core/auth/auth_contracts.dart';
@@ -40,6 +44,161 @@ class _Access extends MembershipController {
 }
 
 void main() {
+  test(
+    'reopening a year reads cache first and requests only the changed month',
+    () async {
+      final f = Phase3PatientFixture();
+      addTearDown(f.dispose);
+      final calls = <String>[];
+      final keys = [
+        for (var i = 1; i <= 12; i++) '2024-${i.toString().padLeft(2, "0")}',
+      ];
+      Map<String, Object> empty(String m) => {
+        'month': m,
+        'source': 'empty',
+        'doctor_pct': 50,
+        'fields': {'empty_verified': true},
+      };
+      final remote = MoneyCloseTransport(
+        baseUrl: 'https://example.invalid',
+        anonKey: 'test',
+        accessToken: () async => 'test',
+        httpClient: MockClient((req) async {
+          final fn = req.url.pathSegments.last;
+          calls.add(fn);
+          if (fn == 'get_money_year') {
+            return http.Response(jsonEncode(keys.map(empty).toList()), 200);
+          }
+          if (fn == 'clinic_period_versions') {
+            return http.Response(
+              jsonEncode([
+                for (final k in keys)
+                  {'period': k, 'version_no': k == '2024-03' ? -1 : 0},
+              ]),
+              200,
+            );
+          }
+          expect(jsonDecode(req.body)['p_month'], '2024-03');
+          return http.Response(jsonEncode([empty('2024-03')]), 200);
+        }),
+      );
+      addTearDown(remote.close);
+      for (final reopening in [false, true]) {
+        final container = ProviderContainer(
+          overrides: [
+            localDbProvider.overrideWithValue(f.db),
+            authProvider.overrideWith(_Owner.new),
+            membershipProvider.overrideWith(_Access.new),
+            moneyCloseTransportProvider.overrideWithValue(remote),
+          ],
+        );
+        final results = <bool>[];
+        final ready = Completer<void>();
+        container.listen(profitPeriodProvider('2024'), (_, state) {
+          if (state.hasError) {
+            ready.completeError(state.error!);
+            return;
+          }
+          final data = state.asData?.value;
+          if (data == null) return;
+          results.add(data.stale);
+          if (!data.stale) ready.complete();
+        });
+        try {
+          await ready.future.timeout(const Duration(seconds: 5));
+          expect(results, reopening ? [true, false] : [false]);
+        } finally {
+          container.dispose();
+        }
+      }
+      expect(calls, [
+        'get_money_year',
+        'clinic_period_versions',
+        'read_profit_month',
+      ]);
+    },
+  );
+
+  test(
+    'verified summaries persist by owner, clinic permission scope and month',
+    () {
+      final f = Phase3PatientFixture();
+      addTearDown(f.dispose);
+      final store = ProfitMonthStore(f.db, owner, 'A');
+      final row = ClosedMonthRow.fromJson({
+        'month': '2024-01',
+        'source': 'empty',
+        'doctor_pct': 50,
+        'fields': {'empty_verified': true},
+      });
+      store.write({
+        '2024-01': [row],
+      }, DateTime.utc(2024, 2, 6));
+      expect(
+        ProfitMonthStore(f.db, owner, 'A').read('2024-01')?.rows.single.source,
+        'empty',
+      );
+      expect(ProfitMonthStore(f.db, owner, 'B').read('2024-01'), isNull);
+      expect(
+        () => store.write({
+          '2024-02': [row],
+        }, DateTime.now()),
+        throwsFormatException,
+      );
+      f.db.setOwnerUid('other');
+      expect(store.read('2024-01'), isNull);
+    },
+  );
+
+  test(
+    'directory keeps historical identity and fetches only selected visits',
+    () async {
+      final transport = SupabaseTransport(
+        baseUrl: 'https://example.invalid',
+        anonKey: 'test',
+        rankedSearch: true,
+        accessToken: () async => 'test',
+        httpClient: MockClient((req) async {
+          final query = jsonDecode(req.body);
+          if (req.url.path.endsWith('clinic_directory_search')) {
+            expect(query['p_q'], 'ريم');
+            return http.Response.bytes(
+              utf8.encode(
+                jsonEncode([
+                  {
+                    'id': 'old',
+                    'registered': false,
+                    'name': 'ريم',
+                    'clinic_id': 'A',
+                    'sort_key': 'ريم',
+                    'bucket': 0,
+                  },
+                ]),
+              ),
+              200,
+            );
+          }
+          expect(req.url.path.endsWith('clinic_history_page'), isTrue);
+          expect(query['p_patient_id'], 'old');
+          expect(query['p_clinic_id'], 'A');
+          return http.Response('[]', 200);
+        }),
+      );
+      final result = await transport.searchPatientsV2(query: 'ريم');
+      final row = result.rows.single;
+      expect(row.registered, isFalse);
+      expect(
+        await transport.historyPage(
+          row.id,
+          row.clinicId,
+          null,
+          PatientSearchCancellation(),
+        ),
+        isEmpty,
+      );
+    },
+  );
+
   test(
     'treasury accepts integer cents for only one verified owner and period',
     () {

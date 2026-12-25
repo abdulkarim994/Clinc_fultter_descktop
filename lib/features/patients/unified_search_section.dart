@@ -5,7 +5,7 @@ library;
 import 'dart:async';
 import 'package:flutter/rendering.dart' show ScrollDirection;
 import '../../data/cloud/supabase_transport.dart' show SupabaseTransport;
-import '../staff/staff_session.dart' show currentStaffProvider;
+import '../staff/staff_session.dart' show currentStaffProvider, staffIsAdmin;
 import 'patient_view_only.dart';
 
 import 'package:flutter/material.dart';
@@ -13,7 +13,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart'
     show
-        clinicsProvider, authProvider, SignedIn, membershipProvider,
+        clinicsProvider,
+        authProvider,
+        SignedIn,
+        membershipProvider,
         reposProvider,
         syncContextProvider,
         syncEngineProvider;
@@ -22,7 +25,8 @@ import '../../core/widgets/app_toast.dart' show showAppToast;
 import '../../widgets/app_skeleton.dart'
     show AppSkeleton, AppSkeletonGate, AppSkeletonVariant;
 import '../../data/search/patient_search_session.dart';
-import '../../data/sync/transport.dart' show PatientSearchFailure;
+import '../../data/sync/transport.dart'
+    show PatientSearchFailure, PatientSearchCancellation;
 import 'open_patient_profile.dart' show openPatientProfileByName;
 import 'patient_registry_open.dart'
     show PatientRegistryOpenResult, ensurePatientRegistryIdentity;
@@ -97,9 +101,15 @@ class _UnifiedSearchServerSectionState
   void _continueSearch() {
     final s = widget.session;
     final pos = _scroll;
-    if (pos == null || !pos.hasContentDimensions || pos.extentAfter > 180 ||
-        pos.userScrollDirection != ScrollDirection.reverse || pos.pixels <= 0 || s.loadingFirstPage || s.loadingMore ||
-        !s.hasMore || s.failure != null) {
+    if (pos == null ||
+        !pos.hasContentDimensions ||
+        pos.extentAfter > 180 ||
+        pos.userScrollDirection != ScrollDirection.reverse ||
+        pos.pixels <= 0 ||
+        s.loadingFirstPage ||
+        s.loadingMore ||
+        !s.hasMore ||
+        s.failure != null) {
       return;
     }
     unawaited(s.loadMore());
@@ -170,6 +180,20 @@ class _UnifiedSearchServerSectionState
 
     final repos = ref.read(reposProvider);
     final contextAtStart = ref.read(syncContextProvider);
+    if (!h.registered) {
+      final transport = contextAtStart.transport;
+      if (transport is! SupabaseTransport || h.clinicId.isEmpty) return;
+      await Navigator.of(context).push<void>(
+        MaterialPageRoute(
+          builder: (_) => _HistoryPage(
+            hit: h,
+            transport: transport,
+            current: () => isCurrent() && !contextAtStart.isStaleEpoch,
+          ),
+        ),
+      );
+      return;
+    }
     final needsColdSearch = repos.patients.getById(h.id) == null;
     _openingScope = scope;
     _openingClinic = h.clinicId.trim();
@@ -177,18 +201,28 @@ class _UnifiedSearchServerSectionState
     _opening = h.id;
     if (needsColdSearch) setState(() {});
     final remote = contextAtStart.transport;
-    if (needsColdSearch && remote is SupabaseTransport &&
-        clinicName.trim().isNotEmpty && ref.read(currentStaffProvider) == null &&
+    if (needsColdSearch &&
+        remote is SupabaseTransport &&
+        clinicName.trim().isNotEmpty &&
+        (ref.read(currentStaffProvider) == null ||
+            staffIsAdmin(ref.read(currentStaffProvider))) &&
         ref.read(membershipProvider).isOwner) {
       final actor = ref.read(authProvider);
       if (actor is! SignedIn || actor.user.uid != repos.db.getOwnerUid()) {
         if (mounted) setState(_expireOpen);
         return;
       }
-      final edit = await Navigator.of(context).push<bool>(MaterialPageRoute(
-        builder: (_) => PatientViewOnly(patientId:h.id, clinic:h.clinicId.trim(),
-          owner:actor.user.uid, source:contextAtStart, transport:remote),
-      ));
+      final edit = await Navigator.of(context).push<bool>(
+        MaterialPageRoute(
+          builder: (_) => PatientViewOnly(
+            patientId: h.id,
+            clinic: h.clinicId.trim(),
+            owner: actor.user.uid,
+            source: contextAtStart,
+            transport: remote,
+          ),
+        ),
+      );
       if (!isCurrent() || edit != true || contextAtStart.isStaleEpoch) {
         if (mounted && intent == _openIntent) setState(_expireOpen);
         return;
@@ -205,7 +239,7 @@ class _UnifiedSearchServerSectionState
       searchCold: (name) async {
         final engine = ref.read(syncEngineProvider);
         if (remote is SupabaseTransport) {
-          final outcome = await engine.fetchPatientHistoryOutcome(key:h.id);
+          final outcome = await engine.fetchPatientHistoryOutcome(key: h.id);
           if (!outcome.ok) throw StateError('Patient unavailable');
         } else {
           await engine.searchColdPatientsNow(name);
@@ -270,7 +304,22 @@ class _UnifiedSearchServerSectionState
     if (s.query.isEmpty) return const SizedBox.shrink();
     final theme = Theme.of(context);
     final muted = theme.textTheme.bodySmall?.color?.withValues(alpha: .75);
-    final visible = widget.showAllHits ? s.hits : s.serverHits;
+    final hits = widget.showAllHits ? s.hits : s.serverHits;
+    final known = {
+      for (final h in hits)
+        if (h.clinicId.isNotEmpty &&
+            h.registered &&
+            h.fileCode.trim().isNotEmpty)
+          (h.id, h.fileCode.trim()),
+    };
+    final visible = hits
+        .where(
+          (h) =>
+              !h.registered ||
+              h.clinicId.isNotEmpty ||
+              !known.contains((h.id, h.fileCode.trim())),
+        )
+        .toList();
     final nameCounts = <String, int>{};
     if (widget.legacyCardKeyPrefix != null) {
       for (final hit in s.hits) {
@@ -320,7 +369,7 @@ class _UnifiedSearchServerSectionState
                 leading: CircleAvatar(
                   radius: 16,
                   child: Icon(
-                    h.isLocal ? Icons.storage_outlined : Icons.cloud_outlined,
+                    h.registered ? Icons.person_outline : Icons.history,
                     size: 17,
                   ),
                 ),
@@ -333,13 +382,16 @@ class _UnifiedSearchServerSectionState
                 ),
                 subtitle: Text(
                   [
-                    h.fileCode.trim().isNotEmpty
-                        ? 'ملف ${h.fileCode.trim()}'
-                        : 'رقم الملف غير متاح',
+                    if (!h.registered)
+                      'زيارات سابقة'
+                    else
+                      h.fileCode.trim().isNotEmpty
+                          ? 'ملف ${h.fileCode.trim()}'
+                          : 'رقم الملف غير متاح',
                     clinicDisplayName(h.clinicId, clinics).isNotEmpty
                         ? clinicDisplayName(h.clinicId, clinics)
                         : 'العيادة غير محددة',
-                    h.isLocal ? 'على هذا الجهاز' : 'من الخادم',
+                    if (h.lastActivity.isNotEmpty) 'آخر نشاط ${h.lastActivity}',
                   ].join(' • '),
                   softWrap: true,
                   style: TextStyle(fontSize: 11.5, color: muted),
@@ -437,6 +489,127 @@ class _UnifiedSearchServerSectionState
             ),
           ),
       ],
+    );
+  }
+}
+
+class _HistoryPage extends ConsumerStatefulWidget {
+  const _HistoryPage({
+    required this.hit,
+    required this.transport,
+    required this.current,
+  });
+  final PatientSearchHit hit;
+  final SupabaseTransport transport;
+  final bool Function() current;
+  @override
+  ConsumerState<_HistoryPage> createState() => _HistoryState();
+}
+
+class _HistoryState extends ConsumerState<_HistoryPage> {
+  final token = PatientSearchCancellation();
+  final rows = <Map>[];
+  bool loading = false, more = true, error = false;
+  bool get valid {
+    if (!mounted || !widget.current()) return false;
+    final m = ref.read(membershipProvider);
+    final auth = ref.read(authProvider);
+    final staff = ref.read(currentStaffProvider);
+    return m.isOwner &&
+        !m.revoked &&
+        !m.leaseExpired &&
+        (staff == null || staffIsAdmin(staff)) &&
+        auth is SignedIn &&
+        auth.user.uid == ref.read(reposProvider).db.getOwnerUid() &&
+        identical(widget.transport, ref.read(syncContextProvider).transport);
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (valid) load();
+    });
+  }
+
+  Future<void> load() async {
+    if (!valid || loading || !more) return;
+    setState(() {
+      loading = true;
+      error = false;
+    });
+    try {
+      final page = await widget.transport.historyPage(
+        widget.hit.id,
+        widget.hit.clinicId,
+        rows.lastOrNull,
+        token,
+      );
+      if (!valid) return;
+      setState(() {
+        rows.addAll(page.take(20));
+        more = page.length > 20;
+      });
+    } catch (_) {
+      if (valid) setState(() => error = true);
+    } finally {
+      if (mounted) setState(() => loading = false);
+    }
+  }
+
+  @override
+  void dispose() {
+    token.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    ref.watch(authProvider);
+    ref.watch(currentStaffProvider);
+    ref.watch(membershipProvider);
+    ref.watch(syncContextProvider);
+    if (!valid) return const Scaffold(body: Center(child: BackButton()));
+    return Scaffold(
+      appBar: AppBar(title: Text(widget.hit.name)),
+      body: ListView.builder(
+        itemCount: rows.length + 2,
+        itemBuilder: (_, i) {
+          if (i == 0) {
+            return ListTile(
+              title: Text(widget.hit.clinicId),
+              subtitle: const Text('زيارات سابقة • للقراءة فقط'),
+            );
+          }
+          if (i <= rows.length) {
+            final row = rows[i - 1];
+            return Card(
+              child: ListTile(
+                leading: const Icon(Icons.history),
+                title: Text('${row["description"]}'),
+                subtitle: Text('${row["visit_date"]}'),
+              ),
+            );
+          }
+          if (loading) {
+            return const AppSkeleton(
+              variant: AppSkeletonVariant.searchRow,
+              itemCount: 3,
+            );
+          }
+          if (more) {
+            return TextButton(
+              onPressed: load,
+              child: Text(
+                error ? 'تعذّر التحميل • إعادة المحاولة' : 'عرض المزيد',
+              ),
+            );
+          }
+          return rows.isEmpty
+              ? const Center(child: Text('لا توجد زيارات في هذه العيادة'))
+              : const SizedBox.shrink();
+        },
+      ),
     );
   }
 }

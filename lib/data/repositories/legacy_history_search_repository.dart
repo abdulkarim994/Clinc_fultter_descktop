@@ -14,9 +14,9 @@ class LegacyHistoryCard {
   const LegacyHistoryCard({
     required this.table, required this.storageId, required this.sourceRowid,
     required this.name, required this.clinic, required this.phone,
-    required this.cursor, required this.revision,
+    this.date='',this.service='', required this.cursor, required this.revision,
   });
-  final String table, storageId, name, clinic, phone;
+  final String table, storageId, name, clinic, phone,date,service;
   final int sourceRowid;
   final LegacyHistoryCursor cursor;
   final Object revision;
@@ -101,6 +101,8 @@ class LegacyHistorySearchRepository {
   }
 
   String _projection(String table) => '''SELECT '$table' AS source_table,
+    ${_text(table == 'records' ? 'service' : 'type', table == 'records' ? 'h.service' : 'h.type')} AS service,
+    ${_text('date', 'h.date')} AS date,
     h.id AS storage_id, h.rowid AS source_rowid,
     ${_text('name', 'h.patient_name')} AS name,
     ${_text('clinic', table == 'records' ? 'h.clinic' : 'h.clinic_id')} AS clinic,
@@ -109,7 +111,7 @@ class LegacyHistorySearchRepository {
 
   LegacyHistoryPage searchPage(String query, {
     Set<String>? allowedClinics, String? clinic,
-    LegacyHistoryCursor? after, int limit = 20,
+    LegacyHistoryCursor? after, int limit = 20, bool exactName=false,
   }) {
     if (query.trim().isEmpty || (allowedClinics?.isEmpty ?? false)) {
       return const LegacyHistoryPage([]);
@@ -117,9 +119,14 @@ class LegacyHistorySearchRepository {
     registerPatientSearchFunctions(_db);
     final start = revision;
     final args = <Object?>[];
+    String exact(){
+      if(!exactName)return '';
+      args.add(query);
+      return ' AND h.patient_name=?';
+    }
     final sources = [
       for (final table in ['records', 'prosthetics'])
-        '${_projection(table)} FROM $table h WHERE ${_eligible(table, args, allowedClinics, clinic)}',
+        '${_projection(table)} FROM $table h WHERE ${_eligible(table, args, allowedClinics, clinic)}${exact()}',
     ];
     final size = limit.clamp(1, 20);
     args.addAll([normalizeSearchName(query), normalizeSearchPhone(query), isPhoneLikeQuery(query) ? 1 : 0]);
@@ -137,7 +144,7 @@ class LegacyHistorySearchRepository {
         WHEN instr(nn,i.nq) > 0 OR (i.phone_mode AND
           (instr(p4_search_phone(phone),i.dq) > 0 OR instr(p4_search_phone(phone2),i.dq) > 0)) THEN 2
         ELSE -1 END bucket FROM normalized n CROSS JOIN input i WHERE trim(name) <> '')
-      SELECT source_table, storage_id, source_rowid, name, clinic, phone, nn, bucket
+      SELECT source_table, storage_id, source_rowid, name, clinic, phone, date, service, nn, bucket
       FROM ranked WHERE bucket >= 0
         ${after == null ? '' : 'AND (bucket,nn,source_table,storage_id) > (?,?,?,?)'}
       ORDER BY bucket, nn COLLATE BINARY, source_table COLLATE BINARY, storage_id COLLATE BINARY LIMIT ?''', args);
@@ -146,6 +153,7 @@ class LegacyHistorySearchRepository {
       for (final r in rows.take(size)) LegacyHistoryCard(
         table: r['source_table'] as String, storageId: r['storage_id'] as String,
         sourceRowid: r['source_rowid'] as int, name: r['name'] as String,
+        date:r['date'] as String, service:r['service'] as String,
         clinic: r['clinic'] as String, phone: r['phone'] as String,
         cursor: (bucket: r['bucket'] as int, name: r['nn'] as String,
           table: r['source_table'] as String, id: r['storage_id'] as String),
@@ -167,8 +175,6 @@ class LegacyHistorySearchRepository {
     final eligible = _eligible(card.table, args, allowedClinics, clinic);
     args.addAll([card.storageId, card.sourceRowid]);
     final rows = _db.query('''${_projection(card.table)},
-      ${_text(card.table == 'records' ? 'service' : 'type', card.table == 'records' ? 'h.service' : 'h.type')} AS service,
-      ${_text('date', 'h.date')} AS date,
       ${_text('notes', "''")} AS notes
       FROM ${card.table} h WHERE $eligible AND h.id = ? AND h.rowid = ? LIMIT 1''', args);
     if (card.revision != revision || rows.isEmpty) return null;

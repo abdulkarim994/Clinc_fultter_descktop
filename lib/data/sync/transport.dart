@@ -343,8 +343,12 @@ abstract interface class FileCodeSearchTransport {
 
 /// صفُّ نتيجةٍ **نحيف**: ما يلزم بطاقةَ النتيجة فقط (لا حمولةَ ولا ملفَّ كاملاً).
 class PatientSearchRow {
+  final bool registered;
+  final String lastActivity;
   const PatientSearchRow({
     required this.id,
+    this.registered = true,
+    this.lastActivity = '',
     required this.name,
     this.fileCode = '',
     this.clinicId = '',
@@ -439,6 +443,14 @@ class PatientSearchCancellation {
 }
 
 /// Optional capability. Legacy unified transports remain source compatible.
+abstract interface class ClinicPatientSearchTransport implements CancellablePatientSearchTransport {
+  @override
+  Future<PatientSearchResult> searchPatientsV2Cancellable({
+    required String query, PatientSearchCursor? after, int limit = 21,
+    required PatientSearchCancellation cancellation, String? clinic,
+  });
+}
+
 abstract interface class CancellablePatientSearchTransport {
   Future<PatientSearchResult> searchPatientsV2Cancellable({
     required String query,

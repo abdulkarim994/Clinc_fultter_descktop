@@ -410,6 +410,7 @@ class ProfileRevCache {
     );
   }
 
+  final Map<String,List<JMap>> raw = {};
   final Object key;
   final Repositories repos;
   late final LazyIdentityResolver resolver;
@@ -558,7 +559,8 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     return row == null ? null : Map<String, Object?>.from(row);
   }
 
-  List<JMap> get _recordsRaw {
+  List<JMap> get _recordsRaw => _cache().raw.putIfAbsent('records', _readRecords);
+  List<JMap> _readRecords() {
     final repos = ref.read(reposProvider);
     final exact = widget.patientId.trim();
     final rows = exact.isNotEmpty
@@ -589,7 +591,8 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
   ///  م470 — ولا moneyTables أيضاً (التاريخُ كلُّه في الذاكرة): مجموعةٌ أعمُّ
   ///  مفهرسةٌ بترتيب الجدول ([prosByLegacyName]) ثم **المسندُ نفسُه**،
   ///  وتوحيدُ المثيل ([ProfileRevCache.canon]) لأن صفوفَه كانت من moneyTables.
-  List<JMap> get _prosRaw {
+  List<JMap> get _prosRaw => _cache().raw.putIfAbsent('pros', _readPros);
+  List<JMap> _readPros() {
     final repos = ref.read(reposProvider);
     final exact = widget.patientId.trim();
     final rows = exact.isNotEmpty
@@ -605,7 +608,8 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     ];
   }
 
-  List<JMap> get _debtsRaw {
+  List<JMap> get _debtsRaw => _cache().raw.putIfAbsent('debts', _readDebts);
+  List<JMap> _readDebts() {
     final repos = ref.read(reposProvider);
     final exact = widget.patientId.trim();
     final rows = exact.isNotEmpty
@@ -641,6 +645,11 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
       ref.read(patientsRevProvider),
       ref.read(financeRevProvider),
       ref.read(apptRevProvider),
+      repos.db.getOwnerUid(),
+      name,
+      clinic,
+      widget.patientId,
+      widget.identity,
     );
     final c = _revCache;
     if (c != null && c.key == key) return c;
@@ -3034,7 +3043,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                               // م171 — المواعيد بعد الديون وقبل الأشعة (طلب المالك).
                               _secTab(
                                 'appts',
-                                'المواعيد${_patientAppts().isNotEmpty ? ' (${_patientAppts().length})' : ''}',
+                                'المواعيد',
                                 Icons.event_note_rounded,
                               ),
                               // م348 — تبويبُ الأشعة يتبع الخطة: `allow_xray=false`
@@ -3330,7 +3339,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
         // م172 — صارت **سياقيةً بحسب التبويب** (قرار المالك): الزيارات «+»،
         // الديون «تسجيل دفعة» ذهبيةً إن وُجد دينٌ مفتوح، المواعيد «حجز
         // موعد»، الأشعة زرا «تصوير/رفع» متراصان، وخطة العلاج بلا زر.
-        floatingActionButton: _contextFab(activeDebts),
+        floatingActionButton: ref.watch(initialDataPendingProvider) ? null : _contextFab(activeDebts),
         floatingActionButtonLocation: FloatingActionButtonLocation.endFloat,
       ),
     );

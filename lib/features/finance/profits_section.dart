@@ -333,7 +333,14 @@ class _ProfitsSectionState extends ConsumerState<ProfitsSection> {
                 final view = serverYearView(selectedYear, months,
                     frozenRowsOf: (m) => frozenClinicProfitRows(cfg, m),
                     lenient: true)!;
-                return _yearlyRender(view.report, null, view.clinicRows, cur, ratesOn);
+                final previous = '${int.parse(selectedYear)-1}';
+                final prior = years.contains(previous)
+                    ? ref.watch(profitPeriodProvider(previous)).asData?.value : null;
+                final comparison = prior != null && prior.pending == 0 && !prior.stale &&
+                    prior.months.values.every((m)=>m.doctorPct == doctorPct)
+                    ? serverYearView(previous, prior.months,
+                        frozenRowsOf: (m) => frozenClinicProfitRows(cfg, m)) : null;
+                return _yearlyRender(view.report, comparison?.report, view.clinicRows, cur, ratesOn);
               });
               if (remote != null) return remote;
               // السنويةُ تقرأ السنةَ المختارة **والسابقة** (مقارنةُ العام

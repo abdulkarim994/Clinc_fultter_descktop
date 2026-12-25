@@ -101,6 +101,9 @@ void main() {
       warnIfMissed: false,
     );
     await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('st-show')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
   }
 
   // م133 — مفتاح الإجمالي الحيّ في القسم الجديد `st-total` بدل

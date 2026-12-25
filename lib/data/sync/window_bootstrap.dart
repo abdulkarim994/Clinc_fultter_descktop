@@ -177,9 +177,15 @@ Future<int?> runWindowBootstrap(
       }
     }
 
+    ctx.startupAccessReady = false;
     report(1);
     for (final ph in const [1, 0, 2, 3, 4, 5, 7, 8]) {
       await runPhase(ph);
+      if (ph == 2) {
+        // Settings and staff pages are complete, even if clinical pages lag.
+        ctx.startupAccessReady = true;
+        report(1);
+      }
     }
     final hw0 = highWater;
     if (hw0 == null || hw0 <= 0) {

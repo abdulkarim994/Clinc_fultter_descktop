@@ -6,7 +6,8 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../app/providers.dart' show reposProvider, membershipClockProvider;
+import '../../app/providers.dart' show reposProvider, membershipClockProvider, syncContextProvider;
+import '../../data/cloud/supabase_transport.dart';
 import '../../data/repositories/legacy_history_search_repository.dart';
 import 'legacy_history_screen.dart';
 import 'patient_search_scope.dart';
@@ -14,7 +15,8 @@ import 'patient_search_scope.dart';
 class LegacyHistorySearchSection extends ConsumerStatefulWidget {
   const LegacyHistorySearchSection({super.key, required this.query, this.clinic,
     required this.intentGeneration, required this.isIntentCurrent,
-    this.canonicalNames = const {}});
+    this.canonicalNames = const {},this.exactName=false});
+  final bool exactName;
   final String query;
   final String? clinic;
   final int intentGeneration;
@@ -33,10 +35,11 @@ class _LegacyHistorySearchSectionState extends ConsumerState<LegacyHistorySearch
   Object? _revision;
   int? _pageGeneration;
   bool _more = false;
+  String? _expanded;
   Timer? _lease;
 
   void _page(LegacyHistorySearchRepository repo, PatientSearchScopeSnapshot scope, {bool more = false}) {
-    final page = repo.searchPage(widget.query, allowedClinics: scope.allowedClinics,
+    final page = repo.searchPage(widget.query,exactName:widget.exactName, allowedClinics: scope.allowedClinics,
       clinic: scope.selectedClinic, after: more && _cards.isNotEmpty ? _cards.last.cursor : null);
     if (!more) _cards.clear();
     _cards.addAll(page.cards);
@@ -94,16 +97,20 @@ class _LegacyHistorySearchSectionState extends ConsumerState<LegacyHistorySearch
       _lease?.cancel();
       return const SizedBox.shrink();
     }
+    if(!widget.exactName && ref.watch(syncContextProvider).transport is SupabaseTransport && _expanded!=query){
+      return TextButton.icon(onPressed:()=>setState(()=>_expanded=query),icon:const Icon(Icons.history),
+        label:const Text('البحث أيضاً في الزيارات المحلية غير المرتبطة بملف'));
+    }
     final repo = LegacyHistorySearchRepository(ref.read(reposProvider));
     if (_pageGeneration != generation || _scope != scope || _revision != repo.revision) _page(repo, scope);
-    if (_cards.isEmpty) return const SizedBox.shrink();
+    if (_cards.isEmpty) return widget.exactName ? const Text('لا توجد زيارات محلية مطابقة. ابحث برقم الملف أو الهاتف.') : const SizedBox.shrink();
     final counts = <String, int>{};
     for (final card in _cards) {
       counts.update(card.name, (n) => n + 1, ifAbsent: () => 1);
     }
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
       const Padding(padding: EdgeInsets.symmetric(vertical: 8), child: Text(
-        'سجلات تاريخية محلية — هوية غير مثبتة', key: Key('legacy-history-local-label'))),
+        'زيارات سابقة غير مرتبطة بملف • للقراءة فقط', key: Key('legacy-history-local-label'))),
       for (final card in _cards)
         KeyedSubtree(
           // Unique legacy-only alias preserves automation; source key is always
@@ -116,8 +123,8 @@ class _LegacyHistorySearchSectionState extends ConsumerState<LegacyHistorySearch
             title: Text(card.name, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
             subtitle: Text([
               card.clinic.trim().isEmpty ? 'العيادة غير محددة' : card.clinic,
-              card.table == 'records' ? 'سجل محلي' : 'تركيبة محلية',
-              card.storageId,
+              if(card.date.isNotEmpty) card.date,
+              card.service.isNotEmpty ? card.service : card.table == 'records' ? 'زيارة' : 'تركيبة',
               if (card.phone.isNotEmpty) card.phone,
             ].join(' • '), softWrap: true),
             trailing: const Icon(Icons.chevron_left_rounded),
@@ -133,4 +140,11 @@ class _LegacyHistorySearchSectionState extends ConsumerState<LegacyHistorySearch
       }, child: const Text('المزيد من السجلات المحلية')),
     ]);
   }
+}
+
+void showLegacyVisits(BuildContext context,String name,String clinic){
+  showModalBottomSheet<void>(context:context, useSafeArea:true,builder:(_)=>SingleChildScrollView(
+    padding:const EdgeInsets.all(16),
+    child:LegacyHistorySearchSection(query:name, clinic:clinic,exactName:true,
+      intentGeneration:0,isIntentCurrent:(_)=>context.mounted)));
 }

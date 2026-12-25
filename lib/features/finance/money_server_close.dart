@@ -3,6 +3,11 @@
 library;
 
 import 'dart:async';
+import 'dart:convert';
+import '../../data/db/local_db.dart';
+import '../../data/sync/db_sync.dart' show getMetaValue;
+import '../../widgets/app_skeleton.dart';
+import '../staff/staff_session.dart' show currentStaffProvider;
 import 'package:flutter/material.dart';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -198,73 +203,266 @@ class ServerYear {
   bool get waitingClose => unclosed.isNotEmpty && !gaveUp;
 }
 
+ServerClosedMonth? verifiedMonth(List<ClosedMonthRow> rows, String month) {
+  if (rows.length == 1 &&
+      rows.single.month == month &&
+      rows.single.source == 'empty' &&
+      !rows.single.pendingReclose &&
+      rows.single.fields['empty_verified'] == true &&
+      rows.single.doctorPct != null) {
+    return ServerClosedMonth(
+      const MonthMoney({'exp/total': 0}, []),
+      rows.single.doctorPct!,
+    );
+  }
+  return serverClosedMonthFromRows(rows, month, allowLive: true);
+}
+
+/// Cloud summaries stay separate from locally reconstructed snapshots.
+class ProfitMonthStore {
+  ProfitMonthStore(this.db, this.uid, this.scope);
+  final LocalDb db;
+  final String uid, scope;
+  String _key(String month) => 'profit.v1.${jsonEncode([uid, scope, month])}';
+
+  ({List<ClosedMonthRow> rows, DateTime at})? read(String month) {
+    if (db.getOwnerUid() != uid) return null;
+    try {
+      final raw = getMetaValue(db, _key(month));
+      if (raw is! String) return null;
+      final data = jsonDecode(raw);
+      final rows = [
+        for (final r in data['rows'] as List) ClosedMonthRow.fromJson(r),
+      ];
+      if (verifiedMonth(rows, month) == null) return null;
+      return (rows: rows, at: DateTime.parse(data['at']));
+    } catch (_) {
+      return null;
+    }
+  }
+
+  void write(Map<String, List<ClosedMonthRow>> batches, DateTime at) {
+    if (db.getOwnerUid() != uid) return;
+    db.transaction(() {
+      for (final entry in batches.entries) {
+        if (verifiedMonth(entry.value, entry.key) == null) {
+          throw const FormatException('Incomplete monthly summary');
+        }
+        final encoded = jsonEncode({
+          'at': at.toUtc().toIso8601String(),
+          'rows': entry.value,
+        });
+        db.execute(
+          'INSERT OR REPLACE INTO sync_meta(key,value,user_id,updated_at) '
+          "VALUES(?,?,?,datetime('now'))",
+          [_key(entry.key), encoded, uid],
+        );
+      }
+    });
+  }
+}
+
+typedef ProfitPeriod = ({
+  Map<String, ServerClosedMonth> months,
+  int pending,
+  DateTime? saved,
+  bool stale,
+});
+
 final profitPeriodProvider = StreamProvider.autoDispose
-    .family<({Map<String, ServerClosedMonth> months, int pending}), String>((
-      ref,
-      period,
-    ) async* {
+    .family<ProfitPeriod, String>((ref, period) async* {
       final transport = ref.watch(moneyCloseTransportProvider);
       if (transport == null) return;
-      ref.watch(financeRevProvider);
-      final membership = ref.watch(membershipProvider);
-      if (membership.revoked || membership.leaseExpired) {
-        throw StateError('Expired finance scope');
+      final session = ref.watch(authProvider);
+      final db = ref.watch(localDbProvider);
+      final access = ref.watch(
+        membershipProvider.select(
+          (v) => (
+            v.locked,
+            v.permissionLeaseExpired,
+            v.membership?.tenantId,
+            v.membership?.permissionEpoch,
+            v.membership?.isClinicScoped,
+            v.membership?.active,
+            v.membership?.epoch,
+          ),
+        ),
+      );
+      final staff = ref.watch(currentStaffProvider);
+      ref.watch(accountEpochProvider);
+      final rev = ref.watch(financeRevProvider);
+      final online = ref.watch(onlineProvider);
+      if (session is! SignedIn ||
+          session.user.uid != db.getOwnerUid() ||
+          access.$1 ||
+          access.$2 ||
+          access.$5 == true ||
+          access.$6 != true) {
+        throw StateError('Invalid finance scope');
       }
+      final store = ProfitMonthStore(
+        db,
+        session.user.uid,
+        jsonEncode([
+          access.$3,
+          access.$4,
+          access.$7,
+          staff?['id'],
+          staff?['role'],
+          staff?['perms'],
+          kMoneySnapshotCalcVersion,
+        ]),
+      );
       final monthly = period.length == 7;
-      for (var attempt = 0; attempt <= 15 && ref.mounted; attempt++) {
-        final rows = monthly
-            ? await transport.readMonth(period)
-            : await transport.getYear(period);
-        if (!ref.mounted) return;
-        final missing = {
-          for (final r in rows)
-            if (r.source == 'unclosed') r.month,
-        };
-        final pending = {
-          ...missing,
-          for (final r in rows)
-            if (r.pendingReclose) r.month,
-        };
-        if (pending.isEmpty) {
-          final months = serverClosedMonthsOfYear(rows, allowLive: true);
-          for (final row in rows.where(
-            (r) =>
-                r.source == 'empty' &&
-                r.fields['empty_verified'] == true &&
-                rows.where((x) => x.month == r.month).length == 1,
-          )) {
-            months[row.month] = ServerClosedMonth(
-              const MonthMoney({'exp/total': 0}, []),
-              row.doctorPct ?? 0,
-            );
+      final keys = monthly
+          ? [period]
+          : [
+              for (var i = 1; i <= 12; i++)
+                '$period-${i.toString().padLeft(2, '0')}',
+            ];
+      final cached = {
+        for (final m in keys)
+          m: ?store.read(m),
+      };
+      final prior = {
+        for (final e in cached.entries)
+          e.key: verifiedMonth(e.value.rows, e.key)!,
+      };
+      final complete = cached.length == keys.length;
+      final saved = complete
+          ? cached.values
+                .map((e) => e.at)
+                .reduce((a, b) => a.isBefore(b) ? a : b)
+          : null;
+      if (complete) {
+        yield (months: prior, pending: 0, saved: saved, stale: true);
+      }
+      if (!ref.mounted) return;
+      if (!online) {
+        if (!complete) throw StateError('Offline');
+        return;
+      }
+      final refresh = Timer(const Duration(minutes: 2), ref.invalidateSelf);
+      ref.onDispose(refresh.cancel);
+      try {
+        var changed = keys;
+        if (cached.isNotEmpty) {
+          try {
+            final versions = await transport.versions(keys);
+            if (!ref.mounted) return;
+            changed = keys.where((m) {
+              final local = cached[m];
+              if (local == null) return true;
+              final row = local.rows.first;
+              if (row.source == 'live' && versions[m] == -1) {
+                final age = DateTime.now().difference(local.at);
+                return age.isNegative ||
+                    age >= const Duration(minutes: 2) ||
+                    _liveRevisions[db]?[store._key(m)] != rev;
+              }
+              return row.source == 'empty'
+                  ? versions[m] != 0
+                  : row.source != 'closed' || versions[m] != row.revision;
+            }).toList();
+          } on MoneyCloseException catch (e) {
+            if (e.statusCode != 404) rethrow;
           }
-          if (monthly
-              ? months.length != 1 || !months.containsKey(period)
-              : months.length != 12 ||
-                    List.generate(
-                      months.length,
-                      (i) => '$period-${(i + 1).toString().padLeft(2, "0")}',
-                    ).any((m) => !months.containsKey(m))) {
-            throw StateError('Incomplete profit period');
-          }
-          yield (months: months, pending: 0);
-          return;
         }
-        if (attempt == 15) throw StateError('Pending month close');
-        if (attempt == 0 && missing.isNotEmpty) {
-          await transport.requestClose(missing.toList()..sort());
+        for (var attempt = 0; attempt <= 15 && ref.mounted; attempt++) {
+          final fetched = changed.isEmpty
+              ? <ClosedMonthRow>[]
+              : changed.length == 1
+              ? await transport.readMonth(changed.single)
+              : changed.length == 12
+              ? await transport.getYear(period)
+              : await transport.getMonths(changed);
           if (!ref.mounted) return;
+          if (fetched.any((r) => !changed.contains(r.month))) {
+            throw const FormatException();
+          }
+          final rows = [
+            for (final k in keys)
+              if (!changed.contains(k)) ...cached[k]!.rows,
+            ...fetched,
+          ];
+          final missing = {
+            for (final r in rows)
+              if (r.source == 'unclosed') r.month,
+          };
+          final pending = {
+            ...missing,
+            for (final r in rows)
+              if (r.pendingReclose) r.month,
+          };
+          if (pending.isEmpty) {
+            final months = serverClosedMonthsOfYear(rows, allowLive: true);
+            for (final row in rows.where(
+              (r) =>
+                  r.source == 'empty' &&
+                  r.fields['empty_verified'] == true &&
+                  rows.where((x) => x.month == r.month).length == 1,
+            )) {
+              months[row.month] = ServerClosedMonth(
+                const MonthMoney({'exp/total': 0}, []),
+                row.doctorPct ?? 0,
+              );
+            }
+            if (monthly
+                ? months.length != 1 || !months.containsKey(period)
+                : months.length != 12 ||
+                      List.generate(
+                        months.length,
+                        (i) => '$period-${(i + 1).toString().padLeft(2, "0")}',
+                      ).any((m) => !months.containsKey(m))) {
+              throw StateError('Incomplete profit period');
+            }
+            final now = DateTime.now();
+            if (changed.isNotEmpty) {
+              final batches = {
+                for (final m in changed)
+                  m: fetched.where((e) => e.month == m).toList(),
+              };
+              store.write(batches, now);
+              for (final e in batches.entries) {
+                if (e.value.first.source == 'live') {
+                  (_liveRevisions[db] ??= {})[store._key(e.key)] = rev;
+                }
+              }
+            }
+            yield (
+              months: months,
+              pending: 0,
+              saved: saved ?? now,
+              stale: false,
+            );
+            return;
+          }
+          if (attempt == 15) throw StateError('Pending month close');
+          if (attempt == 0 && missing.isNotEmpty) {
+            await transport.requestClose(missing.toList()..sort());
+            if (!ref.mounted) return;
+          }
+          yield (
+            months: complete ? prior : <String, ServerClosedMonth>{},
+            pending: pending.length,
+            saved: saved,
+            stale: true,
+          );
+          final wake = Completer<void>();
+          final timer = Timer(const Duration(seconds: 20), wake.complete);
+          ref.onDispose(() {
+            timer.cancel();
+            if (!wake.isCompleted) wake.complete();
+          });
+          await wake.future;
         }
-        yield (months: <String, ServerClosedMonth>{}, pending: pending.length);
-        final wake = Completer<void>();
-        final timer = Timer(const Duration(seconds: 20), wake.complete);
-        ref.onDispose(() {
-          timer.cancel();
-          if (!wake.isCompleted) wake.complete();
-        });
-        await wake.future;
+      } on MoneyCloseException catch (e) {
+        if (!complete || e.forbidden || e.statusCode == 401) rethrow;
+        yield (months: prior, pending: 0, saved: saved, stale: true);
       }
     }, retry: (_, _) => null);
+
+final _liveRevisions = Expando<Map<String, int>>();
 
 /// Null selects the existing local-only configuration.
 Widget? serverProfitBody(
@@ -281,10 +479,16 @@ Widget? serverProfitBody(
   final state = ref.watch(provider);
   final data = state.value;
   if (state.isLoading && !state.hasError) {
-    return const Center(child: CircularProgressIndicator());
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(16),
+      child: AppSkeleton(
+        variant: AppSkeletonVariant.tableRow,
+        itemCount: period.length == 4 ? 8 : 5,
+      ),
+    );
   }
   if (!state.hasError && data != null) {
-    if (data.pending > 0) {
+    if (data.pending > 0 && data.months.isEmpty) {
       return Center(
         child: Text(
           'بانتظار إقفال الأشهر المتبقية (${data.pending})',
@@ -293,7 +497,22 @@ Widget? serverProfitBody(
       );
     }
     if (data.months.values.every((m) => m.doctorPct == pct)) {
-      return render(data.months);
+      if (!data.stale) return render(data.months);
+      final date = data.saved?.toLocal().toString().substring(0, 16);
+      return Column(
+        children: [
+          TextButton.icon(
+            onPressed: () => ref.invalidate(provider),
+            icon: const Icon(Icons.refresh),
+            label: Text(
+              data.pending > 0
+                  ? 'جارٍ تحديث الإغلاق · آخر حفظ $date'
+                  : 'آخر حفظ $date · تحديث',
+            ),
+          ),
+          Expanded(child: render(data.months)),
+        ],
+      );
     }
   }
   return Center(

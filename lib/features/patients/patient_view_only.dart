@@ -8,7 +8,7 @@ import '../../data/cloud/supabase_transport.dart' show SupabaseTransport;
 import '../../data/sync/context.dart';
 import '../../data/sync/transport.dart' show PatientSearchCancellation;
 import '../../widgets/app_skeleton.dart';
-import '../staff/staff_session.dart' show currentStaffProvider;
+import '../staff/staff_session.dart' show currentStaffProvider, staffIsAdmin;
 import 'audit_trail.dart';
 
 /// Temporary exact-ID view for an online owner. No sync cursor, SQLite merge
@@ -56,7 +56,7 @@ class _PatientViewOnlyState extends ConsumerState<PatientViewOnly> {
         widget.source.isStaleEpoch ||
         !identical(ref.read(syncContextProvider), widget.source) ||
         widget.source.db.getOwnerUid() != widget.owner ||
-        ref.read(currentStaffProvider) != null) {
+        (ref.read(currentStaffProvider) != null && !staffIsAdmin(ref.read(currentStaffProvider)))) {
       return false;
     }
     final actor = ref.read(authProvider);

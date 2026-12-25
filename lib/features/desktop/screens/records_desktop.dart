@@ -17,6 +17,7 @@
 library;
 
 import 'dart:async';
+import '../../patients/legacy_history_search_section.dart' show showLegacyVisits;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart'
@@ -57,7 +58,7 @@ import '../../patients/patients_tab.dart'
         clinicsPageKeyOf,
         clinicsPageRowsProvider,
         homeJumpProvider,
-        kClinicPageSize,
+        kClinicPageSize, PendingPatientList,
         patientsRevProvider,
         patientRenameSource,
         triHistoryCandidates;
@@ -460,7 +461,7 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
       autoPrint: autoPrint,
     );
     if (target == null) {
-      _snack('تعذّر تحديد الملف بدقة — استخدم البحث بالهاتف أو رقم الملف');
+      showLegacyVisits(context,agg.name,agg.clinic);
       return;
     }
     if (!_liveScope().permitsClinic(target.clinic)) return;
@@ -1673,7 +1674,9 @@ class _MasterPanel extends StatelessWidget {
                     ],
                   )
                 : rows.isEmpty
-                ? _EmptyList(hasQuery: searchCtl.text.isNotEmpty)
+                ? Consumer(builder: (_, ref, _) => ref.watch(initialDataPendingProvider)
+                    ? const PendingPatientList()
+                    : _EmptyList(hasQuery: searchCtl.text.isNotEmpty))
                 : ListView.builder(
                     controller: listController,
                     // أداء مضمون: الارتفاع ثابت لكل بند.

@@ -108,7 +108,7 @@ class _LegacyHistoryScreenState extends ConsumerState<LegacyHistoryScreen> {
             const SizedBox(height: 16),
             Text(target.card.clinic.trim().isEmpty ? 'العيادة غير محددة' : target.card.clinic),
             if (target.card.phone.isNotEmpty) Text(target.card.phone),
-            Text('${target.card.table == 'records' ? 'سجل' : 'تركيبة'}: ${target.card.storageId}'),
+            Text(target.card.table == 'records' ? 'زيارة' : 'تركيبة'),
             if (source.date.isNotEmpty) Text(source.date),
             if (source.service.isNotEmpty) Text(source.service),
             if (source.notes.isNotEmpty) Text(source.notes),

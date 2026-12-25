@@ -85,6 +85,9 @@ void main() {
     );
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.byKey(const Key('st-show')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
   }
 
   String total(WidgetTester tester) =>

@@ -80,6 +80,7 @@ import '../data/sync/retention.dart';
 import '../data/sync/fake_server.dart';
 import '../data/sync/feature_flags.dart' show syncFlags;
 import '../data/sync/transport.dart';
+import '../data/sync/pull.dart' show cursorKey, pullResumeKey;
 import '../data/sync/window_bootstrap.dart' show BootstrapProgress;
 import '../features/appointments/appointments_tab.dart'
     show
@@ -586,9 +587,13 @@ class MembershipController extends Notifier<MembershipState> {
         m.isClinicScoped &&
         (_permissionGrantedAt == null ||
             mono - _permissionGrantedAt! >= permissionLease);
-    ref.read(localDbProvider).guardMemberWrite = m == null
-        ? null
-        : (table, row) => guardClinicWrite(m, table, row, revoked: revoked);
+    ref.read(localDbProvider).guardMemberWrite = (table, row) {
+      if (ref.read(initialDataPendingProvider) &&
+          const {'patients','records','prosthetics','debts','expenses','appointments','xrays'}.contains(table)) {
+        throw StateError('انتظر اكتمال تحميل بيانات القسم قبل التعديل');
+      }
+      if (m != null) guardClinicWrite(m, table, row, revoked: revoked);
+    };
     return MembershipState(
       membership: m,
       lastRenewedAt: last,
@@ -772,7 +777,13 @@ final clinicSectionAllowedProvider = Provider.family<bool, ClinicSection>((
 
 /// Clinical, financial and configuration edits are owner/admin operations.
 /// Booking editors use their assigned-clinic repository guard instead.
+final initialDataPendingProvider = StateProvider<bool>((ref) {
+  ref.watch(accountEpochProvider);
+  return false;
+});
+
 final clinicMutationAllowedProvider = Provider<bool>((ref) {
+  if (ref.watch(initialDataPendingProvider)) return false;
   final state = ref.watch(membershipProvider);
   if (state.membership == null) return ref.watch(cloudConfigProvider) == null;
   return state.membership?.isClinicScoped != true && !state.locked;
@@ -1351,6 +1362,12 @@ final syncEngineProvider = Provider<SyncEngine>((ref) {
     // R4 — الشريطُ يظهر **فقط** أثناء طور التمهيد؛ أيُّ طورٍ آخر (اكتمال،
     // خطأ، خمول، إيقاف) يُخفيه — فلا يعلق شريطٌ دوّارٌ على الشاشة.
     final b = s.phase == 'bootstrap' ? s.boot : null;
+    if (!engine.ctx.isStaleEpoch && ref.read(initialDataPendingProvider) &&
+        (b?.coreReady == true || (s.phase == 'complete' &&
+         getMetaValue(engine.ctx.db, cursorKey) != null &&
+         '${getMetaValue(engine.ctx.db, pullResumeKey) ?? ''}'.isEmpty))) {
+      ref.read(initialDataPendingProvider.notifier).state = false;
+    }
     final next = (b == null || b.done) ? null : b;
     if (ref.read(bootstrapProgressProvider) != next) {
       ref.read(bootstrapProgressProvider.notifier).state = next;
