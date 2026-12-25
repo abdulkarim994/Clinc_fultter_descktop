@@ -124,24 +124,25 @@ class _DesktopTreasuryScreenState extends ConsumerState<DesktopTreasuryScreen> {
     // pane (or explicit fallback) registers demand for the exact month.
     if (totals == null || (!totalsView && effSel != null)) {
       ref.watch(rawMoneyMonthRequiredProvider(month));
-      tb = ref.watch(monthMoneyTablesProvider(month));
+      final monthTables = ref.watch(monthMoneyTablesProvider(month));
+      tb = monthTables;
       s = TreasurySlice(
         month,
-        records: tb.records,
-        prosthetics: tb.prosthetics,
-        debts: tb.debts,
+        records: monthTables.records,
+        prosthetics: monthTables.prosthetics,
+        debts: monthTables.debts,
       );
       if (totals == null) {
         final ex = ref.watch(reposProvider).expenses.monthExpenseTotals(month);
         totals = TreasuryMonthTotals.local(
           slice: s,
-          records: tb.records,
+          records: monthTables.records,
           expenseCash: ex.cash,
           expenseXfer: ex.xfer,
         );
       }
     }
-    final summary = totals!;
+    final summary = totals;
     final cur = ref.watch(currencyProvider);
     final clinics = ref.watch(clinicsProvider);
     final n = formatNumber;

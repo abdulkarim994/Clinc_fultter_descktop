@@ -25,8 +25,8 @@ PullRow row(int txid, String entity, String id, {
     'id': id,
     if (entity == 'settings') 'value': {'v': 'Synthetic clinic'},
     if (entity != 'settings') 'name': 'اسم اختباري',
-    if (patientId != null) 'patient_id': patientId,
-    if (clinicId != null) 'clinic_id': clinicId,
+    'patient_id': ?patientId,
+    'clinic_id': ?clinicId,
     if (entity == 'records') 'date': '2026-12-01',
   },
 );

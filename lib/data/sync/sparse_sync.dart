@@ -172,7 +172,7 @@ Future<SparsePullResult> _pullSparseScope(
 
   for (var p = 0; p < maxPages; p++) {
     if (!current()) return incomplete();
-    final page = await transport.pullSparseScope(
+    final page = await (transport as SparseSyncTransport).pullSparseScope(
       lower: lower, pageTxid: pageTxid, pageSeq: pageSeq, upto: upto,
       limit: pageSize, patientId: scope.patientId, clinicId: scope.clinicId,
     );
@@ -218,7 +218,7 @@ Future<SparsePullResult> _pullSparseScope(
     pageTxid = lastTxid;
     pageSeq = lastSeq;
     write(scope.resumeKey, PullResume(
-        lower: lower, upto: upto, pageTxid: pageTxid!, pageSeq: pageSeq).encode());
+        lower: lower, upto: upto!, pageTxid: pageTxid!, pageSeq: pageSeq).encode());
   }
   return incomplete();
 }

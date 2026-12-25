@@ -55,8 +55,9 @@ class TreasuryMonthTotals {
         json['actor'] != owner ||
         json['tenant'] != owner ||
         json['allScope'] != true ||
-        json['clinics'] is! Map)
+        json['clinics'] is! Map) {
       return null;
+    }
     // Preserve exact integer precision on both Dart native and web.
     bool valid(Object? n) =>
         n is int && n >= -9007199254740991 && n <= 9007199254740991;

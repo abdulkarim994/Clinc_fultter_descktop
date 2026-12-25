@@ -165,7 +165,9 @@ PatientSearchSession createAppPatientSearchSession(
         final clinic = row.clinicId.trim();
         if (!scope.isValid || !scope.serverEnabled ||
             (scope.selectedClinic != null && scope.selectedClinic != clinic) ||
-            !scope.permitsClinic(clinic)) return null;
+            !scope.permitsClinic(clinic)) {
+          return null;
+        }
         return row;
       }
       return projectPatientSearchRemoteRow(ref.read(reposProvider), scope, row);
@@ -193,7 +195,7 @@ PatientSearchSession createAppPatientSearchSession(
           PatientSearchFailure.unreachable,
         ));
       }
-      return transport.listThinPatients(
+      return (transport as ThinPatientDirectoryTransport).listThinPatients(
         clinic: scope.selectedClinic,
         allowedClinics: scope.allowedClinics,
         after: after,

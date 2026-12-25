@@ -60,7 +60,7 @@ void main() {
           owner: 'owner',
           clinic: 'A',
           rows: [local],
-          rpc: (_, __) async => response,
+          rpc: (_, _) async => response,
         ),
         isNull,
       );
@@ -77,7 +77,7 @@ void main() {
         owner: 'owner',
         clinic: 'A',
         rows: rows,
-        rpc: (_, __) async => throw StateError('must not call'),
+        rpc: (_, _) async => throw StateError('must not call'),
       ), isNull);
     }
   });
@@ -87,7 +87,7 @@ void main() {
       owner: 'owner',
       clinic: 'A',
       rows: [local],
-      rpc: (_, __) async => throw StateError('offline'),
+      rpc: (_, _) async => throw StateError('offline'),
     ), throwsStateError);
   });
 }

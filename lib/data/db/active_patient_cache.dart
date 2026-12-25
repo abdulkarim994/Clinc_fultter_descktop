@@ -46,9 +46,9 @@ class ActivePatientCache {
     final clinic = _text(row['clinic_id']).isNotEmpty
         ? _text(row['clinic_id'])
         : _text(row['clinic']);
-    final patient = pid.isNotEmpty
-        ? pid
-        : table == 'patients' ? _text(row['id']) : '';
+    // For registry rows the primary id is authoritative. Legacy patient_id
+    // fields may be aliases distinct from the actual registry primary key.
+    final patient = table == 'patients' ? _text(row['id']) : pid;
     recordMutation(clinicId: clinic, patientId: patient, atMs: atMs);
   }
 

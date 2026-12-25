@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:dental_clinic_flutter/data/db/active_patient_cache.dart';
 import 'package:dental_clinic_flutter/data/db/local_db.dart';
 import 'package:dental_clinic_flutter/data/repositories/records_repository.dart';
+import 'package:dental_clinic_flutter/data/repositories/patients_repository.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
@@ -89,6 +90,20 @@ void main() {
     expect(activity(), isNull);
     expect(records.getById('visit-1'), isNull);
     expect(kicks, 0);
+  });
+
+  test('registry mutation uses exact primary id, not legacy alias', () {
+    final patients = PatientsRepository(db);
+    patients.upsertLocal({
+      'id': 'registry-opaque-id',
+      'name': 'اختبار',
+      'patient_id': 'legacy-alias',
+      'clinic_id': 'clinic-a',
+    });
+    expect(cache.isActive(
+        clinicId: 'clinic-a', patientId: 'registry-opaque-id'), isTrue);
+    expect(cache.isActive(
+        clinicId: 'clinic-a', patientId: 'legacy-alias'), isFalse);
   });
 
   test('delete of known visit is an actual mutation; unknown delete is not', () {
