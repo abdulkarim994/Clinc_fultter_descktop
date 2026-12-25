@@ -1,10 +1,14 @@
 import 'dart:async';
+import 'dart:io';
 
+import 'package:dental_clinic_flutter/core/error_log.dart'
+    show initErrorLog, disposeErrorLog;
 import 'package:dental_clinic_flutter/data/repositories/patient_read_repository.dart';
 import 'package:dental_clinic_flutter/features/patients/patient_profile_reads.dart';
 import 'package:dental_clinic_flutter/features/patients/patient_visits_list.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:sqlite3/sqlite3.dart' show SqliteException;
 
 import 'support/phase3_patient_fixture.dart';
 
@@ -25,6 +29,119 @@ void main() {
     });
   });
   tearDown(() => fixture.dispose());
+
+  test(
+    'busy first page retries without exposing a premature failure',
+    () async {
+      final scope = fixture.scope();
+      var calls = 0;
+      final session = PatientVisitPageSession(
+        PatientProfileReads(fixture.repos),
+        scope,
+        readPage: (_, _) async {
+          calls++;
+          if (calls < 3) {
+            throw SqliteException(extendedResultCode: 5, message: 'busy');
+          }
+          return fixture.repos.patientReads.readVisitPage(scope);
+        },
+        readContexts: (scope, keys) async =>
+            fixture.repos.patientReads.readVisitContexts(scope, keys),
+      );
+      addTearDown(session.dispose);
+      final flight = session.loadInitial();
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      expect(session.isLoading, isTrue);
+      expect(session.pageError, isNull);
+      await flight;
+      expect(calls, 3);
+      expect(session.items, hasLength(1));
+      expect(session.pageError, isNull);
+    },
+  );
+
+  test('locked visit contexts retry for the loaded page only', () async {
+    final scope = fixture.scope();
+    var pageCalls = 0;
+    var contextCalls = 0;
+    final session = PatientVisitPageSession(
+      PatientProfileReads(fixture.repos),
+      scope,
+      readPage: (_, cursor) async {
+        pageCalls++;
+        return fixture.repos.patientReads.readVisitPage(scope, cursor: cursor);
+      },
+      readContexts: (scope, keys) async {
+        contextCalls++;
+        if (contextCalls == 1) {
+          throw SqliteException(extendedResultCode: 6, message: 'locked');
+        }
+        return fixture.repos.patientReads.readVisitContexts(scope, keys);
+      },
+    );
+    addTearDown(session.dispose);
+    await session.loadInitial();
+    expect(pageCalls, 1);
+    expect(contextCalls, 2);
+    expect(session.items, hasLength(1));
+    expect(session.contextError, isNull);
+    expect(
+      session.contexts,
+      contains(const PatientVisitKey(kind: 'r', id: 'visit')),
+    );
+  });
+
+  test('non-transient SQL error remains visible and is not retried', () async {
+    initErrorLog(fixture.directory.path);
+    addTearDown(disposeErrorLog);
+    var calls = 0;
+    final session = PatientVisitPageSession(
+      PatientProfileReads(fixture.repos),
+      fixture.scope(),
+      readPage: (_, _) async {
+        calls++;
+        throw SqliteException(
+          extendedResultCode: 1,
+          message: 'Private Patient Name',
+          causingStatement: 'SELECT Private Patient Name',
+          parametersToStatement: ['Private Patient Name'],
+        );
+      },
+    );
+    addTearDown(session.dispose);
+    await session.loadInitial();
+    expect(calls, 1);
+    expect(session.pageError, isA<SqliteException>());
+    expect(session.isLoading, isFalse);
+    final log = File('${fixture.directory.path}/errors.log').readAsStringSync();
+    expect(log, contains('profile_visit_page_sqlite_1'));
+    expect(log, isNot(contains('Private Patient Name')));
+  });
+
+  test(
+    'revocation during busy backoff never retries or publishes visits',
+    () async {
+      var calls = 0;
+      final session = PatientVisitPageSession(
+        PatientProfileReads(fixture.repos),
+        fixture.scope(),
+        readPage: (_, _) async {
+          calls++;
+          throw SqliteException(extendedResultCode: 6, message: 'locked');
+        },
+      );
+      addTearDown(session.dispose);
+      final flight = session.loadInitial();
+      fixture.db.execute(
+        "INSERT OR REPLACE INTO sync_meta (key,value) VALUES ('membership.revoked','1')",
+      );
+      await flight;
+      expect(calls, 1);
+      expect(session.items, isEmpty);
+      expect(session.pageError, isNotNull);
+      expect(session.isLoading, isFalse);
+    },
+  );
 
   for (final change in ['membership', 'owner', 'revision']) {
     test('suspended page clears state after live $change loss', () async {
