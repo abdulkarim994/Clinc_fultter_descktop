@@ -318,6 +318,7 @@ class FileCodeBox extends StatelessWidget {
             style: textStyle ?? const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
             textDirection: TextDirection.ltr,
             textAlign: textAlign,
+            textAlignVertical: TextAlignVertical.center,
             textCapitalization: TextCapitalization.characters,
             inputFormatters: [
               FilteringTextInputFormatter.deny(RegExp(r'[\s\n]')),

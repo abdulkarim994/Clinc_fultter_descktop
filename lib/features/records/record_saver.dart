@@ -38,6 +38,19 @@ import '../settings/analyses3.dart'
 
 typedef JMap = Map<String, Object?>;
 
+/// Resolve only parent rows referenced by the repeat-check candidates.
+LazyIdentityResolver analysisResolver(Repositories repos, List<JMap> rows) =>
+    LazyIdentityResolver(
+      records: repos.records.getById,
+      prosthetics: repos.prosthetics.getById,
+      debts: repos.debts.getById,
+    )..prefetch(
+      rows,
+      recordsBatch: repos.records.getByIds,
+      prostheticsBatch: repos.prosthetics.getByIds,
+      debtsBatch: repos.debts.getByIds,
+    );
+
 /// نقل utils/format.isProsthetic حرفياً.
 final _prosRe = RegExp(
   '(تركيب|بروتيز|جسر|طقم|crown|prosth)',
@@ -128,7 +141,7 @@ bool addAnalysisToVisit(
   // استدعاءٍ مستقبلي لا يفحص مسبقاً يُصَدُّ هنا أيضاً — فلا صف يخالف المدة.
   // م187 — البوابة بدرجتيها: الحجب يُصدّ دائماً، والتحذير يمضي فقط بعلم
   // [overrideWarn] الصريح (الواجهة تضعه بعد موافقة الطبيب).
-  final allRecs = repos.records.getAll().cast<Map<String, Object?>>();
+  final allRecs = repos.records.analysisCandidates(kTriAnalysesName);
   final gate = triRepeatGate(
     scan: scanTriAnalyses(
       allRecs,
@@ -140,11 +153,7 @@ bool addAnalysisToVisit(
       // م189 — الحلّال الموروث في الكاتب أيضاً (دفاعٌ في العمق): يجب أن
       // يحكم الكاتبُ والواجهةُ بنفس الهوية حتماً، وإلا صدّ الكاتبُ ما
       // أجازته البوابة (أو العكس).
-      phoneOfRow: LazyIdentityResolver(
-        records: repos.records.getById,
-        prosthetics: repos.prosthetics.getById,
-        debts: repos.debts.getById,
-      ).phoneOf,
+      phoneOfRow: analysisResolver(repos, allRecs).phoneOf,
     ),
     today: getCurrentDate(),
     repeatMonths: triRepeatMonths(cfg),
@@ -768,7 +777,7 @@ SaveRecordResult saveNewRecord(
     // تستبعده من الأرباح والخزينة والأرشيف وعدّادات المريض).
     final an = f.analysis;
     if (an != null) {
-      final allRows = repos.records.getAll().cast<Map<String, Object?>>();
+      final allRows = repos.records.analysisCandidates(kTriAnalysesName);
       final aPrice = quantize(an.price);
       // م149 — حارس قاعدة التكرار الأخير: واجهة «زيارة جديدة» توقف الحفظ كله
       // برسالة الخطأ قبل الوصول هنا؛ هذا صمام أمانٍ إضافي يمنع كتابة صفٍّ
@@ -801,11 +810,7 @@ SaveRecordResult saveNewRecord(
           phone: f.phone,
           normalize: arNorm,
           normPhone: normPhone,
-          phoneOfRow: LazyIdentityResolver(
-            records: repos.records.getById,
-            prosthetics: repos.prosthetics.getById,
-            debts: repos.debts.getById,
-          ).phoneOf,
+          phoneOfRow: analysisResolver(repos, allRows).phoneOf,
         ),
         today: getCurrentDate(),
         repeatMonths: triRepeatMonths(config),

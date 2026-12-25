@@ -1221,6 +1221,16 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
     try {
       _syncPins();
       // تحقق نقي قبل الشبكة أو الحوارات، ثم يُعاد على المدخل النهائي.
+      Object identity() => (
+        nameCtl.text,
+        phoneCtl.text,
+        phone2Ctl.text,
+        selectedPatientId,
+        clinic,
+        date,
+        hasAnalysis,
+      );
+      final checkedIdentity = identity();
       final initialError = validateRecordInput(_formInput());
       if (initialError != null) {
         _snack(initialError);
@@ -1273,15 +1283,24 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
               await consultServerForNewPatient(
                 repos,
                 name: nameCtl.text,
+                confirmedAbsent: true,
                 searchServer: (q) async {
                   if (isColdNameSearchEnabled()) {
                     return ref
                         .read(syncEngineProvider)
                         .searchColdPatientsNow(q);
                   }
-                  final raw = await coldTp.searchPatientsByName(q);
+                  final scope = ref.read(syncContextProvider);
+                  final raw = await coldTp
+                      .searchPatientsByName(q)
+                      .timeout(const Duration(seconds: 6));
+                  if (!mounted ||
+                      scope.isStaleEpoch ||
+                      epoch != ref.read(accountEpochProvider)) {
+                    return [];
+                  }
                   if (raw.isNotEmpty) {
-                    mergePage(ref.read(syncContextProvider), raw);
+                    mergePage(scope, raw);
                   }
                   return [for (final pr in raw) reconstruct(pr)];
                 },
@@ -1292,6 +1311,11 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
         } catch (_) {
           // أفضل جهد: تعذّر الاستعلام السحابي لا يوقف الحفظ المحلي.
         }
+      }
+      if (!mounted || epoch != ref.read(accountEpochProvider)) return;
+      if (identity() != checkedIdentity) {
+        _snack('تغيّرت بيانات الزيارة أثناء التحقق. راجعها ثم احفظ مجددًا');
+        return;
       }
       // م90 — حارس السميّين قبل أي كتابة.
       if (!await _confirmTwinIdentity()) return;
@@ -1495,7 +1519,6 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
     // وسطح مكتب (هذه الشاشة تخدم النسختين). الصدّ الفعلي في طبقة الكتابة.
     final clinics = ref.watch(writableClinicsProvider);
     final config = ref.watch(appConfigProvider);
-    ref.watch(patientsRevProvider); // شريط اليوم يحدّث بعد كل حفظ
     // م253 — بلا المخفيّة (الإخفاءُ يمسّ قائمةَ الاختيار وحدَها).
     final services = visibleServices(config);
     final payments = (config['payments'] is List)
@@ -1503,22 +1526,8 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
         : const <String>['كاش', 'تحويل'];
     _applyDefaults(clinics, services, payments);
 
-    // م312/ي-9ب — هذه الشاشةُ لا تعرض من الجداول إلا **أرقامَ اليوم**
-    // (`todayPatients` · `todayIncome` · `todayDebt`)، فتقرأ **يومَها**.
-    // والاختيارُ هنا في الشاشة لا في مزوّدٍ وسيط (درسُ م303).
-    final tb = ref.watch(scopedDayReadsProvider)
-        ? ref.watch(dayTablesProvider)
-        : dayTablesFromFull(ref.watch(moneyTablesProvider));
-    final records = tb.records;
-    final prosthetics = tb.prosthetics;
-    final debts = tb.debts;
     final cur = ref.watch(currencyProvider);
     final n = formatNumber;
-
-    final tPatients = todayPatients(records, prosthetics);
-    final tIncome = todayIncome(records, prosthetics, debts);
-    final tDebt = todayDebt(debts);
-
     final pros = isProsthetic(service);
     // إشعارٌ بصري بحت للوح المرسى: أقسامٌ مفتوحة (دين/تركيبات) ⇒ توسّع
     // تلقائي. بعد الإطار (لا داخل البناء) فلا setState-during-build، ولا
@@ -1663,6 +1672,22 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
         prosClinShare: prosClinShare,
       );
     }
+
+    // Only the standalone screen renders the daily totals.
+    ref.watch(patientsRevProvider);
+    // م312/ي-9ب — هذه الشاشةُ لا تعرض من الجداول إلا **أرقامَ اليوم**
+    // (`todayPatients` · `todayIncome` · `todayDebt`)، فتقرأ **يومَها**.
+    // والاختيارُ هنا في الشاشة لا في مزوّدٍ وسيط (درسُ م303).
+    final tb = ref.watch(scopedDayReadsProvider)
+        ? ref.watch(dayTablesProvider)
+        : dayTablesFromFull(ref.watch(moneyTablesProvider));
+    final records = tb.records;
+    final prosthetics = tb.prosthetics;
+    final debts = tb.debts;
+
+    final tPatients = todayPatients(records, prosthetics);
+    final tIncome = todayIncome(records, prosthetics, debts);
+    final tDebt = todayDebt(debts);
 
     // م94 — المضغوط (ورقة الإدخال): قائمة منكمشة بلا تمرير ذاتي — التمرير
     // كله للتمريرة الخارجية الواحدة في الورقة (توأم الزيارة السريعة)،
@@ -2731,11 +2756,11 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
         );
 
     InputDecoration identityDecoration(String label) => InputDecoration(
-      isDense: true,
+      isDense: false,
       filled: false,
-      border: InputBorder.none,
-      enabledBorder: InputBorder.none,
-      focusedBorder: InputBorder.none,
+      border: const OutlineInputBorder(borderSide: BorderSide.none),
+      enabledBorder: const OutlineInputBorder(borderSide: BorderSide.none),
+      focusedBorder: const OutlineInputBorder(borderSide: BorderSide.none),
       constraints: const BoxConstraints(minHeight: 44, maxHeight: 44),
       contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       hintStyle: TextStyle(
@@ -2808,8 +2833,10 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
         key: key,
         borderRadius: BorderRadius.circular(8),
         onTap: () async {
+          final panel = context.findRenderObject() as RenderBox;
           final picked = await showDesktopChoicePicker<String>(
             anchorContext,
+            bounds: panel.localToGlobal(Offset.zero) & panel.size,
             title: title,
             options: options,
             label: (v) => v,
@@ -2818,14 +2845,29 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
           if (picked != null && mounted) changed(picked);
         },
         child: InputDecorator(
+          textAlignVertical: TextAlignVertical.center,
           decoration: title == 'العيادة'
-              ? identityDecoration(title)
+              ? identityDecoration(
+                  title,
+                ).copyWith(contentPadding: EdgeInsets.zero)
               : ddec(title),
           child: Row(
             children: [
+              if (title == 'العيادة')
+                SizedBox(
+                  width: 40,
+                  child: Icon(
+                    Icons.keyboard_arrow_down_rounded,
+                    size: 18,
+                    color: GlassColors.of(context).mut2,
+                  ),
+                )
+              else
+                const SizedBox(width: 18),
               Expanded(
                 child: Text(
                   value.isEmpty ? 'اختر $title' : value,
+                  textAlign: TextAlign.center,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
@@ -2835,11 +2877,12 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                   ),
                 ),
               ),
-              Icon(
-                Icons.keyboard_arrow_down_rounded,
-                size: 18,
-                color: GlassColors.of(context).mut2,
-              ),
+              if (title != 'العيادة')
+                Icon(
+                  Icons.keyboard_arrow_down_rounded,
+                  size: 18,
+                  color: GlassColors.of(context).mut2,
+                ),
             ],
           ),
         ),
@@ -2866,7 +2909,9 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
         }
       },
       child: InputDecorator(
+        textAlignVertical: TextAlignVertical.center,
         decoration: identityDecoration('التاريخ').copyWith(
+          contentPadding: const EdgeInsetsDirectional.only(start: 32),
           // م167/ب — «اليوم» أيقونة فقط داخل الحقل (يساره).
           // بند 2 — دبوسُ التاريخِ أُزيل (التاريخُ يبقى دائماً للنموذجِ
           // التالي فلا وظيفةَ له)؛ زرُّ «اليوم» باقٍ كما هو.
@@ -2884,7 +2929,8 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
             ),
           ),
           suffixIconConstraints: const BoxConstraints(
-            minWidth: 40,
+            minWidth: 32,
+            maxWidth: 32,
             minHeight: 32,
           ),
         ),
@@ -2922,8 +2968,10 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
     );
 
     final phoneField = TextField(
-      key: const Key('rec-phone'),
+      textAlign: TextAlign.center,
       textAlignVertical: TextAlignVertical.center,
+      key: const Key('rec-phone'),
+
       textInputAction: TextInputAction.next,
       controller: phoneCtl,
       style: const TextStyle(height: 1.2, fontSize: 14),
@@ -2931,6 +2979,9 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
       textDirection: TextDirection.ltr,
       decoration: identityDecoration('رقم الهاتف').copyWith(
         hintText: '09XXXXXXXX',
+        contentPadding: showPhone2
+            ? null
+            : const EdgeInsetsDirectional.only(start: 32),
         suffixIcon: showPhone2
             ? null
             : IconButton(
@@ -2948,6 +2999,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
               ),
         suffixIconConstraints: const BoxConstraints(
           minWidth: 32,
+          maxWidth: 32,
           minHeight: 32,
         ),
       ),
@@ -2955,8 +3007,10 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
     );
 
     final nameField = TextField(
-      key: const Key('rec-name'),
+      textAlign: TextAlign.center,
       textAlignVertical: TextAlignVertical.center,
+      key: const Key('rec-name'),
+
       textInputAction: TextInputAction.next,
       focusNode: nameFocus,
       controller: nameCtl,
@@ -2971,6 +3025,8 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
       children: [
         Expanded(
           child: TextField(
+            textAlign: TextAlign.center,
+            textAlignVertical: TextAlignVertical.center,
             key: const Key('rec-phone2'),
             controller: phone2Ctl,
             style: const TextStyle(height: 1.2, fontSize: 14),
@@ -3042,17 +3098,22 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
             decoration: ddec('القيمة'),
             child: const Text(
               'دون قيمة',
+              textAlign: TextAlign.center,
               style: TextStyle(height: 1.2, fontSize: 14),
             ),
           )
         : TextField(
-            key: const Key('rec-amount'),
+            textAlign: TextAlign.center,
             textAlignVertical: TextAlignVertical.center,
+            key: const Key('rec-amount'),
+
             textInputAction: TextInputAction.next,
             controller: amountCtl,
             style: const TextStyle(height: 1.2, fontSize: 14),
             keyboardType: TextInputType.number,
             decoration: ddec('القيمة ($cur)', hint: '0').copyWith(
+              prefixIcon: const SizedBox.shrink(),
+              prefixIconConstraints: const BoxConstraints.tightFor(width: 40),
               suffixIcon: IconButton(
                 key: const Key('rec-calc'),
                 tooltip: 'الحاسبة',
@@ -3358,6 +3419,8 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
           if (isDebt) ...[
             const SizedBox(height: 8),
             TextField(
+              textAlign: TextAlign.center,
+              textAlignVertical: TextAlignVertical.center,
               key: const Key('rec-firstpay'),
               controller: firstPayCtl,
               style: const TextStyle(height: 1.2, fontSize: 14),
@@ -3463,6 +3526,8 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
             children: [
               Expanded(
                 child: TextField(
+                  textAlign: TextAlign.center,
+                  textAlignVertical: TextAlignVertical.center,
                   key: const Key('rec-prosunits'),
                   controller: prosUnitsCtl,
                   style: const TextStyle(height: 1.2, fontSize: 14),
@@ -3474,6 +3539,8 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
               const SizedBox(width: 6),
               Expanded(
                 child: TextField(
+                  textAlign: TextAlign.center,
+                  textAlignVertical: TextAlignVertical.center,
                   key: const Key('rec-prosunitprice'),
                   controller: prosUnitPriceCtl,
                   style: const TextStyle(height: 1.2, fontSize: 14),
@@ -3485,6 +3552,8 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
               const SizedBox(width: 6),
               Expanded(
                 child: TextField(
+                  textAlign: TextAlign.center,
+                  textAlignVertical: TextAlignVertical.center,
                   key: const Key('rec-lab'),
                   controller: labValueCtl,
                   style: const TextStyle(height: 1.2, fontSize: 14),
@@ -3536,10 +3605,12 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
     );
 
     final notesField = TextField(
+      textAlign: TextAlign.center,
+      textAlignVertical: TextAlignVertical.center,
       key: const Key('rec-notes'),
       controller: notesCtl,
       style: const TextStyle(height: 1.2, fontSize: 14),
-      textAlignVertical: TextAlignVertical.center,
+
       maxLines: 2,
       minLines: 1,
       decoration: ddec('معلومات مختصرة', hint: 'اختياري'),
@@ -3558,7 +3629,11 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
       ),
       icon: const Icon(Icons.check_rounded, size: 19),
       label: Text(
-        widget.editEntry != null ? 'حفظ التعديل' : 'حفظ الزيارة',
+        _saving
+            ? 'جارٍ الحفظ…'
+            : widget.editEntry != null
+            ? 'حفظ التعديل'
+            : 'حفظ الزيارة',
         style: const TextStyle(
           height: 1.2,
           fontSize: 13,
@@ -3607,13 +3682,13 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Expanded(flex: 3, child: identityBox('اسم المريض', nameField)),
+              Expanded(flex: 5, child: identityBox('اسم المريض', nameField)),
               const SizedBox(width: 10),
-              Expanded(flex: 2, child: identityBox('العيادة', clinicField)),
+              Expanded(flex: 4, child: identityBox('العيادة', clinicField)),
               const SizedBox(width: 10),
-              Expanded(flex: 2, child: identityBox('رقم الهاتف', phoneField)),
+              Expanded(flex: 4, child: identityBox('رقم الهاتف', phoneField)),
               const SizedBox(width: 10),
-              SizedBox(width: 164, child: identityBox('التاريخ', dateField)),
+              SizedBox(width: 172, child: identityBox('التاريخ', dateField)),
               if (widget.editEntry == null) ...[
                 const SizedBox(width: 10),
                 SizedBox(

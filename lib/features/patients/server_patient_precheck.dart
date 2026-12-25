@@ -16,18 +16,13 @@ Future<int> consultServerForNewPatient(
   Repositories repos, {
   required String name,
   required Future<List<Row>> Function(String query) searchServer,
+  bool confirmedAbsent = false,
   Duration timeout = const Duration(seconds: 6),
 }) async {
   try {
     final n = name.trim();
     if (n.length < 2) return 0;
-    final owner = repos.db.getOwnerUid();
-    final local = repos.db.query(
-      'SELECT 1 FROM patients WHERE _deleted = 0 AND ${arNormSql('name')} = ?'
-      '${owner == null ? '' : ' AND ${LocalDb.ownerPredicate()}'} LIMIT 1',
-      [arNorm(n), ?owner],
-    );
-    if (local.isNotEmpty) return 0; // موجودٌ محلياً — حارسُ الهويّة يعمل عليه.
+    if (!confirmedAbsent && localPatientNameExists(repos, n)) return 0;
     final found = await searchServer(n).timeout(timeout);
     return found.length;
   } on TimeoutException {

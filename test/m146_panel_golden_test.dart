@@ -79,6 +79,24 @@ void _expectConsistentPaintedFieldHeights(WidgetTester tester) {
     );
     expect(frame.height, closeTo(identityFrame.height, .1), reason: key);
   }
+  for (final key in [
+    'rec-file-code',
+    'rec-name',
+    'rec-clinic',
+    'rec-phone',
+    'rec-date',
+  ]) {
+    final f = find.byKey(Key(key));
+    final frame = tester.getRect(
+      find.ancestor(of: f, matching: find.byType(DecoratedBox)).first,
+    );
+    final edit = find.descendant(of: f, matching: find.byType(EditableText));
+    final child = edit.evaluate().isEmpty
+        ? find.descendant(of: f, matching: find.byType(Text)).first
+        : edit;
+    final delta = tester.getRect(child).center - frame.center;
+    expect(delta.distance, lessThanOrEqualTo(1), reason: '$key offset $delta');
+  }
   final dateText = find
       .descendant(
         of: find.byKey(const Key('rec-date')),
@@ -104,6 +122,11 @@ void _expectConsistentPaintedFieldHeights(WidgetTester tester) {
     'rec-notes',
   ]) {
     final geometry = _paintedFieldGeometry(tester, key);
+    expect(
+      (geometry.content.center - geometry.frame.center).distance,
+      lessThanOrEqualTo(1),
+      reason: key,
+    );
     expect(
       geometry.frame.height,
       closeTo(identityFrame.height, .1),
@@ -369,6 +392,31 @@ void main() {
             0,
             reason: 'No overflowing form scrollable',
           );
+        }
+        for (final key in [
+          'rec-clinic',
+          'rec-service',
+          'rec-labname',
+          'rec-prostype',
+        ]) {
+          await tester.tap(find.byKey(Key(key)));
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 250));
+          final popup = find.byKey(const Key('desktop-choice-popup'));
+          final rect = tester.getRect(popup);
+          expect(
+            panel.inflate(1).contains(rect.topLeft),
+            isTrue,
+            reason: '$key $rect in $panel',
+          );
+          expect(
+            panel.inflate(1).contains(rect.bottomRight),
+            isTrue,
+            reason: '$key $rect in $panel',
+          );
+          Navigator.of(tester.element(popup)).pop();
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 250));
         }
         final amountBeforeFocus = _paintedFieldGeometry(tester, 'rec-amount');
         await tester.tap(find.byKey(const Key('rec-amount')));

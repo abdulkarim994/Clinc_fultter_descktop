@@ -210,7 +210,10 @@ void main() {
       final iTail = live.indexOf('runTailBootstrap(ctx)');
       final iPull = live.indexOf('pullOnce(ctx,');
       final iMonth = live.indexOf('runRecentBootstrap(ctx)');
-      final iPush = live.indexOf('pushOnce(ctx)');
+      final iPush = live.indexOf('await pushOnce(ctx, requestTimeout:');
+      for (final index in [iPull, iTail, iMonth, iPush]) {
+        expect(index, isNonNegative);
+      }
       expect(iPull, lessThan(iTail),
           reason: 'الذيلُ قبل السحب يؤخّر الإعداداتِ وفتحَ البوابة');
       expect(iTail, lessThan(iMonth),

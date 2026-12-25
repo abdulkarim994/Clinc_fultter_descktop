@@ -12,6 +12,7 @@ Future<T?> showDesktopChoicePicker<T>(
   required List<T> options,
   required String Function(T) label,
   String? selectedValue,
+  Rect? bounds,
 }) {
   final box = context.findRenderObject()! as RenderBox;
   final anchor = box.localToGlobal(Offset.zero) & box.size;
@@ -23,6 +24,7 @@ Future<T?> showDesktopChoicePicker<T>(
     transitionDuration: const Duration(milliseconds: 100),
     pageBuilder: (ctx, _, _) => _ChoicePopup<T>(
       anchor: anchor,
+      bounds: bounds,
       title: title,
       options: options,
       label: label,
@@ -34,12 +36,14 @@ Future<T?> showDesktopChoicePicker<T>(
 class _ChoicePopup<T> extends StatefulWidget {
   const _ChoicePopup({
     required this.anchor,
+    required this.bounds,
     required this.title,
     required this.options,
     required this.label,
     this.selectedValue,
   });
   final Rect anchor;
+  final Rect? bounds;
   final String title;
   final List<T> options;
   final String Function(T) label;
@@ -93,8 +97,19 @@ class _ChoicePopupState<T> extends State<_ChoicePopup<T>> {
     final g = GlassColors.of(context);
     final media = MediaQuery.of(context);
     final size = media.size;
-    final width = math.min(420.0, size.width - 32);
-    final availableHeight = size.height - media.viewInsets.bottom - 32;
+    final viewport = Rect.fromLTRB(
+      media.padding.left + 8,
+      media.padding.top + 8,
+      size.width - media.padding.right - 8,
+      size.height - media.viewInsets.bottom - media.padding.bottom - 8,
+    );
+    if (viewport.isEmpty) return const SizedBox.shrink();
+    final intersection = widget.bounds?.intersect(viewport);
+    final area = intersection != null && !intersection.isEmpty
+        ? intersection
+        : viewport;
+    final width = math.min(420.0, area.width);
+    final availableHeight = area.height;
     final rowHeight = math.max(40.0, media.textScaler.scale(16) * 1.6 + 12);
     final pageSize = math.max(
       1,
@@ -108,23 +123,34 @@ class _ChoicePopupState<T> extends State<_ChoicePopup<T>> {
     final currentPage = page.clamp(0, pageCount - 1);
     final start = currentPage * pageSize;
     final end = math.min(start + pageSize, matches.length);
-    final height = 166 + math.max(1, end - start) * rowHeight;
+    final height = math.min(
+      availableHeight,
+      166 + math.max(1, end - start) * rowHeight,
+    );
     final below = widget.anchor.bottom + 6;
-    final top = below + height <= size.height - 16
+    final above = widget.anchor.top - height - 6;
+    // Prefer below. When neither side fits, overlap the anchor inside the form.
+    final top = below >= area.top && below + height <= area.bottom
         ? below
-        : math.max(16.0, widget.anchor.top - height - 6);
+        : above >= area.top && above + height <= area.bottom
+        ? above
+        : (area.center.dy - height / 2).clamp(
+            area.top,
+            math.max(area.top, area.bottom - height),
+          );
     final left = (widget.anchor.right - width).clamp(
-      16.0,
-      size.width - width - 16,
+      area.left,
+      math.max(area.left, area.right - width),
     );
     return Directionality(
       textDirection: TextDirection.rtl,
       child: Stack(
         children: [
           Positioned(
-            left: left,
-            top: top,
+            left: left.toDouble(),
+            top: top.toDouble(),
             width: width,
+            height: height,
             child: Focus(
               onKeyEvent: (_, event) {
                 if (event is! KeyDownEvent) return KeyEventResult.ignored;
@@ -152,6 +178,8 @@ class _ChoicePopupState<T> extends State<_ChoicePopup<T>> {
                 return KeyEventResult.ignored;
               },
               child: Material(
+                key: const Key('desktop-choice-popup'),
+                clipBehavior: Clip.antiAlias,
                 elevation: 12,
                 shadowColor: Colors.black26,
                 color: g.surface,
@@ -159,7 +187,8 @@ class _ChoicePopupState<T> extends State<_ChoicePopup<T>> {
                   borderRadius: BorderRadius.circular(12),
                   side: BorderSide(color: g.line),
                 ),
-                child: Padding(
+                child: SingleChildScrollView(
+                  primary: false,
                   padding: const EdgeInsets.all(12),
                   child: Column(
                     mainAxisSize: MainAxisSize.min,

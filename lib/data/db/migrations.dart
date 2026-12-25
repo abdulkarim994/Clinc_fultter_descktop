@@ -17,6 +17,7 @@ import '../../core/utils/ar_normalize.dart';
 import 'local_tiers.dart';
 import 'patient_activity_sql.dart';
 import 'schema_sql.dart';
+import 'visit_indexes.dart';
 
 /// Latest schema & trigger bundle version recorded in `PRAGMA user_version`.
 const int kLatestSchemaVersion = 101;
@@ -713,5 +714,13 @@ bool _isDupCol(Object e) =>
     }
   }
 
+  // Additive on existing databases too. Do not rerun the legacy index rebuild.
+  for (final sql in visitReadIndexes) {
+    try {
+      db.exec(sql);
+    } catch (e) {
+      w('visit read index: $e');
+    }
+  }
   return (syncColsPromoted: syncColsPromoted);
 }

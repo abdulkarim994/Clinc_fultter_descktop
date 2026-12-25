@@ -182,9 +182,7 @@ void main() {
     saved = kicks = 0;
     failUi = closed = false;
     successRequestUs = null;
-    tmp = Directory(
-      Platform.environment['TEMP']!,
-    ).createTempSync('phase2_save_');
+    tmp = Directory(Directory.systemTemp.path).createTempSync('phase2_save_');
     raw = LocalDb.open('${tmp.path}/clinic.db');
     db = _ProbeDb(raw);
     repos = Repositories(db);
@@ -212,6 +210,7 @@ void main() {
     container = ProviderContainer(
       overrides: [
         staffAdminSession(),
+        dbDirProvider.overrideWithValue(tmp.path),
         reposProvider.overrideWithValue(repos),
         localDbProvider.overrideWithValue(db),
         appConfigProvider.overrideWithValue(cfg),
@@ -294,7 +293,10 @@ void main() {
     );
     await settle(t);
     if (selected) {
-      await t.tap(find.textContaining(name).first);
+      await t.tap(find.byKey(const Key('entry-patient-search')));
+      await settle(t);
+      await t.pump();
+      await t.tap(find.byKey(const Key('entry-hit-$patientId')));
       await settle(t);
     } else if (local) {
       await t.enterText(find.byKey(const Key('rec-phone')), phone);
@@ -471,6 +473,20 @@ void main() {
     });
   }
 
+  testWidgets('offline new identity commits locally without a cold request', (
+    t,
+  ) async {
+    container.read(onlineProvider.notifier).state = false;
+    await mount(t);
+    await fill(t, selected: false);
+    submit(t)();
+    await settle(t);
+    expect(engine.requests, 0);
+    expect(saved, 1);
+    expect(repos.records.getAll(), hasLength(2));
+    await disposeWidget(t);
+  });
+
   testWidgets(
     'new identity retains six-second precheck and disables both buttons',
     (t) async {
@@ -512,6 +528,24 @@ void main() {
             .single['file_code'],
         isNotEmpty,
       );
+      await disposeWidget(t);
+    },
+  );
+
+  testWidgets(
+    'changing identity during consultation cancels the pending save',
+    (t) async {
+      await mount(t);
+      await fill(t, selected: false);
+      submit(t)();
+      await t.pump();
+      expect(engine.requests, 1);
+      await t.enterText(find.byKey(const Key('rec-name')), 'اسم مختلف');
+      await t.pump(const Duration(seconds: 6));
+      await settle(t);
+      expect(saved, 0);
+      expect(repos.records.getAll(), hasLength(1));
+      expect(find.textContaining('تغيّرت بيانات الزيارة'), findsOneWidget);
       await disposeWidget(t);
     },
   );
@@ -577,6 +611,18 @@ void main() {
 
   for (final analysis in [false, true]) {
     testWidgets('independent add timing analysis=$analysis', (t) async {
+      if (Platform.environment['LARGE_VISIT_SAVE'] == '1') {
+        db.execute("""
+          WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<5000)
+          INSERT INTO patients(id,name) SELECT i, 'أحمد علي ' || i FROM n
+        """);
+        db.execute("""
+          WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<20000)
+          INSERT INTO records(id,patient_name,date,clinic,data)
+          SELECT i,'أحمد علي ' || i,'2020-01-01','ع1',
+            json_object('id',i,'name','أحمد علي ' || i) FROM n
+        """);
+      }
       await mount(t);
       await fill(t);
       if (analysis) {
@@ -588,6 +634,11 @@ void main() {
       submit(t)();
       await settle(t);
       evidence('add selected analysis=$analysis', db.watch.elapsedMicroseconds);
+      expect(
+        db.rowsRead,
+        lessThan(100),
+        reason: 'Save must not read historical rows',
+      );
       expect(saved, 1);
       expect(
         repos.records.getAll().where((r) => jsTruthy(r['isAnalysis'])),

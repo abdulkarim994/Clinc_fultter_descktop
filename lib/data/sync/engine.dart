@@ -689,7 +689,8 @@ class SyncEngine {
       final t = ctx.transport;
       if (t is! ColdPatientReadTransport) return const [];
       final found =
-          await (t as ColdPatientReadTransport).searchPatientsByName(q);
+          await (t as ColdPatientReadTransport).searchPatientsByName(q)
+              .timeout(const Duration(seconds: 6));
       if (ctx.isStaleEpoch) return const [];
       if (found.isEmpty) return const [];
       var merged = 0;

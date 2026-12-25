@@ -5,6 +5,7 @@ library;
 
 import '../../core/utils/js_compat.dart';
 import '../db/local_db.dart';
+import '../db/visit_indexes.dart';
 import 'base_repository.dart';
 
 const _columns = [
@@ -183,6 +184,19 @@ class RecordsRepository extends BaseRepository {
       [patientId, ...oc.params],
     );
     return [for (final r in rows) parseRowDataInPlace(r)];
+  }
+
+  /// Return only possible repeat checks. The domain gate still validates the
+  /// analysis flag and resolves inherited phones across the owner's clinics.
+  List<Row> analysisCandidates(String analysisName) {
+    final oc = db.ownerClause();
+    final rows = db.query(
+      'SELECT * FROM records WHERE _deleted = 0 AND '
+      '$analysisNameExpression IS NOT NULL AND $analysisNameExpression = ? '
+      '${oc.sql} ORDER BY rowid',
+      [analysisName, ...oc.params],
+    );
+    return [for (final row in rows) parseRowDataInPlace(row)];
   }
 
   List<Row> getByPatient(String patientName) {

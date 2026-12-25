@@ -16,16 +16,17 @@ import '../../core/utils/js_compat.dart' show getCurrentDate;
 import '../../data/repositories/patient_read_repository.dart'
     show PatientReadScope, PatientVisitKey;
 import '../../data/repositories/repositories.dart' show Repositories;
-import '../patients/patients_logic.dart' show IdentityIndex;
+import '../patients/patients_logic.dart' show LazyIdentityResolver;
 import '../settings/analyses3.dart'
     show
+        kTriAnalysesName,
         TriGate,
         scanTriAnalyses,
         triAnalysesEnabled,
         triAnalysesPrice,
         triRepeatGate,
         triRepeatMonths;
-import 'record_saver.dart' show addAnalysisToVisit;
+import 'record_saver.dart' show addAnalysisToVisit, analysisResolver;
 import '../../core/widgets/app_toast.dart' show showAppToast;
 
 /// م149 — فحص قاعدة تكرار التحليل لمريضٍ ما اليوم: تعيد رسالة الحجب
@@ -44,15 +45,11 @@ TriGate triRepeatGateFor(
 }) {
   final cfg = ref.read(appConfigProvider);
   final repos = ref.read(reposProvider);
-  final records = repos.records.getAll().cast<Map<String, Object?>>();
+  final records = repos.records.analysisCandidates(kTriAnalysesName);
   // م189 — حلّال الهوية الموروث: صفُّ تحليلٍ قديمٍ بلا عمود هاتف يرث هاتف
   // زيارته الأصل (`analysisOf`) — فتعود الهوية مؤكَّدة ويحلّ الحجبُ/السماحُ
   // الصحيح مكان التحذير الأعمى.
-  final idx = IdentityIndex(
-    records,
-    repos.prosthetics.getAll().cast<Map<String, Object?>>(),
-    repos.debts.getAll().cast<Map<String, Object?>>(),
-  );
+  final idx = analysisResolver(repos, records);
   return triRepeatGate(
     scan: scanTriAnalyses(
       records,
@@ -274,10 +271,10 @@ Future<bool> promptAddAnalysisToVisit(
       ? patientPhone!.trim()
       : (visitRow == null
           ? ''
-          : IdentityIndex(
-              repos.records.getAll().cast<Map<String, Object?>>(),
-              repos.prosthetics.getAll().cast<Map<String, Object?>>(),
-              repos.debts.getAll().cast<Map<String, Object?>>(),
+          : LazyIdentityResolver(
+              records: repos.records.getById,
+              prosthetics: repos.prosthetics.getById,
+              debts: repos.debts.getById,
             ).phoneOf(visitRow.cast<String, Object?>()));
   if (!await passTriGate(
     context,

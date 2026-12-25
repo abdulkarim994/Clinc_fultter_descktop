@@ -14,6 +14,7 @@ import '../../core/file_code.dart';
 import '../../core/search/normalize.dart';
 import '../../core/utils/ar_normalize.dart';
 import '../db/local_db.dart';
+import '../db/visit_indexes.dart';
 import '../db/patient_activity_sql.dart';
 import '../license/clinic_access.dart' show SubscriptionReadOnlyException;
 import '../sync/db_sync.dart' show getMetaValue;
@@ -377,9 +378,12 @@ class PatientsRepository extends BaseRepository {
     // Normalize the registry name column, never histories or all registry blobs.
     return [
       for (final r in db.query(
-        'SELECT * FROM patients WHERE _deleted = 0 '
-        'AND p4_registry_name(name) = ?${oc.sql} ORDER BY id',
-        [n, ...oc.params],
+        'SELECT patients.* FROM (SELECT rowid AS rid FROM patients WHERE _deleted = 0 '
+        'AND $visitNameExpression = ? UNION SELECT rowid FROM patients '
+        'WHERE _deleted = 0 AND ($visitNameException) = 1 '
+        ') AS candidates CROSS JOIN patients ON patients.rowid = candidates.rid '
+        'WHERE p4_registry_name(name) = ?${oc.sql} ORDER BY id',
+        [n, n, ...oc.params],
       ))
         parseRowDataInPlace(r),
     ];

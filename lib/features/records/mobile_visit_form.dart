@@ -24,11 +24,11 @@ extension _PhoneVisitLayout on _AddRecordScreenState {
     InputDecoration decoration(String hint) => InputDecoration(
       hintText: hint,
       hintStyle: textStyle.copyWith(color: colors.faint),
-      isDense: true,
+      isDense: false,
       filled: false,
-      border: InputBorder.none,
-      enabledBorder: InputBorder.none,
-      focusedBorder: InputBorder.none,
+      border: const OutlineInputBorder(borderSide: BorderSide.none),
+      enabledBorder: const OutlineInputBorder(borderSide: BorderSide.none),
+      focusedBorder: const OutlineInputBorder(borderSide: BorderSide.none),
       contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
       constraints: BoxConstraints.tightFor(height: fieldHeight),
     );
@@ -74,10 +74,11 @@ extension _PhoneVisitLayout on _AddRecordScreenState {
     }) => field(
       label,
       TextField(
+        textAlignVertical: TextAlignVertical.center,
         key: Key(key),
         controller: controller,
         style: textStyle,
-        textAlign: numeric ? TextAlign.center : TextAlign.start,
+        textAlign: TextAlign.center,
         textDirection: numeric ? TextDirection.ltr : null,
         keyboardType: numeric
             ? const TextInputType.numberWithOptions(decimal: true)
@@ -118,9 +119,21 @@ extension _PhoneVisitLayout on _AddRecordScreenState {
                 padding: const EdgeInsets.symmetric(horizontal: 12),
                 child: Row(
                   children: [
+                    if (trailing != null)
+                      SizedBox(
+                        width: 40,
+                        child: Icon(
+                          Icons.expand_more_rounded,
+                          size: 20,
+                          color: colors.mut2,
+                        ),
+                      )
+                    else
+                      const SizedBox(width: 20),
                     Expanded(
                       child: Text(
                         value.isEmpty ? 'اختر $label' : value,
+                        textAlign: TextAlign.center,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: textStyle.copyWith(
@@ -128,11 +141,12 @@ extension _PhoneVisitLayout on _AddRecordScreenState {
                         ),
                       ),
                     ),
-                    Icon(
-                      Icons.expand_more_rounded,
-                      size: 20,
-                      color: colors.mut2,
-                    ),
+                    if (trailing == null)
+                      Icon(
+                        Icons.expand_more_rounded,
+                        size: 20,
+                        color: colors.mut2,
+                      ),
                   ],
                 ),
               ),
@@ -218,28 +232,36 @@ extension _PhoneVisitLayout on _AddRecordScreenState {
             },
             child: Row(
               children: [
+                const SizedBox(width: 40),
                 Expanded(
-                  child: Text(
-                    _enDate(date),
-                    key: const Key('rec-date-text'),
-                    textDirection: TextDirection.ltr,
-                    textAlign: TextAlign.center,
-                    style: textStyle.copyWith(fontWeight: FontWeight.w700),
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      _enDate(date),
+                      key: const Key('rec-date-text'),
+                      textDirection: TextDirection.ltr,
+                      textAlign: TextAlign.center,
+                      style: textStyle.copyWith(fontWeight: FontWeight.w700),
+                    ),
                   ),
                 ),
-                IconButton(
-                  key: const Key('rec-today'),
-                  tooltip: 'اليوم',
-                  onPressed: () {
-                    _updatePhone(() => date = getCurrentDate());
-                    ref.read(viewDayProvider.notifier).state = getCurrentDate();
-                    ref.read(ledgerDayProvider.notifier).state =
-                        getCurrentDate();
-                  },
-                  icon: Icon(
-                    Icons.today_rounded,
-                    size: 18,
-                    color: colors.brandIcon,
+                SizedBox(
+                  width: 40,
+                  child: IconButton(
+                    key: const Key('rec-today'),
+                    tooltip: 'اليوم',
+                    onPressed: () {
+                      _updatePhone(() => date = getCurrentDate());
+                      ref.read(viewDayProvider.notifier).state =
+                          getCurrentDate();
+                      ref.read(ledgerDayProvider.notifier).state =
+                          getCurrentDate();
+                    },
+                    icon: Icon(
+                      Icons.today_rounded,
+                      size: 18,
+                      color: colors.brandIcon,
+                    ),
                   ),
                 ),
               ],
@@ -276,7 +298,9 @@ extension _PhoneVisitLayout on _AddRecordScreenState {
         field(
           'اسم المريض',
           TextField(
+            textAlignVertical: TextAlignVertical.center,
             key: const Key('rec-name'),
+            textAlign: TextAlign.center,
             controller: nameCtl,
             focusNode: nameFocus,
             style: textStyle,
@@ -288,6 +312,7 @@ extension _PhoneVisitLayout on _AddRecordScreenState {
         field(
           'رقم الهاتف',
           TextField(
+            textAlignVertical: TextAlignVertical.center,
             key: const Key('rec-phone'),
             controller: phoneCtl,
             style: textStyle,
@@ -296,6 +321,10 @@ extension _PhoneVisitLayout on _AddRecordScreenState {
             textAlign: TextAlign.center,
             textInputAction: TextInputAction.next,
             decoration: decoration('09XXXXXXXX').copyWith(
+              contentPadding: showPhone2
+                  ? null
+                  : const EdgeInsetsDirectional.only(start: 40),
+              suffixIconConstraints: const BoxConstraints.tightFor(width: 40),
               suffixIcon: showPhone2
                   ? null
                   : IconButton(
@@ -318,6 +347,7 @@ extension _PhoneVisitLayout on _AddRecordScreenState {
         field(
           'رقم هاتف إضافي',
           TextField(
+            textAlignVertical: TextAlignVertical.center,
             key: const Key('rec-phone2'),
             controller: phone2Ctl,
             style: textStyle,
@@ -326,6 +356,8 @@ extension _PhoneVisitLayout on _AddRecordScreenState {
             textAlign: TextAlign.center,
             textInputAction: TextInputAction.next,
             decoration: decoration('اختياري').copyWith(
+              contentPadding: const EdgeInsetsDirectional.only(start: 40),
+              suffixIconConstraints: const BoxConstraints.tightFor(width: 40),
               suffixIcon: IconButton(
                 key: const Key('rec-phone2-del'),
                 tooltip: 'حذف الرقم الإضافي',
@@ -424,6 +456,7 @@ extension _PhoneVisitLayout on _AddRecordScreenState {
           field(
             'قيمة الزيارة ($cur)',
             TextField(
+              textAlignVertical: TextAlignVertical.center,
               key: const Key('rec-amount'),
               controller: amountCtl,
               style: textStyle.copyWith(fontWeight: FontWeight.w700),
@@ -433,6 +466,8 @@ extension _PhoneVisitLayout on _AddRecordScreenState {
               textAlign: TextAlign.center,
               textInputAction: TextInputAction.next,
               decoration: decoration('0').copyWith(
+                contentPadding: const EdgeInsetsDirectional.only(start: 40),
+                suffixIconConstraints: const BoxConstraints.tightFor(width: 40),
                 suffixIcon: IconButton(
                   key: const Key('rec-calc'),
                   tooltip: 'الحاسبة',
@@ -591,7 +626,11 @@ extension _PhoneVisitLayout on _AddRecordScreenState {
                   ),
                 ),
                 child: Text(
-                  widget.editEntry == null ? 'حفظ الزيارة' : 'حفظ التعديل',
+                  _saving
+                      ? 'جارٍ الحفظ…'
+                      : widget.editEntry == null
+                      ? 'حفظ الزيارة'
+                      : 'حفظ التعديل',
                   textAlign: TextAlign.center,
                   style: const TextStyle(
                     fontSize: 14,

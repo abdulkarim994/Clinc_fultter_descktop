@@ -164,6 +164,20 @@ void main() {
       await boot(t);
       final title = find.text('زيارة جديدة');
       final top = t.getTopLeft(title).dy;
+      for (final key in [
+        'rec-name',
+        'rec-file-code',
+        'rec-phone',
+        'rec-amount',
+      ]) {
+        final field = find.byKey(Key(key));
+        final text = find.descendant(
+          of: field,
+          matching: find.byType(EditableText),
+        );
+        final offset = t.getCenter(text) - t.getCenter(field);
+        expect(offset.distance, lessThanOrEqualTo(1), reason: '$key $offset');
+      }
       await shot(t, 'default');
       await t.enterText(find.byKey(const Key('rec-phone')), '0912345678');
       t.view.viewInsets = const FakeViewPadding(bottom: 300);

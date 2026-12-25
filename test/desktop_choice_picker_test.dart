@@ -21,6 +21,7 @@ void main() {
                   onPressed: () async {
                     picked = await showDesktopChoicePicker<String>(
                       ctx,
+                      bounds: const Rect.fromLTWH(170, 150, 380, 315),
                       title: 'العيادة',
                       options: [
                         'إبراهيم',
@@ -41,8 +42,17 @@ void main() {
       );
       await t.tap(find.text('افتح'));
       await t.pumpAndSettle();
+      void insidePanel() {
+        final rect = t.getRect(find.byKey(const Key('desktop-choice-popup')));
+        expect(rect.left, greaterThanOrEqualTo(170));
+        expect(rect.right, lessThanOrEqualTo(550));
+        expect(rect.top, greaterThanOrEqualTo(150));
+        expect(rect.bottom, lessThanOrEqualTo(465));
+      }
+      insidePanel();
       await t.tap(find.byKey(const Key('choice-next')));
       await t.pumpAndSettle();
+      insidePanel();
       expect(find.text('إبراهيم'), findsNothing);
       await t.enterText(find.byKey(const Key('choice-search')), 'غير موجود');
       await t.pumpAndSettle();
