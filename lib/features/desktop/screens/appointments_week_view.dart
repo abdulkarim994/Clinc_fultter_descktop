@@ -42,7 +42,7 @@ import 'package:flutter/services.dart'
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../app/providers.dart'
-    show appConfigProvider, onlineProvider, reposProvider, sparseReplicationProvider;
+    show appConfigProvider, onlineProvider, reposProvider;
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/js_compat.dart';
 import '../../../core/utils/week_start.dart'
