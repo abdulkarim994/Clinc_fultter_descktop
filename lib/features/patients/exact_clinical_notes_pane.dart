@@ -38,7 +38,9 @@ class _ExactClinicalNotesPaneState extends ConsumerState<ExactClinicalNotesPane>
   Set<String>? _previousPending;
 
   bool _current(){
-    if(!mounted || !widget.isScopeCurrent())return false;
+    if(!mounted || !widget.isScopeCurrent()) {
+      return false;
+    }
     try{
       final auth=ref.read(authProvider), state=ref.read(membershipProvider);
       final member=state.membership,staff=ref.read(currentStaffProvider);
@@ -53,7 +55,9 @@ class _ExactClinicalNotesPaneState extends ConsumerState<ExactClinicalNotesPane>
     }catch(_){return false;}
   }
   bool _canWrite(){
-    if(!_current())return false;
+    if(!_current()) {
+      return false;
+    }
     try{
       final access=ref.read(clinicAccessProvider);
       return ref.read(onlineProvider)&&ref.read(clinicMutationAllowedProvider)&&
@@ -66,11 +70,15 @@ class _ExactClinicalNotesPaneState extends ConsumerState<ExactClinicalNotesPane>
   void initState(){
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_){
-      if(mounted && _current() && ref.read(onlineProvider))unawaited(_load(null));
+      if(mounted && _current() && ref.read(onlineProvider)) {
+        unawaited(_load(null));
+      }
     });
   }
   Future<void> _load(ExactClinicalNoteCursor? after)async{
-    if(!_current()||!ref.read(onlineProvider)||_readRequest!=null)return;
+    if(!_current()||!ref.read(onlineProvider)||_readRequest!=null) {
+      return;
+    }
     final transport=ref.read(transportProvider) as ExactClinicalNoteTransport;
     final request=PatientSearchCancellation();
     bool current()=>_current()&&ref.read(onlineProvider)&&
@@ -82,9 +90,13 @@ class _ExactClinicalNotesPaneState extends ConsumerState<ExactClinicalNotesPane>
         fetch:(token)=>transport.fetchExactClinicalNotes(actorId:widget.actorId,
           patientId:widget.patientId,clinicId:widget.clinicId,after:after,cancellation:token),
       );
-      if(page!=null&&current())setState(()=>_page=page);
+      if(page!=null&&current()) {
+        setState(()=>_page=page);
+      }
     }catch(_){
-      if(current())setState(()=>_readFailed=true);
+      if(current()) {
+        setState(()=>_readFailed=true);
+      }
     }finally{
       request.cancel();
       if(mounted&&identical(_readRequest,request)){
@@ -96,11 +108,15 @@ class _ExactClinicalNotesPaneState extends ConsumerState<ExactClinicalNotesPane>
     }
   }
   Future<void> _add()async{
-    if(!_canWrite()||_opening||_writeRequest!=null)return;
+    if(!_canWrite()||_opening||_writeRequest!=null) {
+      return;
+    }
     setState(()=>_opening=true);
     try{
       final body=await showDialog<String>(context:context,builder:(_)=>const _NoteDialog());
-      if(body==null||body.isEmpty||!mounted||!_canWrite())return;
+      if(body==null||body.isEmpty||!mounted||!_canWrite()) {
+        return;
+      }
       _draft=ExactClinicalNoteDraft(actorId:widget.actorId,patientId:widget.patientId,
         clinicId:widget.clinicId,id:'qa-note-${genId()}-${secureSuffix(12)}',body:body);
       await _save();
@@ -108,21 +124,27 @@ class _ExactClinicalNotesPaneState extends ConsumerState<ExactClinicalNotesPane>
   }
   Future<void> _save()async{
     final draft=_draft;
-    if(draft==null||!_canWrite()||_writeRequest!=null)return;
+    if(draft==null||!_canWrite()||_writeRequest!=null) {
+      return;
+    }
     final sync=ref.read(syncContextProvider),request=PatientSearchCancellation();
     setState((){_writeRequest=request;_writeFailed=false;});
     try{
       final result=await submitColdExactClinicalNote(context:sync,draft:draft,
         mayCommitNow:()=>_canWrite()&&identical(ref.read(syncContextProvider),sync),
         cancellation:request);
-      if(!mounted||!_current())return;
+      if(!mounted||!_current()) {
+        return;
+      }
       _draft=null;
       try{bumpDataRevision(ref,'patients');}catch(_){/* committed */}
       widget.onCommitted(result);
     }catch(_){if(_current())setState(()=>_writeFailed=true);}
     finally{
       request.cancel();
-      if(mounted&&identical(_writeRequest,request))setState(()=>_writeRequest=null);
+      if(mounted&&identical(_writeRequest,request)) {
+        setState(()=>_writeRequest=null);
+      }
     }
   }
   @override
@@ -132,13 +154,17 @@ class _ExactClinicalNotesPaneState extends ConsumerState<ExactClinicalNotesPane>
   }
   @override
   Widget build(BuildContext context){
-    if(!ref.watch(exactClinicalNotePreviewProvider))return const SizedBox.shrink();
+    if(!ref.watch(exactClinicalNotePreviewProvider)) {
+      return const SizedBox.shrink();
+    }
     final online=ref.watch(onlineProvider);
     ref.watch(authProvider);ref.watch(membershipProvider);ref.watch(currentStaffProvider);
     ref.watch(clinicAccessProvider);ref.watch(configRevProvider);
     ref.watch(syncActivityProvider.select((state)=>state.active));
     ref.listen(onlineProvider,(previous,next){
-      if(next&&!(previous??false)&&_page==null)unawaited(_load(null));
+      if(next&&!(previous??false)&&_page==null) {
+        unawaited(_load(null));
+      }
       if(!next)_readRequest?.cancel();
     });
     if(!_current()){

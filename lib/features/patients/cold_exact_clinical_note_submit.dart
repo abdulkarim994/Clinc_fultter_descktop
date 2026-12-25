@@ -27,14 +27,18 @@ Future<ExactClinicalNoteCommit> submitColdExactClinicalNote({
   bool current()=>!context.isStaleEpoch && !cancellation.isCancelled &&
       db.getOwnerUid()==draft.actorId && mayCommitNow();
   void requireCurrent(){
-    if(!current())throw StateError('Exact clinical note scope changed');
+    if(!current()) {
+      throw StateError('Exact clinical note scope changed');
+    }
   }
   final outbox=ExactClinicalNoteOutbox(db);
   requireCurrent();
   if(outbox.hasPrior(draft)){
     return ExactClinicalNoteCommit(draft.id,alreadySaved:true);
   }
-  if(!context.isOnline())throw StateError('Online exact clinical note verification required');
+  if(!context.isOnline()) {
+    throw StateError('Online exact clinical note verification required');
+  }
   final transport=context.transport;
   if(transport is! ExactClinicalNoteTransport || transport is! PatientAppointmentPreflightTransport){
     throw UnsupportedError('Exact clinical note protocol unavailable');
@@ -45,7 +49,9 @@ Future<ExactClinicalNoteCommit> submitColdExactClinicalNote({
         .verifyExactClinicalNoteCapability(draft.actorId,request),
   );
   requireCurrent();
-  if(enabled!=true)throw UnsupportedError('Exact clinical note QA enrollment unavailable');
+  if(enabled!=true) {
+    throw UnsupportedError('Exact clinical note QA enrollment unavailable');
+  }
   final proof=await fetchPatientViewWithRetry<PatientAppointmentRegistryProof>(
     cancellation:cancellation,isCurrent:current,
     fetch:(request)=>(transport as PatientAppointmentPreflightTransport)
@@ -69,12 +75,16 @@ Future<ExactClinicalNoteCommit> submitColdExactClinicalNote({
         row['clinic_id']==draft.clinicId && row['_deleted']==0 &&
         row['_dirty']==0 && row['server_seq']==server.serverSeq && row['_hlc']==server.hlc;
     final existing=raw();
-    if(existing!=null && !verified(existing))throw StateError('Exact local registry changed');
+    if(existing!=null && !verified(existing)) {
+      throw StateError('Exact local registry changed');
+    }
     if(existing==null){
       mergeRemoteRow(context,'patients',reconstruct(server)..['owner_uid']=draft.actorId);
     }
     final registry=raw();
-    if(registry==null || !verified(registry))throw StateError('Exact clinical registry unavailable');
+    if(registry==null || !verified(registry)) {
+      throw StateError('Exact clinical registry unavailable');
+    }
     final now=DateTime.now().millisecondsSinceEpoch;
     outbox.stage(ExactClinicalNoteIntent(draft,server.serverSeq,now));
     ActivePatientCache(db).recordMutation(clinicId:draft.clinicId,patientId:draft.patientId,atMs:now);

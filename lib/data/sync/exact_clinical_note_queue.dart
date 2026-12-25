@@ -47,7 +47,9 @@ class ExactClinicalNoteOutbox {
     }
     for(final prefix in [clinicalNotePendingPrefix,clinicalNoteBlockedPrefix]){
       final row=_metadata(db,clinicalNoteKey(prefix,draft));
-      if(row==null)continue;
+      if(row==null) {
+        continue;
+      }
       final stored=ExactClinicalNoteIntent.decode(jsonDecode('${row['value']}')).draft;
       if(row['user_id']!=draft.actorId || stored.actorId!=draft.actorId ||
           stored.patientId!=draft.patientId || stored.clinicId!=draft.clinicId ||
@@ -57,7 +59,9 @@ class ExactClinicalNoteOutbox {
       return true;
     }
     final receipt=_metadata(db,clinicalNoteKey(clinicalNoteReceiptPrefix,draft));
-    if(receipt==null)return false;
+    if(receipt==null) {
+      return false;
+    }
     final value=jsonDecode('${receipt['value']}');
     if(receipt['user_id']!=draft.actorId || value is! Map || value['digest']!=_bodyHash(draft.body)){
       throw StateError('Clinical note receipt mismatch');
@@ -82,7 +86,9 @@ class ExactClinicalNoteOutbox {
   List<ExactClinicalNoteLocalState> readUnresolved({
     required String owner,required String clinic,required String patient,
   }){
-    if(db.getOwnerUid()!=owner)return const [];
+    if(db.getOwnerUid()!=owner) {
+      return const [];
+    }
     final out=<ExactClinicalNoteLocalState>[];
     for(final prefix in [clinicalNotePendingPrefix,clinicalNoteBlockedPrefix]){
       final scope='$prefix${_scope(owner,clinic,patient)}.';
@@ -114,20 +120,28 @@ Future<ExactNoteDispatchState?> dispatchOneExactClinicalNote(SyncContext ctx) as
   final owner=db.getOwnerUid();
   bool current()=>owner!=null && !ctx.isStaleEpoch &&
       db.getOwnerUid()==owner && ctx.isOnline();
-  if(!current())return null;
+  if(!current()) {
+    return null;
+  }
   final row=db.queryFirst('''
     SELECT key,value,user_id FROM sync_meta
      WHERE user_id=? AND key>=? AND key<? ORDER BY key LIMIT 1
   ''',[owner,clinicalNotePendingPrefix,'$clinicalNotePendingPrefix\uffff']);
-  if(row==null)return null;
+  if(row==null) {
+    return null;
+  }
   final key='${row['key']}', value='${row['value']}';
   bool stillSame(){
-    if(!current())return false;
+    if(!current()) {
+      return false;
+    }
     final local=_metadata(db,key);
     return local?['user_id']==owner && local?['value']==value;
   }
   ExactNoteDispatchState block(){
-    if(!stillSame())return ExactNoteDispatchState.stale;
+    if(!stillSame()) {
+      return ExactNoteDispatchState.stale;
+    }
     final blocked='$clinicalNoteBlockedPrefix${key.substring(clinicalNotePendingPrefix.length)}';
     try{
       db.transaction((){
@@ -146,7 +160,9 @@ Future<ExactNoteDispatchState?> dispatchOneExactClinicalNote(SyncContext ctx) as
     return block();
   }
   final transport=ctx.transport;
-  if(transport is! ExactClinicalNoteTransport)return block();
+  if(transport is! ExactClinicalNoteTransport) {
+    return block();
+  }
   if(db.queryFirst('''
     SELECT 1 FROM patients WHERE id=? AND owner_uid=? AND clinic_id=?
       AND _deleted=0 AND _dirty=0 AND server_seq=?
@@ -159,13 +175,19 @@ Future<ExactNoteDispatchState?> dispatchOneExactClinicalNote(SyncContext ctx) as
   } on MembershipRevokedException {
     rethrow;
   } on TransportException catch(error){
-    if(const {400,401,403,404,409,422}.contains(error.statusCode))return block();
+    if(const {400,401,403,404,409,422}.contains(error.statusCode)) {
+      return block();
+    }
     return ExactNoteDispatchState.deferred;
   } on FormatException{
     return block();
   }catch(_){return ExactNoteDispatchState.deferred;}
-  if(!stillSame())return ExactNoteDispatchState.stale;
-  if(ack.conflict || ack.createdAt==null)return block();
+  if(!stillSame()) {
+    return ExactNoteDispatchState.stale;
+  }
+  if(ack.conflict || ack.createdAt==null) {
+    return block();
+  }
   final receipt=clinicalNoteKey(clinicalNoteReceiptPrefix,d);
   try{
     db.transaction((){

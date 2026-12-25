@@ -9,6 +9,9 @@ import 'package:dental_clinic_flutter/data/cloud/r2_client.dart';
 import 'package:dental_clinic_flutter/data/license/license_state.dart' show xrayAllowedProvider;
 import 'package:dental_clinic_flutter/data/cloud/membership_transport.dart';
 import 'package:dental_clinic_flutter/data/cloud/patient_visit_view.dart';
+import 'package:dental_clinic_flutter/data/cloud/exact_clinical_notes.dart';
+import 'package:dental_clinic_flutter/data/sync/exact_clinical_note_queue.dart';
+import 'package:dental_clinic_flutter/features/patients/exact_clinical_notes_pane.dart';
 import 'package:dental_clinic_flutter/data/cloud/patient_appointment_preflight.dart';
 import 'package:dental_clinic_flutter/data/cloud/patient_appointment_edit_preflight.dart';
 import 'package:dental_clinic_flutter/data/sync/appointment_note_cas_queue.dart';
@@ -201,6 +204,30 @@ class _AppointmentPreviewServer extends _PreviewServer
     registryScopes.add(scope);
     validateScope(scope == _expectedRegistryScope);
     return waiting.future;
+  }
+}
+
+class _ClinicalPreviewServer extends _AppointmentPreviewServer implements ExactClinicalNoteTransport{
+  int notePages=0,capabilityChecks=0,creates=0;
+  @override
+  Future<bool> verifyExactClinicalNoteCapability(String actorId,PatientSearchCancellation cancellation)async{
+    capabilityChecks++;validateScope(actorId==Phase3PatientFixture.owner);return true;
+  }
+  @override
+  Future<ExactClinicalNoteAck> applyExactClinicalNote(ExactClinicalNoteIntent intent)async{
+    creates++;throw StateError('Widget regression only verifies local save');
+  }
+  @override
+  Future<ExactClinicalNotePage> fetchExactClinicalNotes({
+    required String actorId,required String patientId,required String clinicId,
+    ExactClinicalNoteCursor? after,required PatientSearchCancellation cancellation,
+  })async{
+    notePages++;
+    validateScope((actorId,patientId,clinicId)==_expectedRegistryScope && after==null);
+    return ExactClinicalNotePage(const [
+      ExactClinicalNoteRow('synthetic-remote-note-0001','Synthetic remote observation',
+        '2026-12-25T00:00:00Z'),
+    ],null);
   }
 }
 
@@ -800,6 +827,78 @@ void main({void Function(Map<String, Object?>)? onQaMetric}) {
     server.assertScopes();
     await tester.pumpWidget(const SizedBox.shrink());
     expect(tester.takeException(),isNull);
+  });
+
+  testWidgets('exact clinical journal is lazy and confirmed note save activates the file', (tester)async{
+    final fixture=Phase3PatientFixture();
+    addTearDown((){
+      fixture.db.close();fixture.directory.deleteSync(recursive:true);
+    });
+    fixture.repos.settings.set('app.config',{'clinics':[Phase3PatientFixture.clinic]});
+    final server=_ClinicalPreviewServer();addTearDown(server.finishPending);
+    final sync=SyncContext(db:fixture.db,repos:fixture.repos,transport:server,isOnline:()=>true);
+    await tester.pumpWidget(ProviderScope(overrides:[
+      dbDirProvider.overrideWithValue(fixture.directory.path),
+      localDbProvider.overrideWithValue(fixture.db),
+      reposProvider.overrideWithValue(fixture.repos),
+      bookingAlertsRepositoryProvider.overrideWithValue(null),
+      authProvider.overrideWith(_Auth.new),
+      membershipProvider.overrideWith(_Membership.new),
+      cloudConfigProvider.overrideWithValue(const CloudConfig(
+        supabaseUrl:'https://preview.invalid',anonKey:'test')),
+      transportProvider.overrideWithValue(server),
+      onlineProvider.overrideWith((ref)=>true),
+      syncContextProvider.overrideWithValue(sync),
+      patientExactReadOnlyPreviewProvider.overrideWithValue(true),
+      exactClinicalNotePreviewProvider.overrideWithValue(true),
+      patientProfileHistoryFetcherProvider.overrideWithValue((_,_)async{
+        throw StateError('Exact note must not read legacy or full history');
+      }),
+    ],child:const MaterialApp(home:PatientProfileScreen(
+      patientName:'Synthetic Target',patientId:'p',clinic:Phase3PatientFixture.clinic,
+    ))));
+    final chip=find.byKey(const Key('pp-cloud-open-clinical-notes'));
+    await _waitForWidget(tester,chip,server:server);
+    expect(server.notePages,0);expect(server.registryReads,0);
+    await _tapVisible(tester,chip);
+    await _waitForWidget(tester,find.text('Synthetic remote observation'),server:server);
+    expect(server.notePages,1);expect(server.capabilityChecks,0);
+    expect(fixture.repos.patients.getById('p'),isNull);
+    expect(ExactClinicalNoteOutbox(fixture.db).count(clinicalNotePendingPrefix,Phase3PatientFixture.owner),0);
+    await _tapVisible(tester,find.byKey(const Key('pp-exact-clinical-note-add')));
+    await _waitForWidget(tester,find.byKey(const Key('pp-exact-clinical-note-body')));
+    await tester.pumpAndSettle(const Duration(milliseconds:100),
+        EnginePhase.sendSemanticsUpdate,const Duration(seconds:5));
+    await tester.enterText(find.byKey(const Key('pp-exact-clinical-note-body')),
+        'Synthetic newly written note');
+    expect(server.capabilityChecks,0);expect(server.registryReads,0);
+    expect(fixture.repos.patients.getById('p'),isNull);
+    await _tapVisible(tester,find.byKey(const Key('pp-exact-clinical-note-confirm')));
+    await _waitFor(tester,()=>server.registryReads==1,'Exact note registry preflight',server:server);
+    expect(server.capabilityChecks,1);
+    expect(ActivePatientCache(fixture.db).isActive(
+        clinicId:Phase3PatientFixture.clinic,patientId:'p'),isFalse);
+    server.waiting.complete(PatientAppointmentRegistryProof.decode({
+      'version':1,'actor':Phase3PatientFixture.owner,'tenant':Phase3PatientFixture.owner,
+      'scope':'exact_owner_registry','registry':{
+        'entity':'patients','id':'p','clinic_id':Phase3PatientFixture.clinic,
+        '_hlc':'1760000000000:0:synthetic','_origin':'synthetic','_deleted':false,
+        'server_seq':4,'txid':3,'payload':{'id':'p','name':'Synthetic Target',
+          'clinic_id':Phase3PatientFixture.clinic},
+      },
+    },actorId:Phase3PatientFixture.owner,patientId:'p',clinicId:Phase3PatientFixture.clinic));
+    await _waitForWidget(tester,find.byKey(const Key('pp-active-cached-pane')),server:server);
+    await _waitForWidget(tester,find.text('Synthetic newly written note'),server:server);
+    expect(find.byKey(const Key('pp-exact-clinical-note-committed')),findsOneWidget);
+    final pending=ExactClinicalNoteOutbox(fixture.db).readUnresolved(
+      owner:Phase3PatientFixture.owner,clinic:Phase3PatientFixture.clinic,patient:'p');
+    expect(pending.single.intent.draft.body,'Synthetic newly written note');
+    expect(pending.single.blocked,isFalse);
+    expect(server.registryReads,1);expect(server.capabilityChecks,1);expect(server.creates,0);
+    expect(server.visits,0);expect(server.sectionCalls,isEmpty);expect(server.summaries,1);
+    expect(fixture.repos.records.getAll(),isEmpty);expect(fixture.repos.debts.getAll(),isEmpty);
+    server.assertScopes();
+    await tester.pumpWidget(const SizedBox.shrink());expect(tester.takeException(),isNull);
   });
 
   testWidgets('offline exact active reopen shows cached basic and pending pages without raw remote calls',
