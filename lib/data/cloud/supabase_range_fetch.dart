@@ -39,7 +39,8 @@ class SupabaseEntityRangeFetch
         TreasurySummaryFetchTransport,
         ScopedTreasurySummaryFetchTransport,
         ScopedCalendarTransport,
-        ScopedDayActivityTransport {
+        ScopedDayActivityTransport,
+        ScopedDayFinanceSubsetTransport {
   SupabaseEntityRangeFetch(this.transport, {http.Client? httpClient})
     : _http = httpClient ?? http.Client();
 
@@ -101,6 +102,10 @@ class SupabaseEntityRangeFetch
   @override
   Future<ScopedDayActivity> fetchScopedDayActivity(ScopedDayActivityRequest request) async =>
       ScopedDayActivity.decode(await _rpc(scopedDayActivityRpc, request.parameters), request);
+
+  @override
+  Future<ScopedDayFinanceSubset> fetchScopedDayFinanceSubset(ScopedDayActivityRequest request) async =>
+      ScopedDayFinanceSubset.decode(await _rpc(scopedDayFinanceSubsetRpc, request.parameters), request);
 
   @override
   Future<ScopedCalendarPage> fetchScopedCalendarPage(ScopedCalendarRequest request) async =>

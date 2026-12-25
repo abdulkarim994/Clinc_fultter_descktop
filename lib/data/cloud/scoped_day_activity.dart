@@ -49,3 +49,37 @@ class ScopedDayActivity {
 abstract interface class ScopedDayActivityTransport {
   Future<ScopedDayActivity> fetchScopedDayActivity(ScopedDayActivityRequest request);
 }
+
+// An independently versioned, deliberately incomplete financial subset.
+// Never substitute these four categories for ledger totals or net.
+const scopedDayFinanceSubsetRpc = 'scoped_owner_day_finance_subset_v1';
+
+class ScopedDayFinanceSubset {
+  const ScopedDayFinanceSubset._(this.recordCash, this.recordTransfer,
+      this.expenseCash, this.expenseTransfer);
+  final int recordCash, recordTransfer, expenseCash, expenseTransfer;
+  bool get certifiesFinancialTotals => false;
+
+  static ScopedDayFinanceSubset decode(Object? raw, ScopedDayActivityRequest request) {
+    Never malformed() => throw const FormatException('Invalid day finance subset');
+    if (raw is! Map || raw['protocol'] != 1 || raw['actor'] != request.owner ||
+        raw['clinic'] != request.clinic || raw['day'] != request.day ||
+        raw['scope'] != 'positive_exact_cents_direct_records_and_assigned_expenses_only' ||
+        raw.length != 6 || raw['amounts'] is! Map) {
+      malformed();
+    }
+    final amounts = raw['amounts'] as Map;
+    int cents(String key) {
+      final v = amounts[key];
+      if (v is! int || v < 0 || v > 9007199254740991) malformed();
+      return v;
+    }
+    if (amounts.length != 4) malformed();
+    return ScopedDayFinanceSubset._(cents('record_cash'), cents('record_transfer'),
+        cents('expense_cash'), cents('expense_transfer'));
+  }
+}
+
+abstract interface class ScopedDayFinanceSubsetTransport {
+  Future<ScopedDayFinanceSubset> fetchScopedDayFinanceSubset(ScopedDayActivityRequest request);
+}

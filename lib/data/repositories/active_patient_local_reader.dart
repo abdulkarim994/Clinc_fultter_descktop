@@ -165,6 +165,15 @@ class ActivePatientLocalReader {
     return false;
   }
 
+  bool get independentAppointmentsSuppressed {
+    if (!db.keyed || !current) return false;
+    try {
+      return db.queryFirst('''SELECT 1 FROM active_patient_appointment_suppressed
+        WHERE owner_uid=? AND clinic_id=? AND patient_id=? AND generation=?
+      ''',_scopeArgs)!=null;
+    } catch (_) {return false;}
+  }
+
   /// Registry basics only. No notes, medical JSON, historical amounts, raw
   /// attachments or inferred financial summary from incomplete local rows.
   ActiveLocalRow? readBasic() {
@@ -203,6 +212,9 @@ class ActivePatientLocalReader {
       return null;
     }
 
+    if (section == ActiveLocalSection.appointments && db.keyed) {
+      return _readAppointmentPage(cursor: cursor, limit: limit);
+    }
     final columns = switch (section) {
       ActiveLocalSection.records => [
         'date', 'service', if (financeAllowed) ...['amount', 'payment'],
@@ -247,6 +259,45 @@ class ActivePatientLocalReader {
       );
     } catch (_) {
       return null; // query failure is not a successful empty page
+    }
+  }
+
+  /// Bound both sources separately before combining. Canonical precedence
+  /// includes dirty rows and tombstones; ambiguous canonical IDs block copies.
+  ActiveLocalPage? _readAppointmentPage({ActiveLocalCursor? cursor, required int limit}) {
+    const section = ActiveLocalSection.appointments;
+    final after=cursor?.afterId;
+    try {
+      final rows=db.query("""
+        SELECT * FROM (
+          SELECT * FROM (
+            SELECT id,_dirty,_deleted,server_seq,_hlc,
+              CASE WHEN _deleted=0 THEN date END AS date,
+              CASE WHEN _deleted=0 THEN time END AS time,
+              CASE WHEN _deleted=0 THEN service END AS service,
+              CASE WHEN _deleted=0 THEN status END AS status
+            FROM appointments INDEXED BY idx_appointments_patient_id
+            WHERE patient_id=? AND +owner_uid=? AND clinic_id=? AND id<>''
+              AND $_scopeFence ${after==null?'':'AND id>?'}
+            ORDER BY id LIMIT ?
+          ) UNION ALL SELECT * FROM (
+            SELECT s.row_id AS id,0 AS _dirty,s.deleted AS _deleted,
+              s.server_seq,s.hlc AS _hlc,s.date,s.time,s.service,s.status
+            FROM active_patient_appointment_snapshot s
+            WHERE s.owner_uid=? AND s.clinic_id=? AND s.patient_id=? AND s.generation=?
+              AND $_scopeFence
+              AND NOT EXISTS (SELECT 1 FROM appointments a WHERE a.id=s.row_id)
+              ${after==null?'':'AND s.row_id>?'}
+            ORDER BY s.row_id LIMIT ?
+          )
+        ) ORDER BY id LIMIT ?
+      """,[patientId,ownerUid,clinicId,..._scopeArgs,if(after!=null) after,limit,
+        ..._scopeArgs,..._scopeArgs,if(after!=null) after,limit,limit]);
+      if (!current) return null;
+      return ActiveLocalPage([for(final row in rows) _project(row,const ['date','time','service','status'])],
+        rows.length==limit ? ActiveLocalCursor._(this,section,rows.last['id'] as String) : null);
+    } catch (_) {
+      return null;
     }
   }
 

@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'local_db.dart';
 
 /// Local-only activity tracking. A marker is not proof that a profile has
@@ -26,6 +28,27 @@ class ActivePatientCache {
     if (owner == null || owner.isEmpty || patient.isEmpty || atMs <= 0) return;
     if (!db.isInTransaction) {
       throw StateError('Patient activity must accompany the mutation transaction');
+    }
+    final clinic = clinicId.trim();
+    final suppression = db.queryFirst('''
+      SELECT a.generation FROM active_patient_cache_activity a
+      JOIN active_patient_appointment_suppressed s
+        ON s.owner_uid=a.owner_uid AND s.clinic_id=a.clinic_id
+        AND s.patient_id=a.patient_id AND s.generation=a.generation
+      WHERE a.owner_uid=? AND a.clinic_id=? AND a.patient_id=?
+    ''', [owner, clinic, patient]);
+    if (suppression != null) {
+      final prior = suppression['generation'] as String;
+      final cursor = 'sync.sparse.v1.${jsonEncode([owner, clinic, patient, prior])}.cursor';
+      // Real mutation rotates the old suppressed generation before save.
+      db.execute('''UPDATE active_patient_cache_activity
+        SET generation=lower(hex(randomblob(16)))
+        WHERE owner_uid=? AND clinic_id=? AND patient_id=? AND generation=?
+      ''',[owner,clinic,patient,prior]);
+      db.execute('DELETE FROM sync_meta WHERE key IN (?,?)',[cursor,'$cursor.resume']);
+      db.execute('''DELETE FROM active_patient_appointment_suppressed
+        WHERE owner_uid=? AND clinic_id=? AND patient_id=? AND generation=?
+      ''',[owner,clinic,patient,prior]);
     }
     db.execute('''
       INSERT INTO active_patient_cache_activity

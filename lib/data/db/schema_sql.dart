@@ -48,6 +48,23 @@ CREATE INDEX IF NOT EXISTS idx_active_cache_provenance_scope
 CREATE INDEX IF NOT EXISTS idx_active_cache_provenance_patient
  ON active_patient_cache_provenance(patient_id);
 
+-- Independent server-confirmed appointment display projections only.
+CREATE TABLE IF NOT EXISTS active_patient_appointment_snapshot (
+  owner_uid TEXT NOT NULL, clinic_id TEXT NOT NULL, patient_id TEXT NOT NULL,
+  generation TEXT NOT NULL, row_id TEXT NOT NULL,
+  server_seq INTEGER NOT NULL CHECK(server_seq > 0),
+  hlc TEXT NOT NULL CHECK(length(hlc) > 0),
+  deleted INTEGER NOT NULL CHECK(deleted IN (0,1)),
+  date TEXT, time TEXT, service TEXT, status TEXT,
+  PRIMARY KEY(owner_uid,clinic_id,patient_id,generation,row_id)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS active_patient_appointment_suppressed (
+  owner_uid TEXT NOT NULL,clinic_id TEXT NOT NULL,patient_id TEXT NOT NULL,generation TEXT NOT NULL,
+  PRIMARY KEY(owner_uid,clinic_id,patient_id,generation)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_independent_appointment_row
+ ON active_patient_appointment_snapshot(owner_uid,row_id);
+
 CREATE TABLE IF NOT EXISTS patients (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
@@ -461,6 +478,21 @@ AFTER DELETE ON appointments BEGIN
  DELETE FROM active_patient_cache_provenance
   WHERE entity = 'appointments' AND row_id IN (OLD.id);
 END;
+-- Canonical writes invalidate only an overlapping projection of the same owner.
+CREATE TRIGGER IF NOT EXISTS independent_appointment_canonical_insert
+AFTER INSERT ON appointments BEGIN
+ DELETE FROM active_patient_appointment_snapshot WHERE owner_uid=NEW.owner_uid AND row_id=NEW.id;
+END;
+CREATE TRIGGER IF NOT EXISTS independent_appointment_canonical_update
+AFTER UPDATE ON appointments BEGIN
+ DELETE FROM active_patient_appointment_snapshot
+  WHERE (owner_uid=OLD.owner_uid AND row_id=OLD.id) OR (owner_uid=NEW.owner_uid AND row_id=NEW.id);
+END;
+CREATE TRIGGER IF NOT EXISTS independent_appointment_canonical_delete
+AFTER DELETE ON appointments BEGIN
+ DELETE FROM active_patient_appointment_snapshot WHERE owner_uid=OLD.owner_uid AND row_id=OLD.id;
+END;
+
 CREATE TRIGGER IF NOT EXISTS active_cache_patients_insert
 AFTER INSERT ON patients BEGIN
  DELETE FROM active_patient_cache_provenance WHERE patient_id IN (NEW.id);

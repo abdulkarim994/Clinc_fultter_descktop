@@ -17,6 +17,7 @@ import '../db/local_db.dart';
 import 'pull.dart' show PullResume, kSyncMergeBatchSize, mergePage, reconstruct;
 import 'conflict.dart' show mergeRemoteRow;
 import 'sparse_cache_provenance.dart';
+import 'independent_appointment_snapshot.dart';
 import 'sparse_write_conflicts.dart';
 import 'transport.dart';
 
@@ -305,6 +306,13 @@ Future<SparsePullResult> _pullSparseScope(
         // No legacy nontransactional salvage fallback is allowed here.
         ctx.db.transaction(() {
           for (final row in batch) {
+            if (ctx.sparseReplication && ctx.independentAppointmentCache &&
+                consumeIndependentAppointment(ctx.db,
+                  (owner:scope.ownerUid,clinic:scope.clinicId!,patient:scope.patientId!,
+                    generation:scope.generation!),row)) {
+              ctx.receive(row.hlc);
+              continue;
+            }
             mergeWithSparseProvenance(
               ctx.db, owner: scope.ownerUid, clinic: scope.clinicId!,
               patientId: scope.patientId!, generation: scope.generation!,

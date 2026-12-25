@@ -121,6 +121,12 @@ class SelectiveAppointmentEviction {
     }
     final clinic = scope.clinicId!;
     final patient = scope.patientId!;
+    if (_exists('SELECT 1 FROM active_patient_appointment_snapshot WHERE owner_uid=? AND clinic_id=? AND patient_id=? LIMIT 1',
+          [scope.ownerUid,clinic,patient]) ||
+        _exists('SELECT 1 FROM active_patient_appointment_suppressed WHERE owner_uid=? AND clinic_id=? AND patient_id=? LIMIT 1',
+          [scope.ownerUid,clinic,patient])) {
+      return _block('independent_namespace_owned');
+    }
     final registry = db.queryFirst('''
       SELECT id,name,owner_uid,clinic_id,patient_id,_dirty,_deleted,server_seq,_hlc
       FROM patients WHERE id = ? LIMIT 1

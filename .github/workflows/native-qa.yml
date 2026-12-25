@@ -49,6 +49,13 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - name: Cache public Gradle dependency artifacts only
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper/dists
+          key: native-qa-gradle-${{ runner.os }}-${{ runner.arch }}-jdk17-flutter${{ env.FLUTTER_VERSION }}-${{ hashFiles('android/**/*.gradle*', 'android/gradle.properties', 'android/**/gradle-wrapper.properties', 'pubspec.yaml', 'pubspec.lock') }}
       - name: Resolve hosted Android SDK
         shell: bash
         run: |
@@ -98,7 +105,7 @@ jobs:
           # artifacts and the same synthetic test code with no guest running.
           # The test step still builds its own exact integration wrapper.
           free -m
-          flutter build apk --debug --target-platform=android-x64 --target=integration_test/native_clinic_qa_test.dart
+          bash tool/native_qa/prewarm_android.sh
           free -m
       - name: Start fresh Android emulator
         shell: bash

@@ -21,6 +21,8 @@ class SyncContext {
     bool Function()? hasCloudImages,
     this.sparseReplication = false,
     this.replicationAdmitted = true,
+    this.independentAppointmentCache = const bool.fromEnvironment(
+      'CLINIC_EXPERIMENTAL_INDEPENDENT_APPOINTMENT_CACHE'),
   })  : isOnline = isOnline ?? (() => true),
         hasCloudImages = hasCloudImages ?? (() => false);
 
@@ -31,6 +33,9 @@ class SyncContext {
   /// Experimental scoped replication is explicit and immutable for the
   /// lifetime of this context. A scoped cursor is not global coverage.
   final bool sparseReplication;
+
+  /// Explicit QA-only independent appointment display storage.
+  final bool independentAppointmentCache;
 
   /// Do not start any pull/push until the account's mode has been admitted.
   final bool replicationAdmitted;

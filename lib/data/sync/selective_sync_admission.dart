@@ -67,6 +67,7 @@ bool _newReplica(LocalDb db, bool Function() pendingClean) {
     'patients', 'records', 'prosthetics', 'debts', 'appointments',
     'xrays', 'queue_patients', 'employees', 'expenses',
     'active_patient_cache_activity', 'active_patient_cache_provenance',
+    'active_patient_appointment_snapshot', 'active_patient_appointment_suppressed',
   ]) {
     if (db.queryFirst('SELECT 1 FROM $table LIMIT 1') != null) return false;
   }

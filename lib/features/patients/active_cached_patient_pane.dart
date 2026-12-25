@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../app/providers.dart' show onlineProvider, syncActivityProvider, xrayVersionProvider;
+import '../../app/providers.dart' show onlineProvider, syncActivityProvider, xrayVersionProvider, transportProvider;
 import '../../data/db/active_patient_cache.dart';
+import '../../data/cloud/patient_visit_view.dart';
+import 'suppressed_appointment_view.dart';
 import '../../data/repositories/active_patient_local_reader.dart';
 import '../appointments/appointments_tab.dart' show apptRevProvider;
 import '../appointments/cold_appointment_action.dart';
@@ -248,6 +250,10 @@ class _ActiveCachedPatientPaneState extends ConsumerState<ActiveCachedPatientPan
       );
     }
     final banner = _lastAppendBanner ?? widget.commitBanner;
+    final suppressed = _section == ActiveLocalSection.appointments &&
+        _reader.independentAppointmentsSuppressed;
+    final remote = suppressed && online ? ref.watch(transportProvider) : null;
+
     return Scaffold(
       key: const Key('pp-active-cached-pane'),
       appBar: AppBar(title: Text('${basic.fields['name'] ?? 'ملف المريض'}')),
@@ -332,6 +338,17 @@ class _ActiveCachedPatientPaneState extends ConsumerState<ActiveCachedPatientPan
                 onCommitted: (_) => _onAppended('xray'),
               ),
             if (_section != null) ..._rows(),
+            if (suppressed && remote is PatientSectionViewTransport)
+              SuppressedAppointmentView(
+                key: ValueKey((_reader.generation, remote)),
+                transport: remote as PatientSectionViewTransport,
+                owner: _reader.ownerUid, clinic: _reader.clinicId, patient: _reader.patientId,
+                isScopeCurrent: () => mounted && _reader.current &&
+                    _reader.independentAppointmentsSuppressed && ref.read(onlineProvider),
+              )
+            else if (suppressed)
+              const Text('نُظفت نسخة المواعيد المحلية؛ يلزم اتصال بالخادم لعرضها مؤقتاً.'),
+
             const SizedBox(height: 16),
             const Text('تعديل الملف الكامل والطباعة غير متاحين حتى التحقق من اكتمال البيانات.',
                 key: Key('pp-cloud-edit-not-ready')),
