@@ -136,36 +136,20 @@ with ZipFile(sys.argv[1]) as archive:
     assert "lib/arm64-v8a/libapp.so" in archive.namelist(), "Release Flutter AOT missing"
     assert "lib/arm64-v8a/libflutter.so" in archive.namelist(), "ARM64 Flutter engine missing"
 PY
-# The split artifact may be signed differently by the build system. Align
-# when needed, then explicitly apply our fresh private trial signer. Never
-# upload an APK whose actual signer cannot be independently verified.
-aligned="$apk"
-if ! "$build_tools/zipalign" -c -P 16 4 "$apk" > "$scratch/align.log" 2>&1; then
-  aligned="$scratch/aligned.apk"
-  "$build_tools/zipalign" -f -P 16 4 "$apk" "$aligned" > "$scratch/align.log" 2>&1 || {
-    echo "::error::APK alignment failed."; exit 1;
-  }
-fi
-signed="$scratch/verified-release.apk"
-"$build_tools/apksigner" sign --ks "$scratch/trial.p12" --ks-type PKCS12 \
-  --ks-key-alias trial --ks-pass "file:$scratch/signing-password.txt" \
-  --key-pass "file:$scratch/signing-password.txt" --out "$signed" "$aligned" \
-  > "$scratch/sign.log" 2>&1 || { echo "::error::Explicit release signing failed."; exit 1; }
-"$build_tools/zipalign" -c -P 16 4 "$signed" > "$scratch/final-align.log" 2>&1 || {
-  echo "::error::Final signed APK alignment failed."; exit 1;
-}
-# Verify the exact certificate DER bytes instead of a formatting-dependent
-# human-readable fingerprint. If PEM is unsupported, parse the exact digest
-# from a separately successful cryptographic verification.
-if "$build_tools/apksigner" verify --verbose --print-certs --print-certs-pem "$signed" > "$scratch/signer.log" 2>&1; then
-  mode=pem
-else
-  "$build_tools/apksigner" verify --verbose --print-certs "$signed" > "$scratch/signer.log" 2>&1 || {
-    echo "::error::Final APK signature verification failed."; exit 1;
-  }
-  mode=digest
-fi
-python3 - "$scratch/trial-cert.der" "$scratch/signer.log" "$mode" <<'PYVERIFY'
+# Verify Gradle's signed output first, and only explicitly re-sign if the
+# exact intended certificate or aligned output cannot be proven.
+verify_exact_signer() {
+  local candidate="$1" mode
+  if "$build_tools/apksigner" verify --verbose --print-certs --print-certs-pem "$candidate" > "$scratch/signer.log" 2>&1; then
+    mode=pem
+  else
+    "$build_tools/apksigner" verify --verbose --print-certs "$candidate" > "$scratch/signer.log" 2>&1 || {
+      echo 'Cryptographic APK signature verification did not succeed.'
+      return 1
+    }
+    mode=digest
+  fi
+  python3 - "$scratch/trial-cert.der" "$scratch/signer.log" "$mode" <<'PYVERIFY'
 import base64, hashlib, re, sys
 from pathlib import Path
 expected = hashlib.sha256(Path(sys.argv[1]).read_bytes()).hexdigest()
@@ -178,10 +162,50 @@ else:
     digests = re.findall(r"(?im)^\s*Signer\s+#\d+\s+certificate\s+SHA-256\s+digest:\s*([0-9a-f:]+)\s*$", report)
     actual = [x.replace(":", "").lower() for x in digests]
 if actual != [expected]:
-    print("::error::Signer count/fingerprint mismatch; expected one trial signer. Expected " + expected + "; observed " + ",".join(actual))
+    print("Signer count/fingerprint mismatch; expected one trial signer. Expected " + expected + "; observed " + ",".join(actual))
     raise SystemExit(1)
 PYVERIFY
-apk="$signed"
+}
+
+if verify_exact_signer "$apk" && "$build_tools/zipalign" -c -P 16 4 "$apk" > "$scratch/final-align.log" 2>&1; then
+  echo 'Gradle APK already has the exact trial signer and valid alignment.'
+else
+  aligned="$apk"
+  if ! "$build_tools/zipalign" -c -P 16 4 "$apk" > "$scratch/align.log" 2>&1; then
+    aligned="$scratch/aligned.apk"
+    "$build_tools/zipalign" -f -P 16 4 "$apk" "$aligned" > "$scratch/align.log" 2>&1 || {
+      echo "::error::APK alignment failed."; exit 1;
+    }
+  fi
+  signed="$scratch/verified-release.apk"
+  # apksigner's file: password source consumes successive lines, so one
+  # protected line must be read into one environment variable instead.
+  # env: lookup is independent for each argument.
+  TRIAL_KEY_PASSWORD=$(<"$scratch/signing-password.txt")
+  export TRIAL_KEY_PASSWORD
+  if ! "$build_tools/apksigner" sign --ks "$scratch/trial.p12" --ks-type PKCS12 \
+    --ks-key-alias trial --ks-pass env:TRIAL_KEY_PASSWORD \
+    --key-pass env:TRIAL_KEY_PASSWORD --out "$signed" "$aligned" \
+    > "$scratch/sign.log" 2>&1; then
+    unset TRIAL_KEY_PASSWORD
+    if grep -Eiq 'password|UnrecoverableKey|keystore was tampered' "$scratch/sign.log"; then
+      echo "::error::Explicit release signing failed: password or key recovery."
+    elif grep -Eiq 'alias|entry' "$scratch/sign.log"; then
+      echo "::error::Explicit release signing failed: key alias or entry."
+    elif grep -Eiq 'align|zip' "$scratch/sign.log"; then
+      echo "::error::Explicit release signing failed: ZIP alignment or archive."
+    else
+      echo "::error::Explicit release signing failed: unclassified signer error."
+    fi
+    exit 1
+  fi
+  unset TRIAL_KEY_PASSWORD
+  "$build_tools/zipalign" -c -P 16 4 "$signed" > "$scratch/final-align.log" 2>&1 || {
+    echo "::error::Final signed APK alignment failed."; exit 1;
+  }
+  verify_exact_signer "$signed" || { echo "::error::Final trial certificate verification failed."; exit 1; }
+  apk="$signed"
+fi
 # Keep final package+ABI/AOT assertions after explicit signing as well.
 "$build_tools/aapt" dump badging "$apk" > "$scratch/final-badging.log" 2>&1
 grep -Eq "^package: name='com\.dental\.clinic\.debug'([[:space:]]|$)" "$scratch/final-badging.log"

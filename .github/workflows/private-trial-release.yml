@@ -1,4 +1,4 @@
-# Retry 3: explicitly sign the aligned ARM64 split and verify exact DER certificate.
+# Retry 4: verify generated certificate first; use independent env password reads for re-signing.
 # One authorized side-by-side owner preview. No public release/tag, original
 # signing key, plaintext APK artifact, deployment, or database mutation.
 name: Private encrypted Android release trial
