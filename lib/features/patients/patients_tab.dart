@@ -56,7 +56,7 @@ import 'quick_visit_sheet.dart' show showQuickVisitSheet;
 import '../../data/search/patient_search_session.dart'
     show PatientSearchSession;
 import 'unified_search_section.dart'
-    show UnifiedSearchServerSection, createAppPatientSearchSession;
+    show UnifiedSearchServerSection, createAppPatientSearchSession, thinDirectoryAvailable;
 import 'legacy_history_search_section.dart' show LegacyHistorySearchSection;
 import '../staff/staff_gate.dart' show gateStaff, staffAllowed;
 import '../../core/widgets/app_toast.dart' show showAppToast;
@@ -806,7 +806,7 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
   final _searchScroll = ScrollController();
 
   void _onSearchScroll() {
-    if (!_searchScroll.hasClients || searchCtl.text.trim().isEmpty) return;
+    if (!_searchScroll.hasClients) return;
     _session.loadMoreNearEnd(_searchScroll.position.extentAfter);
   }
 
@@ -853,7 +853,8 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
       // An external seed retires old callbacks even before controller rebuild.
       if (mounted && next != _appliedQuery) _legacyIntentGeneration++;
     });
-    _session = createAppPatientSearchSession(ref, filterKey: () => phoneMode);
+    _session = createAppPatientSearchSession(ref, filterKey: () => phoneMode,
+      directoryEnabled: () => true);
     _searchScroll.addListener(_onSearchScroll);
     // بحثٌ مبذورٌ من الخارج (goPatient) قبل فتح التبويب.
     if (_appliedQuery.trim().isNotEmpty) _session.setQuery(_appliedQuery);
@@ -894,6 +895,10 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
       });
     }
 
+    ref.watch(onlineProvider);
+    ref.watch(cloudConfigProvider);
+    ref.watch(syncContextProvider);
+    final browsing = thinDirectoryAvailable(ref);
     final searching = searchCtl.text.trim().isNotEmpty;
     // م170 — العيادات المؤرشفة (اسمٌ قديم بعد تعديل «للجديد فقط») تبقى
     // ببطاقاتها التاريخية في السجلات — عرضٌ وتصفح فقط، لا إدخال عليها.
@@ -1180,6 +1185,16 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
             _clinicRow(cards[i], cur, n),
           ],
         ],
+        if (!searching && browsing) ...[
+          const SizedBox(height: 12),
+          const Text('المرضى'),
+          UnifiedSearchServerSection(
+            session: _session,
+            legacyCardKeyPrefix: 'patient-card-',
+            emptyText: 'لا يوجد مرضى',
+            showAllHits: true,
+          ),
+        ],
       ],
     );
   }
@@ -1446,7 +1461,7 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
   void _onListScroll() {
     if (!_listCtl.hasClients) return;
     final pos = _listCtl.position;
-    if (searchCtl.text.trim().isNotEmpty && !_richSearchMode) {
+    if ((searchCtl.text.trim().isNotEmpty || thinDirectoryAvailable(ref)) && !_richSearchMode && !selectMode) {
       _session.loadMoreNearEnd(pos.extentAfter);
       return;
     }
@@ -1478,6 +1493,7 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
     _session = createAppPatientSearchSession(
       ref,
       clinicFilter: () => widget.clinicName,
+      directoryEnabled: () => !_richSearchMode && !selectMode,
       localOnly: () => _richSearchMode,
       filterKey: () =>
           (phoneMode, sortBy, _localSortSelected, debtOnly, showArchived),
@@ -1544,7 +1560,13 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
     final cur = ref.watch(currencyProvider);
     final n = formatNumber;
 
-    final identitySearch = searchCtl.text.trim().isNotEmpty && !_richSearchMode;
+    ref.watch(onlineProvider);
+    ref.watch(cloudConfigProvider);
+    ref.watch(syncContextProvider);
+    final browsing = searchCtl.text.trim().isEmpty && !_richSearchMode &&
+        !selectMode && thinDirectoryAvailable(ref);
+    final identitySearch = browsing ||
+        (searchCtl.text.trim().isNotEmpty && !_richSearchMode);
 
     // م263/ج-1 — من المصدر المذكَّر: صفرُ بناءٍ لكلِّ إعادةِ رسم.
     //
@@ -1680,7 +1702,7 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
                       // ممّا هي.
                       Text(
                         identitySearch
-                            ? 'نتائج البحث'
+                            ? (browsing ? 'المرضى' : 'نتائج البحث')
                             : moreToLoad
                             ? '${filtered.length} من ${_totalNames ?? filtered.length} مريض'
                             : '${filtered.length} مريض',
@@ -1890,9 +1912,10 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
                     UnifiedSearchServerSection(
                       session: _session,
                       legacyCardKeyPrefix: 'patient-card-',
+                      emptyText: browsing ? 'لا يوجد مرضى في هذه العيادة' : 'لا نتائج مطابقة',
                       showAllHits: true,
                     ),
-                    ListenableBuilder(
+                    if (!browsing) ListenableBuilder(
                       listenable: _session,
                       builder: (context, _) => LegacyHistorySearchSection(
                         query: searchCtl.text,

@@ -215,7 +215,7 @@ void main() {
           final rows = body['p_before_seq'] == null
               ? [event(), event()]
               : [event(id: 'older-event', seq: 48)];
-          return http.Response(jsonEncode({'events': rows}), 200);
+          return http.Response.bytes(utf8.encode(jsonEncode({'events': rows})), 200);
         }),
       );
       final first = await repo.getClinicInbox(limit: 2);
@@ -239,10 +239,8 @@ void main() {
       accessToken: () async => 'session',
       httpClient: MockClient((_) async {
         calls++;
-        return http.Response(
-          jsonEncode({
-            'events': [event(seq: 50)],
-          }),
+        return http.Response.bytes(
+          utf8.encode(jsonEncode({'events': [event(seq: 50)]})),
           200,
         );
       }),

@@ -538,17 +538,30 @@ void main() {
 
         // م66 — إعادة فتح النافذة بعد وجود بيانات ⇒ وضع الورقة (عرض غير
         // قابل للتعديل) لا النموذج؛ الحفظ مخفي، والقلم يعيد للتحرير.
-        // Return to the actual phone viewport after the medical dialog's
-        // keyboard/focus transitions. A centered control cannot be obscured by
-        // the fixed bottom save bar, unlike a widget aligned at its edge.
-        final medicalToggle = find.byKey(const Key('rec-medical-tgl'));
+        // First opening by the switch still verifies its interaction.
+        // For reopening, use the card's dedicated label action. It calls the
+        // same _openMedicalInfo handler and is intended for viewing existing
+        // details without suggesting that an enabled setting is to be reset.
+        final medicalOpen = find.byKey(const Key('rec-medical-open'));
         await Scrollable.ensureVisible(
-          tester.element(medicalToggle),
+          tester.element(medicalOpen),
           alignment: .5,
         );
         await tester.pumpAndSettle();
-        expect(medicalToggle.hitTestable(), findsOneWidget);
-        await tester.tap(medicalToggle);
+        // Closing the dialog can restore focus to the name field, moving the
+        // single phone viewport after the first scroll. Reveal the label as
+        // a user would, rather than silently tapping a clipped control.
+        final scroll = find.byKey(const Key('mobile-visit-content'));
+        for (var i = 0;
+            i < 8 && medicalOpen.hitTestable().evaluate().isEmpty;
+            i++) {
+          final dy = tester.getCenter(medicalOpen).dy -
+              tester.getCenter(scroll).dy;
+          await tester.drag(scroll, Offset(0, dy > 0 ? -160 : 160));
+          await tester.pumpAndSettle();
+        }
+        expect(medicalOpen.hitTestable(), findsOneWidget);
+        await tester.tap(medicalOpen);
         await tester.pumpAndSettle();
         expect(find.byKey(const Key('med-sheet')), findsOneWidget);
         expect(find.byKey(const Key('med-save')), findsNothing);

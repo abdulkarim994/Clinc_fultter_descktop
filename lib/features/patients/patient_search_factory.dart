@@ -15,6 +15,7 @@ import '../../app/providers.dart'
         localDbProvider,
         membershipClockProvider,
         membershipProvider,
+        onlineProvider,
         reposProvider,
         syncContextProvider;
 import '../../data/repositories/patient_search_repository.dart';
@@ -24,6 +25,14 @@ import '../../data/sync/transport.dart';
 import '../staff/staff_clinics.dart' show staffClinicsOf;
 import '../staff/staff_session.dart' show currentStaffProvider;
 import 'patient_search_scope.dart';
+
+/// No directory requests on local-only/offline/legacy transports.
+bool thinDirectoryAvailable(WidgetRef ref) =>
+    ref.read(cloudConfigProvider) != null &&
+    ref.read(onlineProvider) &&
+    ref.read(syncContextProvider).isOnline() &&
+    isColdNameSearchEnabled() &&
+    ref.read(syncContextProvider).transport is ThinPatientDirectoryTransport;
 
 /// Create in initState (never build), dispose with the owning widget. All
 /// WidgetRef access is synchronous and gated by the captured context's mounted
@@ -38,6 +47,7 @@ PatientSearchSession createAppPatientSearchSession(
   String? Function()? clinicFilter,
   bool Function()? localOnly,
   Object? Function()? filterKey,
+  bool Function()? directoryEnabled,
 }) {
   final widgetContext = ref.context;
   final subscriptions = <ProviderSubscription<dynamic>>[];
@@ -49,6 +59,9 @@ PatientSearchSession createAppPatientSearchSession(
   late final PatientSearchSession session;
 
   bool canRead() => alive && widgetContext.mounted;
+
+  bool directoryAllowed() => canRead() &&
+      (directoryEnabled?.call() ?? false) && thinDirectoryAvailable(ref);
 
   void queueRefresh() {
     if (!canRead() || refreshQueued) return;
@@ -104,7 +117,7 @@ PatientSearchSession createAppPatientSearchSession(
       lastRenewedAt: membership.lastRenewedAt,
       now: now,
       selectedClinic: clinicFilter?.call(),
-      filterKey: filterKey?.call(),
+      filterKey: (filterKey?.call(), directoryAllowed()),
       serverEnabled:
           !onlyLocal &&
           isColdNameSearchEnabled() &&
@@ -148,6 +161,13 @@ PatientSearchSession createAppPatientSearchSession(
     remoteRowProjection: (row) {
       final scope = readScope();
       if (scope == null) return null;
+      if (session.directoryActive) {
+        final clinic = row.clinicId.trim();
+        if (!scope.isValid || !scope.serverEnabled ||
+            (scope.selectedClinic != null && scope.selectedClinic != clinic) ||
+            !scope.permitsClinic(clinic)) return null;
+        return row;
+      }
       return projectPatientSearchRemoteRow(ref.read(reposProvider), scope, row);
     },
     localPageSearch: (query, after, limit) {
@@ -163,6 +183,24 @@ PatientSearchSession createAppPatientSearchSession(
         allowedClinics: scope.allowedClinics,
       );
     },
+    directoryEnabled: directoryAllowed,
+    remoteDirectoryPage: (after, limit, cancellation) {
+      final scope = readScope();
+      final transport = ref.read(syncContextProvider).transport;
+      if (scope == null || !scope.isValid || !scope.serverEnabled ||
+          transport is! ThinPatientDirectoryTransport) {
+        return Future.value(const PatientSearchResult.failed(
+          PatientSearchFailure.unreachable,
+        ));
+      }
+      return transport.listThinPatients(
+        clinic: scope.selectedClinic,
+        allowedClinics: scope.allowedClinics,
+        after: after,
+        limit: limit,
+        cancellation: cancellation,
+      );
+    },
     onDispose: cleanup,
   );
 
@@ -176,8 +214,10 @@ PatientSearchSession createAppPatientSearchSession(
     ref.listenManual(authProvider, (_, _) => queueRefresh()),
     ref.listenManual(membershipProvider, (_, _) => queueRefresh()),
     ref.listenManual(currentStaffProvider, (_, _) => queueRefresh()),
+    ref.listenManual(onlineProvider, (_, _) => queueRefresh()),
     ref.listenManual(cloudConfigProvider, (_, _) => queueRefresh()),
     ref.listenManual(configRevProvider, (_, _) => queueRefresh()),
   ]);
+  if (directoryAllowed()) session.setQuery('');
   return session;
 }

@@ -448,12 +448,20 @@ void main() {
       );
       await settle(tester);
       // م176 — التعديل صار داخل قائمة الثلاث نقاط.
-      await tester.tap(find.byKey(const Key('xray-more-0')));
-      await tester.pumpAndSettle();
-      await tester.tap(
-        find.byKey(const Key('xray-rename-btn-0')),
-        warnIfMissed: false,
+      // Scroll the last row clear of the stacked upload/camera FABs.
+      // Requiring a real hit prevents accidental opening of the camera.
+      final more = find.byKey(const Key('xray-more-0'));
+      await Scrollable.ensureVisible(
+        tester.element(more),
+        alignment: 0,
       );
+      await settle(tester);
+      expect(more.hitTestable(), findsOneWidget);
+      await tester.tap(more);
+      await settle(tester);
+      final rename = find.byKey(const Key('xray-rename-btn-0'));
+      expect(rename.hitTestable(), findsOneWidget);
+      await tester.tap(rename);
       await settle(tester);
       await tester.enterText(
         find.byKey(const Key('xray-rename')),

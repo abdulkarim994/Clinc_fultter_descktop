@@ -20,7 +20,11 @@ import '../sync/archive/cold_archive.dart' show ArchiveTransport;
 import '../sync/audit_push.dart' show AuditTransport;
 import '../sync/error_push.dart' show ErrorTransport;
 import '../sync/retention.dart' show TombstonePurge;
+import '../sync/selective_cache_policy.dart' show CacheRowRevision;
+import '../sync/selective_cache_proof.dart' show requestSelectiveCacheProof;
 import '../sync/transport.dart';
+import 'patient_visit_view.dart';
+import '../sync/sparse_sync.dart' show SparseSyncTransport;
 import 'membership_transport.dart'
     show MembershipRevokedException, isMembershipRevokedPayload;
 
@@ -48,7 +52,9 @@ bool isMissingRpcFunction(Object e) {
 
 class SupabaseTransport
     implements
+        SparseSyncTransport,
         BootstrapWindowTransport,
+        AnalysisIncomeFetchTransport,
         MoneySnapshotTransport,
         MoneyComputeTransport,
         SyncTransport,
@@ -67,7 +73,9 @@ class SupabaseTransport
         ActivePatientsTransport,
         PagedPatientSearchTransport,
         UnifiedPatientSearchTransport,
-        CancellablePatientSearchTransport {
+        CancellablePatientSearchTransport,
+        PatientVisitViewTransport,
+        ThinPatientDirectoryTransport {
   SupabaseTransport({
     required this.baseUrl,
     required this.anonKey,
@@ -157,6 +165,20 @@ class SupabaseTransport
     }
     return body.isEmpty ? null : jsonDecode(body);
   }
+
+  /// Read-only proof of exact materialized row revisions. No cache eviction
+  /// caller is wired until complete local inventory/restoration is proven.
+  Future<List<CacheRowRevision>?> fetchSelectiveCacheRevisionProof({
+    required String owner,
+    required String clinic,
+    required List<CacheRowRevision> rows,
+  }) =>
+      requestSelectiveCacheProof(
+        owner: owner,
+        clinic: clinic,
+        rows: rows,
+        rpc: _rpc,
+      );
 
   /// م71 — الحذف الفعلي لشواهد القبور القديمة (RPC purge_expired القائم
   /// منذ زمن بلا مستدعٍ). يعيد {purged: n}.
@@ -289,6 +311,24 @@ class SupabaseTransport
       'p_month': month,
       'p_limit': limit,
     });
+    return _toPullRows(data);
+  }
+
+  /// Scope exact effective-income rows for the bootstrap's hot month.
+  @override
+  Future<List<PullRow>> fetchAnalysisIncomeMonth(
+    String month, {
+    String? afterId,
+    int limit = 200,
+  }) async {
+    final data = await _rpc('fetch_money_analysis_income_month', {
+      'p_month': month,
+      'p_after_id': afterId,
+      'p_limit': limit,
+    });
+    if (data is! List || data.any((row)=>row is! Map)) {
+      throw TransportException('invalid_analysis_income_page');
+    }
     return _toPullRows(data);
   }
 
@@ -462,6 +502,52 @@ class SupabaseTransport
     }
   }
 
+  @override
+  Future<PatientSearchResult> listThinPatients({
+    required String? clinic,
+    required Set<String>? allowedClinics,
+    required PatientSearchCursor? after,
+    required int limit,
+    required PatientSearchCancellation cancellation,
+  }) async {
+    try {
+      _checkSearchActive(cancellation);
+      if (limit < 1 || limit > 20 ||
+          (after != null && (after.bucket != 0 || after.id.isEmpty))) {
+        throw const FormatException();
+      }
+      final data = await _searchRpc({
+        'p_clinic': clinic,
+        'p_allowed_clinics': allowedClinics?.toList(),
+        'p_after_name': after?.sortKey,
+        'p_after_id': after?.id,
+        'p_limit': limit,
+      }, cancellation, rpcName: 'list_thin_patients_v1');
+      _checkSearchActive(cancellation);
+      if (data is! List || data.length > limit) throw const FormatException();
+      final rows = <PatientSearchRow>[];
+      for (final row in data) {
+        if (row is! Map ||
+            row['id'] is! String || (row['id'] as String).isEmpty ||
+            row['name'] is! String || row['file_code'] is! String ||
+            row['clinic_id'] is! String || row['sort_key'] is! String) {
+          throw const FormatException();
+        }
+        rows.add(PatientSearchRow(
+          id: row['id'] as String,
+          name: row['name'] as String,
+          fileCode: row['file_code'] as String,
+          clinicId: row['clinic_id'] as String,
+          bucket: 0,
+          sortKey: row['sort_key'] as String,
+        ));
+      }
+      return PatientSearchResult.ok(rows);
+    } catch (_) {
+      return const PatientSearchResult.failed(PatientSearchFailure.unreachable);
+    }
+  }
+
   static void _checkSearchActive(PatientSearchCancellation cancellation) {
     if (cancellation.isCancelled) throw http.RequestAbortedException();
   }
@@ -478,19 +564,22 @@ class SupabaseTransport
     ),
   ]);
 
-  /// Search alone uses request-scoped abort. Other RPCs retain their established
+  /// View-only reads use request-scoped abort. Sync RPCs retain their established
   /// behavior. HTTP abort is best effort on supporting clients, not SQL cancel.
   Future<Object?> _searchRpc(
     Map<String, Object?> params,
-    PatientSearchCancellation cancellation,
-  ) async {
+    PatientSearchCancellation cancellation, {
+    String rpcName = 'search_patients_v2',
+    Duration? requestTimeout,
+  }) async {
+    final deadline = requestTimeout ?? timeout;
     Future<http.Response> call(String? token) async {
       _checkSearchActive(cancellation);
       final timedOut = Completer<void>();
       final request =
           http.AbortableRequest(
               'POST',
-              Uri.parse('$baseUrl/rest/v1/rpc/search_patients_v2'),
+              Uri.parse('$baseUrl/rest/v1/rpc/$rpcName'),
               abortTrigger: Future.any<void>([
                 cancellation.whenCancelled,
                 timedOut.future,
@@ -511,10 +600,10 @@ class SupabaseTransport
         return result;
       }();
       final result = await _awaitSearch(response, cancellation).timeout(
-        timeout,
+        deadline,
         onTimeout: () {
           timedOut.complete();
-          throw TimeoutException('patient search request timed out', timeout);
+          throw TimeoutException('patient read request timed out', deadline);
         },
       );
       _checkSearchActive(cancellation);
@@ -543,6 +632,45 @@ class SupabaseTransport
       );
     }
     return jsonDecode(utf8.decode(res.bodyBytes));
+  }
+
+  /// No fallback to the legacy full-history endpoint and no local merge.
+  @override
+  Future<PatientVisitViewPage> fetchPatientVisitView({
+    required String patientId,
+    required String tenantId,
+    String? clinicId,
+    PatientVisitViewCursor? after,
+    int limit = 20,
+    required PatientSearchCancellation cancellation,
+  }) async {
+    if (patientId.trim().isEmpty || tenantId.trim().isEmpty ||
+        limit < 1 || limit > 100 ||
+        (after != null && after.id.isEmpty)) {
+      throw const FormatException('Invalid visit view request');
+    }
+    try {
+      final data = await _searchRpc({
+        'p_patient_id': patientId,
+        'p_clinic_id': clinicId,
+        'p_after_txid': after?.txid,
+        'p_after_id': after?.id,
+        'p_limit': limit,
+      }, cancellation, rpcName: 'fetch_patient_visit_sync_page',
+          requestTimeout: patientViewRequestTimeout);
+      _checkSearchActive(cancellation);
+      return PatientVisitViewPage.decode(data, patientId: patientId,
+          tenantId: tenantId, clinicId: clinicId, limit: limit, after: after);
+    } on http.RequestAbortedException {
+      rethrow;
+    } on http.ClientException {
+      throw const PatientViewTransientException();
+    } on TransportException catch (error) {
+      if (const {408, 429, 500, 502, 503, 504}.contains(error.statusCode)) {
+        throw const PatientViewTransientException();
+      }
+      rethrow;
+    }
   }
 
   /// م475 — المرضى النشطون بصفحة (`list_active_patients`). فارغةٌ عند أيِّ فشل.
@@ -648,6 +776,41 @@ class SupabaseTransport
       cursor = next;
     }
     throw TransportException('history v2: page cap exceeded');
+  }
+
+  /// Opt-in exact scoped pull. Missing RPC is an error, never a legacy
+  /// full-account fallback.
+  @override
+  Future<PullPage> pullSparseScope({
+    required int lower,
+    required int? pageTxid,
+    required int pageSeq,
+    required int? upto,
+    required int limit,
+    String? patientId,
+    String? clinicId,
+  }) async {
+    final data = await _rpc('pull_sparse_scope_v1', {
+      'p_lower': lower,
+      'p_page_txid': pageTxid,
+      'p_page_seq': pageSeq,
+      'p_upto': upto,
+      'p_limit': limit,
+      'p_patient_id': patientId,
+      'p_clinic_id': clinicId,
+    });
+    if (isMembershipRevokedPayload(data)) {
+      throw const MembershipRevokedException();
+    }
+    if (data is! Map || data['rows'] is! List || data['safe'] is! num ||
+        (data['rows'] as List).any((row) => row is! Map ||
+            row['id'] is! String || row['entity'] is! String ||
+            row['payload'] is! Map || row['txid'] is! num ||
+            row['server_seq'] is! num)) {
+      throw const FormatException('Invalid sparse pull response');
+    }
+    return PullPage(rows: _toPullRows(data['rows']),
+        safe: (data['safe'] as num).toInt());
   }
 
   /// S6 — `bootstrap_window` (هجرة 0127). **يرمي**: [BootstrapWindowUnavailable]

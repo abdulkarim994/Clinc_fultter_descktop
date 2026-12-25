@@ -21,12 +21,13 @@ library;
 import 'context.dart';
 import 'db_sync.dart' show getMetaValue, setMetaValue;
 import 'feature_flags.dart' show isFastFirstSyncEnabled;
-import 'money_coverage.dart' show kMoneyEntities;
+import 'money_coverage.dart' show kMoneyEntities, loadMoneyIncomeMonths;
 import 'pull.dart' show cursorKey, mergePageInBatches;
 import 'recovery_reset.dart' show isHotReplayPending;
 import 'space_maintenance.dart' show addEvictedIndexInTx;
 import 'transport.dart'
     show
+        AnalysisIncomeFetchTransport,
         BootstrapCursor,
         BootstrapWindowTransport,
         BootstrapWindowUnavailable;
@@ -215,6 +216,22 @@ Future<int?> runWindowBootstrap(
       setMetaValue(ctx.db, fastBootFailKey, '0');
       setMetaValue(ctx.db, cursorKey, '$hw'); // الأخير: «كلُّ ما دونه مطبَّق»
     });
+    // Hot-window date rows are not enough: clinical and analysis income
+    // dates can be in different months. Fetch the bounded exact complement
+    // after coreReady and AFTER the eviction index is committed (that index
+    // is part of the proof). A missing RPC/offline/member denial leaves the
+    // month unproven but does not invalidate a successful core bootstrap.
+    if (t is AnalysisIncomeFetchTransport) {
+      try {
+        await loadMoneyIncomeMonths(
+          ctx,
+          t as AnalysisIncomeFetchTransport,
+          (first:floor,last:floor),
+          onMerged:(n)=>merged+=n,
+        );
+      } catch (_) {/* the coverage banner can retry this month later */}
+    }
+    if (ctx.isStaleEpoch) return null;
     monthsDone = total;
     report(1, core: true, done: true);
     return merged;

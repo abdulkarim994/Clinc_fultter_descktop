@@ -450,7 +450,7 @@ void main() {
           expect(
             tr.rangeCalls.where((call) => call.contains(ym)),
             isEmpty,
-            reason: 'Month $ym already has valid snapshot; must not download raw rows',
+            reason: 'Month $ym already has valid snapshot; must not download raw rows. Snapshot batches: ${tr.snapshotBatches}; fingerprint batches: ${tr.fpBatches}',
           );
         }
         // Only empty months 01..05 were checked via fetchEntityRange.

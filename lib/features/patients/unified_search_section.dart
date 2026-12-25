@@ -22,7 +22,7 @@ import 'patient_registry_open.dart'
     show PatientRegistryOpenResult, ensurePatientRegistryIdentity;
 import 'patient_search_factory.dart' show createAppPatientSearchSession;
 
-export 'patient_search_factory.dart' show createAppPatientSearchSession;
+export 'patient_search_factory.dart' show createAppPatientSearchSession, thinDirectoryAvailable;
 
 const String kSearchServerErrorText = 'تعذّر الاتصال بالخادم';
 
@@ -212,7 +212,7 @@ class _UnifiedSearchServerSectionState
 
   Widget _body(BuildContext context, List<String> clinics) {
     final s = widget.session;
-    if (s.query.isEmpty) return const SizedBox.shrink();
+    if (s.query.isEmpty && !s.directoryActive) return const SizedBox.shrink();
     final theme = Theme.of(context);
     final muted = theme.textTheme.bodySmall?.color?.withValues(alpha: .75);
     final visible = widget.showAllHits ? s.hits : s.serverHits;
@@ -350,7 +350,7 @@ class _UnifiedSearchServerSectionState
               ],
             ),
           ),
-        if (s.hasMore && !s.loadingFirstPage && s.failure == null)
+        if (s.hasMore && !s.loadingFirstPage)
           Center(
             child: s.loadingMore
                 ? const Padding(

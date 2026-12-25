@@ -18,6 +18,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'staff_test_session.dart';
+import 'patient_search_scroll_controls.dart';
 import 'perf/m222_counting_db.dart';
 
 class _PhoneDb extends CountingDb {
@@ -169,15 +170,6 @@ void main() {
         if (key.startsWith('server-hit-') || key.startsWith('local-hit-'))
           key.substring(key.indexOf('-hit-') + 5),
   ];
-
-  Future<void> more(WidgetTester t) async {
-    final button = find.byKey(const Key('server-search-more'));
-    await t.ensureVisible(button);
-    await t.pumpAndSettle();
-    await t.tap(button);
-    await t.pump();
-    await t.pump(const Duration(milliseconds: 400));
-  }
 
   void enableRemote() {
     remoteEnabled = true;
@@ -373,9 +365,9 @@ void main() {
           find.byKey(const Key('patient-card-Search Person')),
           findsNothing,
         );
-        await more(t);
+        await scrollToNextPatientSearchPage(t);
         expect(renderedIds(t), ids.take(40).toList());
-        await more(t);
+        await scrollToNextPatientSearchPage(t);
         expect(renderedIds(t), ids);
         expect(
           find.byKey(const Key('patient-card-Search Person')),

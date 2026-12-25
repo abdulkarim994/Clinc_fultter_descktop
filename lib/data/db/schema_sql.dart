@@ -17,6 +17,20 @@ const int dbVersion = 101;
 
 /// Relational schema (CREATE TABLE / INDEX) — verbatim from schema.js.
 const String schemaSql = '''
+-- Local-only activity metadata, never included in sync entity tables.
+-- Existing databases receive this additive table via bootstrapSchema.
+CREATE TABLE IF NOT EXISTS active_patient_cache_activity (
+  owner_uid TEXT NOT NULL,
+  clinic_id TEXT NOT NULL,
+  patient_id TEXT NOT NULL,
+  last_mutation_ms INTEGER NOT NULL,
+  last_view_ms INTEGER,
+  generation TEXT NOT NULL,
+  PRIMARY KEY(owner_uid, clinic_id, patient_id)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_active_patient_cache_age
+  ON active_patient_cache_activity(owner_uid, last_mutation_ms);
+
 CREATE TABLE IF NOT EXISTS patients (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,

@@ -182,6 +182,10 @@ class PatientVisitsList extends StatelessWidget {
                   : const Text('لا سجلات بعد', key: Key('pp-visits-empty')),
             ),
           ),
+        // Preserve the continuation control at its current scroll position
+        // while loading; placing a new skeleton before it pushed the button
+        // out of the viewport and made the retry jump.
+        SliverToBoxAdapter(child: _control(context)),
         if (isLoadingMore)
           const SliverToBoxAdapter(
             child: AppSkeleton(
@@ -190,7 +194,6 @@ class PatientVisitsList extends StatelessWidget {
               padding: EdgeInsets.symmetric(vertical: 8),
             ),
           ),
-        SliverToBoxAdapter(child: _control(context)),
       ],
     ),
   );

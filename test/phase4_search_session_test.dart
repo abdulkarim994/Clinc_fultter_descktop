@@ -49,6 +49,49 @@ class Pages implements UnifiedPatientSearchTransport {
 }
 
 void main() {
+  test('thin directory requests exactly 20 per action, never local history, then global search',
+      () async {
+    final remote = Pages(List.generate(45, row));
+    final limits = <int>[];
+    final cursors = <PatientSearchCursor?>[];
+    final s = PatientSearchSession(
+      transport: () => remote,
+      isOnline: () => true,
+      directoryEnabled: () => true,
+      remoteDirectoryPage: (after, limit, cancellation) async {
+        limits.add(limit);
+        cursors.add(after);
+        final start = after == null ? 0 :
+            remote.rows.indexWhere((r) => r.id == after.id) + 1;
+        return PatientSearchResult.ok(remote.rows.skip(start).take(limit).toList());
+      },
+      debounce: Duration.zero,
+    );
+    addTearDown(s.dispose);
+    await s.runNow('');
+    expect(s.directoryActive, isTrue);
+    expect(ids(s.hits), List.generate(20, (i) => row(i).id));
+    expect(limits, [20]);
+    expect(cursors.single, isNull);
+    s.loadMoreNearEnd(600);
+    await Future<void>.delayed(Duration.zero);
+    expect(limits, [20]);
+    s.loadMoreNearEnd(100);
+    s.loadMoreNearEnd(100);
+    await Future<void>.delayed(Duration.zero);
+    expect(ids(s.hits), List.generate(40, (i) => row(i).id));
+    expect(limits, [20, 20]);
+    expect(cursors.last?.id, row(19).id);
+    await s.loadMore();
+    expect(ids(s.hits), List.generate(45, (i) => row(i).id));
+    expect(limits, [20, 20, 20]);
+    expect(s.hasMore, isFalse);
+    await s.runNow('أحمد');
+    expect(s.directoryActive, isFalse);
+    expect(remote.cursors, [null]);
+    expect(limits, [20, 20, 20]);
+  });
+
   test(
     'scroll continuation adds twenty, preserves first page and stops on failure',
     () async {
@@ -171,9 +214,11 @@ void main() {
       await s.runNow('same');
       expect(s.failure, PatientSearchFailure.offline);
       expect(ids(s.hits), List.generate(20, (i) => row(i).id));
-      await s.loadMore();
+      s.loadMoreNearEnd(0);
+      await Future<void>.delayed(Duration.zero);
       expect(ids(s.hits), List.generate(40, (i) => row(i).id));
-      await s.loadMore();
+      s.loadMoreNearEnd(0);
+      await Future<void>.delayed(Duration.zero);
       expect(ids(s.hits), List.generate(45, (i) => row(i).id));
       expect(s.hasMore, isFalse);
       expect(remote.cursors, isEmpty);

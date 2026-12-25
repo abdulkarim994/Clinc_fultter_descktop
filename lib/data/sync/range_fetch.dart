@@ -32,7 +32,8 @@ import 'context.dart' show SyncContext;
 import 'db_sync.dart' show getMetaValue, setMetaValue;
 import 'fake_server.dart' show FakeSyncServer, SrvRow;
 import 'pull.dart' show mergePageInBatches;
-import 'transport.dart' show PullRow;
+import 'transport.dart' show PullRow, AnalysisIncomeFetchTransport;
+export 'transport.dart' show AnalysisIncomeFetchTransport;
 
 /// الكيانات المسموحة (القائمة البيضاء نفسها في الدالة الخادمية).
 const Set<String> kRangeEntities = {
@@ -62,16 +63,6 @@ abstract interface class DebtReferenceFetchTransport {
   Future<List<PullRow>> fetchDebtReferences({
     required List<String> debtIds,
     required List<String> prostheticIds,
-    String? afterId,
-    int limit,
-  });
-}
-
-/// Analyses whose effective income month differs from their clinical date.
-/// The server returns only selected-month cross-date analysis rows.
-abstract interface class AnalysisIncomeFetchTransport {
-  Future<List<PullRow>> fetchAnalysisIncomeMonth(
-    String month, {
     String? afterId,
     int limit,
   });
@@ -265,29 +256,7 @@ class FakeEntityRangeFetch
     int limit = 200,
   }) async {
     incomeCalls.add(month);
-    final rows =
-        (server.rows['records'] ?? const <String, SrvRow>{}).entries.where((e) {
-          final p = e.value.payload;
-          final flag = p['isAnalysis'];
-          return (flag == true || flag == 1 || flag == '1' || flag == 'true') &&
-              '${p['incomeDate'] ?? ''}'.startsWith(month) &&
-              !'${p['date'] ?? ''}'.startsWith(month) &&
-              (afterId == null || e.key.compareTo(afterId) > 0);
-        }).toList()..sort((a, b) => a.key.compareTo(b.key));
-    return [
-      for (final e in rows.take(limit))
-        PullRow(
-          entity: 'records',
-          id: e.key,
-          payload: e.value.payload,
-          clinicId: e.value.clinicId,
-          hlc: e.value.hlc,
-          deleted: e.value.deleted,
-          origin: e.value.origin,
-          serverSeq: e.value.serverSeq,
-          txid: e.value.txid,
-        ),
-    ];
+    return server.fetchAnalysisIncomeMonth(month,afterId:afterId,limit:limit);
   }
 
   /// يحاكي تعذّر الشبكة: النداءُ التالي يرمي.

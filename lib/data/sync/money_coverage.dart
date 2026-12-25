@@ -391,14 +391,18 @@ Future<RangeLoadResult> _loadDebtReferences(
 // Cross-month analyses may be missing even when their income month is within
 // the hot window. Eviction of any clinical-date month invalidates prior proof.
 // Keep a bounded proof cache per context (owner/scope), not across sign-ins.
-final _incomeCoverage = Expando<({String evictions, Set<String> months})>();
+final _incomeCoverage = Expando<({Set<String> evictions, Set<String> months})>();
 
 Set<String> _incomeMonthProofs(SyncContext ctx) {
-  final evictions = (_evictedSet(
-    ctx,
-  ).where((k) => k.startsWith('records|')).toList()..sort()).join(',');
+  final evictions = _evictedSet(ctx).where((k)=>k.startsWith('records|')).toSet();
   final state = _incomeCoverage[ctx];
-  if (state != null && state.evictions == evictions) return state.months;
+  // Restoring a clinical-date month removes an eviction marker; it does not
+  // invalidate an already-proven effective-income month. Only NEW evictions
+  // could have removed a row included in that proof.
+  if (state != null && state.evictions.containsAll(evictions)) {
+    _incomeCoverage[ctx] = (evictions:evictions,months:state.months);
+    return state.months;
+  }
   final months = <String>{};
   _incomeCoverage[ctx] = (evictions: evictions, months: months);
   return months;
@@ -411,11 +415,14 @@ bool _needsIncomeMonth(SyncContext ctx, String month) {
   return !_incomeMonthProofs(ctx).contains(month);
 }
 
-Future<RangeLoadResult> _loadIncomeMonths(
+/// Also used after fast bootstrap has committed its eviction watermark:
+/// exact effective-income proof of one hot month without loading old visits.
+Future<RangeLoadResult> loadMoneyIncomeMonths(
   SyncContext ctx,
   AnalysisIncomeFetchTransport fetcher,
-  MoneyMonths m,
-) async {
+  MoneyMonths m, {
+  void Function(int)? onMerged,
+}) async {
   const pageSize = 200;
   for (final month in monthsIn(m)) {
     if (!_needsIncomeMonth(ctx, month)) continue;
@@ -442,7 +449,10 @@ Future<RangeLoadResult> _loadIncomeMonths(
           )) {
         return RangeLoadResult.failed;
       }
-      if (rows.isNotEmpty) await mergePageInBatches(ctx, rows);
+      if (rows.isNotEmpty) {
+        final merged=await mergePageInBatches(ctx, rows);
+        onMerged?.call(merged);
+      }
       if (ctx.isStaleEpoch) return RangeLoadResult.failed;
       if (rows.length < pageSize) {
         exhausted = true;
@@ -627,7 +637,7 @@ Future<RangeLoadResult> _ensureMoneyMonthsLoaded(
       }
     }
     if (fetcher is AnalysisIncomeFetchTransport) {
-      final loaded = await _loadIncomeMonths(
+      final loaded = await loadMoneyIncomeMonths(
         ctx,
         fetcher as AnalysisIncomeFetchTransport,
         m,

@@ -178,8 +178,22 @@ class SnapshotPrefetcher {
     final f = Future<void>(() async {
       try {
         final r = read();
+        final owner = r.ctx.db.getOwnerUid();
+        var evidenceChanged = false;
         final got = await downloadMoneySnapshots(r.ctx, r.svc, fresh, pct,
-            serverCalc: serverCalc?.call());
+            serverCalc: serverCalc?.call(),
+            onEvidenceChanged: () => evidenceChanged = true);
+        // A concurrent unrelated cache write / cursor advance may invalidate
+        // one clean snapshot read. Retry once with fresh evidence before
+        // downloading raw history. Do not retry genuine absence or failures.
+        if (evidenceChanged && !r.ctx.isStaleEpoch &&
+            r.ctx.db.getOwnerUid() == owner) {
+          final rest = [for (final m in fresh) if (!got.contains(m)) m];
+          if (rest.isNotEmpty) {
+            got.addAll(await downloadMoneySnapshots(r.ctx, r.svc, rest, pct,
+                serverCalc: serverCalc?.call()));
+          }
+        }
         if (got.isNotEmpty) onChanged();
       } catch (_) {
         /* أفضلُ جهد */

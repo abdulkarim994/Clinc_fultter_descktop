@@ -39,6 +39,7 @@ Future<Set<String>> downloadMoneySnapshots(
   Iterable<String> months,
   num pct, {
   ServerCalcOptions? serverCalc,
+  void Function()? onEvidenceChanged,
 }) async {
   final t = ctx.transport;
   if (t is! MoneySnapshotTransport) return {};
@@ -48,9 +49,9 @@ Future<Set<String>> downloadMoneySnapshots(
   final owner = ctx.db.getOwnerUid();
   try {
     final trustedRev = await _ensureServerCalcTrusted(ctx, svc, pct, serverCalc);
-    if (trustedRev == null ||
-        _captureUploadRev(ctx, svc) != trustedRev ||
-        !_sameAccount(ctx, owner)) {
+    if (trustedRev == null || !_sameAccount(ctx, owner)) return {};
+    if (_captureUploadRev(ctx, svc) != trustedRev) {
+      onEvidenceChanged?.call();
       return {};
     }
     final tr = t as MoneySnapshotTransport;
@@ -59,15 +60,24 @@ Future<Set<String>> downloadMoneySnapshots(
           _RemoteMoneyGuard(ctx, svc, c, allowed: serverCalc?.isOwner);
       if (!guard.valid() || !serverCalcTrusted(ctx)) return ok;
       final before = _uniqueFingerprints(await tr.moneyMonthFingerprints(c), c);
-      if (before == null || !guard.valid()) return ok;
+      bool validAfterAwait() {
+        if (guard.valid()) return true;
+        // Retry only a previously valid request invalidated by concurrent
+        // local evidence changes, not a dirty/untrusted month or transport
+        // denial. Every retry must pass the original guard from the start.
+        if (guard.evidenceChanged) onEvidenceChanged?.call();
+        return false;
+      }
+      if (before == null || !validAfterAwait()) return ok;
       final part = await tr.getMoneySnapshots(c);
-      if (!guard.valid()) return ok;
+      if (!validAfterAwait()) return ok;
       if (part == null) break;
       final after = _uniqueFingerprints(await tr.moneyMonthFingerprints(c), c);
-      if (after == null ||
-          !guard.valid() ||
-          !serverCalcTrusted(ctx) ||
-          !c.every((m) => _sameFingerprint(before[m]!, after[m]!))) {
+      if (after == null || !validAfterAwait() || !serverCalcTrusted(ctx)) {
+        return ok;
+      }
+      if (!c.every((m) => _sameFingerprint(before[m]!, after[m]!))) {
+        if (_sameAccount(ctx, owner)) onEvidenceChanged?.call();
         return ok;
       }
       final by = <String, List<ServerSnapshotRow>>{};
@@ -883,6 +893,10 @@ class _RemoteMoneyGuard {
   final _UploadGuardRev rev;
   final int cursor;
   final Map<String, bool> evicted;
+
+  bool get evidenceChanged =>
+      _sameAccount(ctx, owner) &&
+      (_captureUploadRev(ctx, svc) != rev || _readCursor(ctx) != cursor);
 
   bool valid() =>
       _sameAccount(ctx, owner) &&

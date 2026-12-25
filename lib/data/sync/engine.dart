@@ -335,8 +335,15 @@ class SyncEngine {
         final kick = _kickAfterCurrent;
         _kickAfterCurrent = false;
         if (kick && genAtEntry == _engineGeneration && !ctx.isStaleEpoch &&
-            !_pausedByLifecycle) {
-          kickSync();
+            !_pausedByLifecycle && !_membershipRevoked) {
+          // Presence/reconnect kicks share the current pull. Only outstanding
+          // local writes need another cycle: a write during the pull may
+          // already have been acknowledged by this cycle's push.
+          try {
+            if (getPendingCount(ctx) > 0) kickSync();
+          } catch (_) {
+            // The regular poll remains the recovery path for a failed read.
+          }
         }
       }
     }
@@ -533,7 +540,8 @@ class SyncEngine {
       if (gen != _engineGeneration || _pausedByLifecycle) return;
       if (_runningFuture != null) {
         // A write after the current push batch was read must not be lost by
-        // merely joining this cycle. Defer one debounced reconciliation.
+        // merely joining this cycle. Check for outstanding writes at the end
+        // rather than automatically running another pull for a presence kick.
         _kickAfterCurrent = true;
         return;
       }

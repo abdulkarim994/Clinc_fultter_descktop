@@ -563,6 +563,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
   // fresh reads; no cross-revision patient rows are retained by these getters.
   Map<String, List<JMap>>? _buildRawRows;
   String? _buildIdentity;
+  List<JMap>? _cachedBuildRows(String key) => _buildRawRows?[key];
 
   List<JMap> get _recordsRaw {
     final cached = _buildRawRows?['records'];
@@ -600,7 +601,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
   ///  مفهرسةٌ بترتيب الجدول ([prosByLegacyName]) ثم **المسندُ نفسُه**،
   ///  وتوحيدُ المثيل ([ProfileRevCache.canon]) لأن صفوفَه كانت من moneyTables.
   List<JMap> get _prosRaw {
-    final cached = _buildRawRows?['prosthetics'];
+    final cached = _cachedBuildRows('prosthetics');
     if (cached != null) return cached;
     final repos = ref.read(reposProvider);
     final exact = widget.patientId.trim();
@@ -987,7 +988,15 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
       return;
     }
 
-    _visitPagePending = true;
+    // Do not temporarily replace an already displayed same-target list with
+    // an empty sliver during the frame that schedules its refreshed page.
+    // That collapses the scroll extent immediately after save/edit and can
+    // detach the very visit card that the user was editing. Scope/owner
+    // changes still hide the old list immediately.
+    _visitPagePending = session == null ||
+        currentScope == null ||
+        !identical(session.reads.repos, repos) ||
+        !_samePatientReadTarget(session.scope, currentScope);
     _visitPageRefreshScheduled = true;
     final generation = ++_visitPageScheduleGeneration;
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -3410,7 +3419,19 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                           // م58 — زر «إضافة زيارة» العريض استُبدل بالدائرة العائمة
                           // الذهبية (floatingActionButton) التي تفتح ورقة الزيارة
                           // السريعة — مساحة سفلية كي لا تحجب الدائرة آخر قسم.
-                          const SizedBox(height: 56),
+                          // The phone X-ray section has two stacked 48px
+                          // FABs, a 10px gap and the Scaffold floating margin.
+                          // 56 + 24 sliver padding only cleared one FAB and
+                          // left the final row's action menu under the camera.
+                          SizedBox(
+                            height:
+                                activeSection == 'xrays' &&
+                                    !isDesktopUi(context) &&
+                                    ref.watch(xrayAllowedProvider) &&
+                                    staffAllowed('records.add')
+                                ? 112
+                                : 56,
+                          ),
                         ]),
                       ),
                     ),

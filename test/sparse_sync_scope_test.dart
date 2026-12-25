@@ -1,0 +1,196 @@
+import 'dart:async';
+
+import 'package:dental_clinic_flutter/data/db/local_db.dart';
+import 'package:dental_clinic_flutter/data/repositories/repositories.dart';
+import 'package:dental_clinic_flutter/data/sync/context.dart';
+import 'package:dental_clinic_flutter/data/sync/db_sync.dart';
+import 'package:dental_clinic_flutter/data/sync/fake_server.dart';
+import 'package:dental_clinic_flutter/data/sync/pull.dart' show cursorKey;
+import 'package:dental_clinic_flutter/data/sync/sparse_sync.dart';
+import 'package:dental_clinic_flutter/data/sync/transport.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+const _owner = 'synthetic-tenant';
+const _clinic = 'clinic-one';
+const _patient = 'patient-one';
+
+PullRow row(int txid, String entity, String id, {
+  bool deleted = false, String? patientId, String? clinicId,
+}) => PullRow(
+  entity: entity, id: id, txid: txid, serverSeq: txid,
+  clinicId: clinicId,
+  hlc: '1700000000000:$txid:server',
+  deleted: deleted,
+  payload: {
+    'id': id,
+    if (entity == 'settings') 'value': {'v': 'Synthetic clinic'},
+    if (entity != 'settings') 'name': 'اسم اختباري',
+    if (patientId != null) 'patient_id': patientId,
+    if (clinicId != null) 'clinic_id': clinicId,
+    if (entity == 'records') 'date': '2026-12-01',
+  },
+);
+
+class _Server extends FakeSyncServer implements SparseSyncTransport {
+  final data = <PullRow>[];
+  final requests = <(String?, String?, int, int?, int?)>[];
+  int safe = 100;
+  bool malformed = false;
+  Completer<void>? hold;
+  int fullPulls = 0;
+
+  @override
+  Future<PullPage> pullChanges({
+    required int lower, int? pageTxid, required int pageSeq,
+    int? upto, required int limit,
+  }) async {
+    fullPulls++;
+    throw StateError('Unexpected whole-account pull');
+  }
+
+  @override
+  Future<PullPage> pullSparseScope({
+    required int lower,
+    required int? pageTxid,
+    required int pageSeq,
+    required int? upto,
+    required int limit,
+    String? patientId,
+    String? clinicId,
+  }) async {
+    requests.add((patientId, clinicId, lower, pageTxid, upto));
+    await hold?.future;
+    final scope = patientId == null ? const SparseScope.control(ownerUid: _owner) :
+        SparseScope.patient(ownerUid: _owner, patientId: patientId,
+            clinicId: clinicId!, generation: 'server-filter');
+    return PullPage(
+      rows: data.where((r) =>
+          (malformed || scope.accepts(r)) &&
+          r.txid >= lower && r.txid < (upto ?? safe) &&
+          (pageTxid == null || r.txid > pageTxid ||
+              (r.txid == pageTxid && r.serverSeq > pageSeq)))
+          .take(limit).toList(),
+      safe: upto ?? safe,
+    );
+  }
+}
+
+void main() {
+  late LocalDb db;
+  late _Server server;
+  late SyncContext ctx;
+  setUp(() {
+    db = LocalDb.open(':memory:');
+    db.setOwnerUid(_owner);
+    server = _Server();
+    ctx = SyncContext(db: db, repos: Repositories(db), transport: server);
+  });
+  tearDown(() => db.close());
+
+  SparseScope patientScope(String generation) => SparseScope.patient(
+      ownerUid: _owner, clinicId: _clinic, patientId: _patient,
+      generation: generation);
+
+  test('startup drains control rows, no registry/history or global cursor', () async {
+    server.data.addAll([
+      row(1, 'settings', 'cfg:s:centerName'),
+      row(2, 'patients', _patient),
+      row(3, 'records', 'r1', patientId: _patient, clinicId: _clinic),
+      row(4, 'debts', 'd1', patientId: _patient, clinicId: _clinic),
+      row(5, 'xrays', 'x1', patientId: _patient, clinicId: _clinic),
+    ]);
+    final result = await pullSparseStartup(ctx,
+        ownerUid: _owner, isScopeCurrent: () => true);
+    expect(result.complete, isTrue);
+    expect(result.merged, 1);
+    expect(server.requests.single.$1, isNull);
+    expect(server.fullPulls, 0);
+    expect(ctx.repos.patients.count(), 0);
+    expect(ctx.repos.records.count(), 0);
+    expect(ctx.repos.debts.count(), 0);
+    expect(ctx.repos.xrays.count(), 0);
+    expect(getMetaValue(db, cursorKey), isNull);
+    expect(getMetaValue(db,
+        const SparseScope.control(ownerUid: _owner).cursorKey), '100');
+  });
+
+  test('per-generation patient scope is exact, incremental and merges tombstones',
+      () async {
+    server.data.addAll([
+      row(1, 'patients', _patient),
+      row(2, 'records', 'r1', patientId: _patient, clinicId: _clinic),
+      row(3, 'records', 'other', patientId: 'patient-two', clinicId: _clinic),
+      row(4, 'records', 'cross', patientId: _patient, clinicId: 'clinic-two'),
+    ]);
+    final scope = patientScope('first');
+    final first = await pullSparseScope(ctx, scope, isScopeCurrent: () => true,
+        pageSize: 1, maxPages: 1);
+    expect(first.complete, isFalse);
+    expect(getMetaValue(db, scope.cursorKey), isNull);
+    expect(getMetaValue(db, scope.resumeKey), isNotNull);
+    final remaining = await pullSparseScope(ctx, scope, isScopeCurrent: () => true,
+        pageSize: 1);
+    expect(remaining.complete, isTrue);
+    expect(ctx.repos.records.getById('r1'), isNotNull);
+    expect(ctx.repos.records.getById('other'), isNull);
+    expect(ctx.repos.records.getById('cross'), isNull);
+    server.data
+      ..removeWhere((r) => r.id == 'r1')
+      ..add(row(120, 'records', 'r1', deleted: true,
+          patientId: _patient, clinicId: _clinic));
+    server.safe = 150;
+    final next = await pullSparseScope(ctx, scope, isScopeCurrent: () => true);
+    expect(next.complete, isTrue);
+    expect(next.merged, 1);
+    expect(getRowRaw(db, 'records', 'r1')?['_deleted'], 1);
+    expect(server.requests.last.$3, 100);
+    expect(getMetaValue(db, cursorKey), isNull);
+
+    final newScope = patientScope('second');
+    expect(getMetaValue(db, newScope.cursorKey), isNull,
+        reason: 'eviction/re-activation never inherits an older generation');
+  });
+
+  test('a malformed cross-scope response cannot write rows or a cursor', () async {
+    server.malformed = true;
+    server.data.add(row(1, 'patients', 'other'));
+    final scope = patientScope('first');
+    await expectLater(pullSparseScope(ctx, scope, isScopeCurrent: () => true),
+        throwsFormatException);
+    expect(ctx.repos.patients.count(), 0);
+    expect(getMetaValue(db, scope.cursorKey), isNull);
+    expect(getMetaValue(db, cursorKey), isNull);
+  });
+
+  test('eviction during network wait prevents stale cache refill', () async {
+    server.hold = Completer<void>();
+    server.data.add(row(1, 'patients', _patient));
+    final scope = patientScope('first');
+    var active = true;
+    final load = pullSparseScope(ctx, scope, isScopeCurrent: () => active);
+    active = false;
+    server.hold!.complete();
+    expect((await load).complete, isFalse);
+    expect(ctx.repos.patients.count(), 0);
+    expect(getMetaValue(db, scope.cursorKey), isNull);
+  });
+
+  test('simultaneous exact scope readers share one flight', () async {
+    server.hold = Completer<void>();
+    final scope = patientScope('first');
+    final first = pullSparseScope(ctx, scope, isScopeCurrent: () => true);
+    final second = pullSparseScope(ctx, scope, isScopeCurrent: () => true);
+    expect(identical(first, second), isTrue);
+    server.hold!.complete();
+    expect((await first).complete, isTrue);
+    expect((await second).complete, isTrue);
+    expect(server.requests, hasLength(1));
+  });
+
+  test('missing scoped capability fails closed without full pull', () async {
+    final old = SyncContext(db: db, repos: ctx.repos, transport: FakeSyncServer());
+    await expectLater(pullSparseStartup(old,
+        ownerUid: _owner, isScopeCurrent: () => true), throwsUnsupportedError);
+    expect(getMetaValue(db, cursorKey), isNull);
+  });
+}

@@ -142,6 +142,16 @@ class PullPage {
   final int? archiveHorizon;
 }
 
+/// Analyses whose effective income month differs from their clinical date.
+/// The server returns only selected-month cross-date analysis rows.
+abstract interface class AnalysisIncomeFetchTransport {
+  Future<List<PullRow>> fetchAnalysisIncomeMonth(
+    String month, {
+    String? afterId,
+    int limit,
+  });
+}
+
 abstract interface class SyncTransport {
   Future<List<ApplyAck>> applyChanges(List<WireOp> ops);
 
@@ -421,6 +431,17 @@ abstract interface class UnifiedPatientSearchTransport {
     required String query,
     PatientSearchCursor? after,
     int limit = 21,
+  });
+}
+
+/// Separate read-only directory: never sends a patient payload or merges rows.
+abstract interface class ThinPatientDirectoryTransport {
+  Future<PatientSearchResult> listThinPatients({
+    required String? clinic,
+    required Set<String>? allowedClinics,
+    required PatientSearchCursor? after,
+    required int limit,
+    required PatientSearchCancellation cancellation,
   });
 }
 

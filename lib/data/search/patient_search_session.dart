@@ -111,6 +111,8 @@ class PatientSearchSession extends ChangeNotifier {
     this.debounce = const Duration(milliseconds: 300),
     this.pageSize = 20,
     this.onCancelInFlight,
+    this.directoryEnabled,
+    this.remoteDirectoryPage,
   }) : _transport = transport,
        _isOnline = isOnline,
        _serverEnabled = serverEnabled ?? (() => true),
@@ -140,6 +142,13 @@ class PatientSearchSession extends ChangeNotifier {
   final VoidCallback? onDispose;
   final Duration debounce;
   final int pageSize;
+  final bool Function()? directoryEnabled;
+  final Future<PatientSearchResult> Function(
+    PatientSearchCursor?, int, PatientSearchCancellation,
+  )? remoteDirectoryPage;
+  bool get directoryActive => _query.isEmpty &&
+      (directoryEnabled?.call() ?? false) && remoteDirectoryPage != null;
+
 
   /// Optional cancellation hook invoked whenever an in-flight server search
   /// is superseded by a newer query or when the session is disposed.
@@ -238,7 +247,7 @@ class PatientSearchSession extends ChangeNotifier {
 
   PatientSearchStatus get status {
     final visible = hits;
-    if (_query.isEmpty) return PatientSearchStatus.idle;
+    if (_query.isEmpty && !directoryActive) return PatientSearchStatus.idle;
     if (visible.isNotEmpty) return PatientSearchStatus.results;
     if (failure != null) return PatientSearchStatus.error;
     if (loadingFirstPage || hasMore) return PatientSearchStatus.loading;
@@ -253,7 +262,7 @@ class PatientSearchSession extends ChangeNotifier {
   void setQuery(String raw) {
     if (_disposed) return;
     final q = raw.trim();
-    if (q == _query) {
+    if (q == _query && !(directoryActive && !_serverActive)) {
       _refreshScope(); // Same text can still have a different scope.
       return;
     }
@@ -263,7 +272,7 @@ class PatientSearchSession extends ChangeNotifier {
       return;
     }
     _timer = Timer(
-      _serverActive ? debounce : Duration.zero,
+      _serverActive && !directoryActive ? debounce : Duration.zero,
       () => unawaited(_drive(t, usedPages: _initialPages)),
     );
     _notify();
@@ -277,14 +286,14 @@ class PatientSearchSession extends ChangeNotifier {
   }
 
   /// Screen scroll listeners share the same guarded continuation as the
-  /// manual button. An initial debounce/failure must not widen the budget.
+  /// manual button. The initial debounce cannot widen the budget; a failed
+  /// source must not block a healthy local/remote source from continuing.
   void loadMoreNearEnd(double extentAfter) {
     if (extentAfter > 240 ||
-        _query.isEmpty ||
+        (_query.isEmpty && !directoryActive) ||
         loadingFirstPage ||
         _disposed ||
         _busy ||
-        failure != null ||
         !hasMore) {
       return;
     }
@@ -339,7 +348,12 @@ class PatientSearchSession extends ChangeNotifier {
     _serverActive = false;
     oldRequest?.cancel();
     if (oldRequest != null) _call(onCancelInFlight);
-    if (!_current(t) || q.isEmpty) return t;
+    if (!_current(t) || (q.isEmpty && !directoryActive)) return t;
+    if (directoryActive) {
+      _serverActive = true;
+      _remote.more = true;
+      return t;
+    }
     _local.more = localPageSearch != null || localSearch != null;
     var enabled = false;
     try {
@@ -366,19 +380,20 @@ class PatientSearchSession extends ChangeNotifier {
   /// Each action consumes <=4 bounded raw pages TOTAL across both sources.
   /// Unselected source heads are one page at most; no history or result cache.
   Future<void> _drive(int t, {int usedPages = 0}) async {
-    if (!_current(t) || _busy || _query.isEmpty) return;
+    if (!_current(t) || _busy || (_query.isEmpty && !directoryActive)) return;
     _timer?.cancel();
     _timer = null;
     _busy = true;
     _notify();
+    final maxPages = directoryActive ? 1 : 4;
     while (_current(t)) {
       // Establish all missing frontiers BEFORE promoting another source's
       // speculative heads. Otherwise a skewed merge can overfill the hidden
       // buffer when those speculative rows are subsequently displaced.
-      if (usedPages < 4 && _needsPage(_remote)) {
+      if (usedPages < maxPages && _needsPage(_remote)) {
         usedPages++;
         await _readRemote(t);
-      } else if (usedPages < 4 && _needsPage(_local)) {
+      } else if (usedPages < maxPages && _needsPage(_local)) {
         usedPages++;
         _readLocal(t);
       } else if (!_mergeAvailable()) {
@@ -450,7 +465,9 @@ class PatientSearchSession extends ChangeNotifier {
         return;
       }
       _request = signal;
-      result = await (transport is CancellablePatientSearchTransport
+      result = directoryActive
+          ? await remoteDirectoryPage!(source.cursor, pageSize, signal)
+          : await (transport is CancellablePatientSearchTransport
           ? (transport as CancellablePatientSearchTransport)
                 .searchPatientsV2Cancellable(
                   query: _query,
@@ -483,13 +500,15 @@ class PatientSearchSession extends ChangeNotifier {
       return;
     }
     final raw = result.rows;
-    if (raw.length > pageSize + 1) {
+    if (raw.length > (directoryActive && !local ? pageSize : pageSize + 1)) {
       // A custom page seam must obey the same limit as the real transport.
       // Reject before changing progress/heads, retaining the attempted cursor.
       source.failure = PatientSearchFailure.unreachable;
       return;
     }
-    final rawHasMore = raw.length > pageSize;
+    final rawHasMore = directoryActive && !local
+        ? raw.length == pageSize
+        : raw.length > pageSize;
     final page = raw.take(pageSize).toList();
     final next = page.isEmpty ? null : _cursorFor(page.last);
     // Opaque tuple equality only. Do not pretend Dart UTF-16 ordering verifies

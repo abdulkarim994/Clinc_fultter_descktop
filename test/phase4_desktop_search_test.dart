@@ -21,6 +21,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'staff_test_session.dart';
+import 'patient_search_scroll_controls.dart';
 import 'perf/m222_counting_db.dart';
 
 typedef Json = Map<String, Object?>;
@@ -284,9 +285,9 @@ void main() {
         for (var i = 0; i < count; i++) 'local-${i.toString().padLeft(2, '0')}',
       };
       expect(renderedIds(tester), expected(20));
-      await tap(tester, 'server-search-more');
+      await scrollToNextPatientSearchPage(tester);
       expect(renderedIds(tester), expected(40));
-      await tap(tester, 'server-search-more');
+      await scrollToNextPatientSearchPage(tester);
       expect(renderedIds(tester), expected(45));
       expect(find.byKey(const Key('server-search-more')), findsNothing);
       expect(transport.requests, 0);
@@ -323,7 +324,7 @@ void main() {
       await tap(tester, 'dr-clinic-card-ع1');
       await search(tester, 'سالم');
       expect(renderedIds(tester), localIds);
-      await tap(tester, 'server-search-more');
+      await scrollToNextPatientSearchPage(tester);
       expect(renderedIds(tester), firstClinicIds);
       expect(find.byKey(const Key('dr-patient-card-سالم')), findsNothing);
 
@@ -338,9 +339,9 @@ void main() {
         'سالم',
       );
       expect(renderedIds(tester), localIds);
-      await tap(tester, 'server-search-more');
+      await scrollToNextPatientSearchPage(tester);
       expect(renderedIds(tester), firstClinicIds);
-      await tap(tester, 'server-search-more');
+      await scrollToNextPatientSearchPage(tester);
       expect(renderedIds(tester), {...firstClinicIds, ...secondClinicIds});
       expect(find.byKey(const Key('server-search-more')), findsNothing);
 

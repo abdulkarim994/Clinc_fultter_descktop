@@ -23,11 +23,11 @@ import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/js_compat.dart';
 import '../../expenses/expenses_report.dart'
     show expenseCategoryLabel, expenseIsCash;
-import '../../finance/analyses_filter.dart'
-    show monthAnalysesRows, monthAnalysesTotals;
+import '../../finance/analyses_filter.dart' show monthAnalysesRows;
 // م-مرحلة5 — لافتةُ تغطية البيانات («جارٍ الجلب…»/«غير مكتملة»).
 import '../../finance/money_coverage_banner.dart' show MoneyCoverageBanner;
-import '../../finance/money_coverage_registry.dart' show rawMoneyMonthRequiredProvider;
+import '../../finance/money_coverage_registry.dart'
+    show rawMoneyMonthRequiredProvider;
 import '../../finance/money_tables.dart'
     show
         MoneyTables,
@@ -36,6 +36,7 @@ import '../../finance/money_tables.dart'
         scopedMonthReadsProvider;
 import '../../finance/scoped_money_reads.dart' show prosCaseLinkTables;
 import '../../finance/treasury_logic.dart';
+import '../../finance/treasury_month_summary.dart';
 // م168 — رؤية الشهر المركزية للتحاليل (اختفاء شامل بعد تاريخ الإيقاف).
 import '../../settings/analyses3.dart' show triVisibleInMonth;
 // م170 — العيادات المؤرشفة (عرض تاريخي) واللقطات المجمدة للمحذوفة.
@@ -60,8 +61,7 @@ class DesktopTreasuryScreen extends ConsumerStatefulWidget {
       _DesktopTreasuryScreenState();
 }
 
-class _DesktopTreasuryScreenState
-    extends ConsumerState<DesktopTreasuryScreen> {
+class _DesktopTreasuryScreenState extends ConsumerState<DesktopTreasuryScreen> {
   /// الاختيار في وضع التفصيل: null | 'anal' | 'exp' | عيادة بسابقة c:.
   String? _sel;
 
@@ -72,9 +72,12 @@ class _DesktopTreasuryScreenState
   ({List<_JMap> debts, List<_JMap> prosthetics})? _links;
   ({List<_JMap> debts, List<_JMap> prosthetics}) _prosLinks(MoneyTables tb) {
     if (!identical(tb, _linksSrc) || _links == null) {
-      _links = prosCaseLinkTables(ref.read(reposProvider), tb,
-          scopedMonth: ref.read(scopedMonthReadsProvider),
-          scopedDebts: ref.read(scopedDebtReadsProvider));
+      _links = prosCaseLinkTables(
+        ref.read(reposProvider),
+        tb,
+        scopedMonth: ref.read(scopedMonthReadsProvider),
+        scopedDebts: ref.read(scopedDebtReadsProvider),
+      );
       _linksSrc = tb;
     }
     return _links!;
@@ -104,72 +107,88 @@ class _DesktopTreasuryScreenState
   @override
   Widget build(BuildContext context) {
     final month = ref.watch(selectedMonthProvider);
-    ref.watch(rawMoneyMonthRequiredProvider(month));
-    final tb = ref.watch(monthMoneyTablesProvider(month));
-    final s = TreasurySlice(
-      month,
-      records: tb.records,
-      prosthetics: tb.prosthetics,
-      debts: tb.debts,
-    );
-    final records = tb.records;
-    // المصاريفُ جدولٌ خارجَ جداول المال الثلاثة، وقراءتُه مفهرسةٌ بالشهر
-    // (`monthExpenseTotals`) لا مسحاً كاملاً — فتبقى كما هي.
-    final repos = ref.watch(reposProvider);
+    final cfg170 = ref.watch(appConfigProvider);
+    final triSee = triVisibleInMonth(cfg170, month);
+    final effSel = (_sel == 'anal' && !triSee) ? null : _sel;
+    final saved = ref.watch(desktopPrefsProvider)[_kViewKey];
+    final totalsView = _totalsView ?? (saved is bool ? saved : false);
+    final request = ref.watch(treasuryServerRequestProvider(month));
+    final remote = request == null
+        ? null
+        : ref.watch(treasuryServerMonthProvider(month));
+    if (remote?.isLoading == true) return const TreasurySummarySkeleton();
+    var totals = remote?.asData?.value;
+    MoneyTables? tb;
+    TreasurySlice? s;
+    // A successful master summary requires no raw data. The selected detail
+    // pane (or explicit fallback) registers demand for the exact month.
+    if (totals == null || (!totalsView && effSel != null)) {
+      ref.watch(rawMoneyMonthRequiredProvider(month));
+      tb = ref.watch(monthMoneyTablesProvider(month));
+      s = TreasurySlice(
+        month,
+        records: tb.records,
+        prosthetics: tb.prosthetics,
+        debts: tb.debts,
+      );
+      if (totals == null) {
+        final ex = ref.watch(reposProvider).expenses.monthExpenseTotals(month);
+        totals = TreasuryMonthTotals.local(
+          slice: s,
+          records: tb.records,
+          expenseCash: ex.cash,
+          expenseXfer: ex.xfer,
+        );
+      }
+    }
+    final summary = totals!;
     final cur = ref.watch(currencyProvider);
     final clinics = ref.watch(clinicsProvider);
     final n = formatNumber;
     final det = staffAllowed('treasury.details');
-    final anal = monthAnalysesTotals(records, month: s.month);
-    final ex = repos.expenses.monthExpenseTotals(s.month);
-    final t = treasuryTotals(s);
-    // م168 — رؤية التحاليل لهذا الشهر: الأشهر التاريخية (حتى شهر
-    // الإيقاف) تبقى ببندها وقيمها، والتالية تختفي كلياً بلا فراغ —
-    // ولو كان بند التحاليل محدداً في شهرٍ مخفي يُعامل كلا تحديد.
-    final cfg170 = ref.watch(appConfigProvider);
-    final triSee = triVisibleInMonth(cfg170, s.month);
-    // م170 — المؤرشفة ذات النشاط + لقطات المحذوفة المجمدة (عرضٌ فقط).
     final archivedActive = [
       for (final a in archivedClinicsOf(cfg170))
-        if (clinicCash(s, a) + clinicXfer(s, a) + clinicProsTotalPaid(s, a) !=
-            0)
-          a,
+        if (summary.clinicTotal(a) != 0) a,
     ];
-    final frozenRows = frozenRowsForMonth(cfg170, s.month);
-    final frozenTot = frozenTotalsForMonth(cfg170, s.month);
-    final effSel = (_sel == 'anal' && !triSee) ? null : _sel;
-
-    final saved = ref.watch(desktopPrefsProvider)[_kViewKey];
-    final totalsView = _totalsView ?? (saved is bool ? saved : false);
+    final frozenRows = frozenRowsForMonth(cfg170, month);
+    final frozenTot = frozenTotalsForMonth(cfg170, month);
 
     // ── الرأس: العنوان + مبدّل التفصيل/الإجمالي ──────────────────────────
     final headerRow = Padding(
       padding: const EdgeInsets.fromLTRB(14, 12, 14, 8),
-      child: Row(children: [
-        Icon(Icons.account_balance_rounded,
-            size: 18, color: BrandColors.goldDark),
-        const SizedBox(width: 8),
-        Expanded(
-          child: Align(
-            alignment: AlignmentDirectional.centerStart,
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
-              child: Text('خزينة ${s.month}',
-              style: TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w900,
-                  color: BrandColors.brandText)),
+      child: Row(
+        children: [
+          Icon(
+            Icons.account_balance_rounded,
+            size: 18,
+            color: BrandColors.goldDark,
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  'خزينة $month',
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w900,
+                    color: BrandColors.brandText,
+                  ),
+                ),
+              ),
             ),
           ),
-        ),
-        TreasuryViewSwitcher(
-          totals: totalsView,
-          onChanged: (v) {
-            setState(() => _totalsView = v);
-            saveDesktopPref(ref, _kViewKey, v);
-          },
-        ),
-      ]),
+          TreasuryViewSwitcher(
+            totals: totalsView,
+            onChanged: (v) {
+              setState(() => _totalsView = v);
+              saveDesktopPref(ref, _kViewKey, v);
+            },
+          ),
+        ],
+      ),
     );
     // م-مرحلة5 — تحت الرأس في الوضعين: إن لم تكن بياناتُ الشهر مكتملةً
     // محلياً تُجلب من السحابة، والأرقامُ تُوسَم «غير مكتملة» حتى تكتمل.
@@ -193,20 +212,18 @@ class _DesktopTreasuryScreenState
                   padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
                   itemCount: 1,
                   itemBuilder: (context, _) => TreasuryTotalsTable(
-                    month: s.month,
+                    month: month,
                     // م170 — مجاميع الشهر تشمل لقطات المحذوفة المجمدة.
-                    clinicsCash: t.cash + frozenTot.cash,
-                    clinicsXfer: t.xfer + frozenTot.xfer,
+                    clinicsCash: summary.amount('clinicCash') + frozenTot.cash,
+                    clinicsXfer: summary.amount('clinicXfer') + frozenTot.xfer,
                     // م156 — التركيبات المدفوعة كاش/تحويل بصفٍّ مستقل.
-                    prosCash: prosPaidByMethod(s.pros, s.pdPays).cash +
-                        frozenTot.prosCash,
-                    prosXfer: prosPaidByMethod(s.pros, s.pdPays).xfer +
-                        frozenTot.prosXfer,
-                    analCash: anal.cash + frozenTot.analCash,
-                    analXfer: anal.transfer + frozenTot.analXfer,
-                    expCash: ex.cash,
-                    expXfer: ex.xfer,
-                    expTotal: ex.total,
+                    prosCash: summary.amount('prosCash') + frozenTot.prosCash,
+                    prosXfer: summary.amount('prosXfer') + frozenTot.prosXfer,
+                    analCash: summary.amount('analCash') + frozenTot.analCash,
+                    analXfer: summary.amount('analXfer') + frozenTot.analXfer,
+                    expCash: summary.amount('expCash'),
+                    expXfer: summary.amount('expXfer'),
+                    expTotal: summary.expenseTotal,
                     det: det,
                     // م168 — إخفاء صف التحاليل للأشهر التالية للإيقاف.
                     showAnal: triSee,
@@ -245,9 +262,7 @@ class _DesktopTreasuryScreenState
                       ? Icons.history_rounded
                       : Icons.apartment_rounded,
                   label: archived ? '$name (مؤرشفة)' : name,
-                  value: det
-                      ? '${n(clinicCash(s, name) + clinicXfer(s, name) + clinicProsTotalPaid(s, name))} $cur'
-                      : '—',
+                  value: det ? '${n(summary.clinicTotal(name))} $cur' : '—',
                   selected: _sel == 'c:$name',
                   onTap: () => setState(() {
                     _sel = 'c:$name';
@@ -274,7 +289,9 @@ class _DesktopTreasuryScreenState
                   key: const Key('tr2-row-anal'),
                   icon: Icons.biotech_rounded,
                   label: 'إيراد التحاليل الثلاثية',
-                  value: det ? '${n(anal.cash + anal.transfer)} $cur' : '—',
+                  value: det
+                      ? '${n(summary.amount('analCash') + summary.amount('analXfer'))} $cur'
+                      : '—',
                   color: BrandColors.green,
                   selected: effSel == 'anal',
                   onTap: () => setState(() => _sel = 'anal'),
@@ -284,7 +301,7 @@ class _DesktopTreasuryScreenState
                 key: const Key('tr2-row-exp'),
                 icon: Icons.receipt_long_rounded,
                 label: 'المصروفات',
-                value: det ? '${n(ex.total)} $cur' : '—',
+                value: det ? '${n(summary.expenseTotal)} $cur' : '—',
                 color: BrandColors.redText,
                 selected: _sel == 'exp',
                 onTap: () => setState(() => _sel = 'exp'),
@@ -309,7 +326,7 @@ class _DesktopTreasuryScreenState
           ? null
           : KeyedSubtree(
               key: ValueKey('tr2-detail-$effSel-$_prosTab'),
-              child: _detail(s, tb, cur, effSel),
+              child: _detail(s!, tb!, cur, effSel),
             ),
     );
   }
@@ -321,8 +338,10 @@ class _DesktopTreasuryScreenState
     showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: Text('${f.clinic} — سجل مالي مجمد',
-            style: const TextStyle(fontSize: 14)),
+        title: Text(
+          '${f.clinic} — سجل مالي مجمد',
+          style: const TextStyle(fontSize: 14),
+        ),
         content: Text(
           'عيادة محذوفة — بياناتها زالت نهائياً وسجلها المالي محفوظ:\n\n'
           '• إيراد كاش: ${n(v('cash'))} $cur\n'
@@ -335,8 +354,9 @@ class _DesktopTreasuryScreenState
         ),
         actions: [
           TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('إغلاق')),
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('إغلاق'),
+          ),
         ],
       ),
     );
@@ -352,31 +372,32 @@ class _DesktopTreasuryScreenState
     final title = isClinic
         ? clinic
         : sel == 'anal'
-            ? 'إيراد التحاليل الثلاثية'
-            : 'المصروفات';
+        ? 'إيراد التحاليل الثلاثية'
+        : 'المصروفات';
 
     final rows = isClinic
         ? clinicMonthMoves(s, clinic)
         : sel == 'anal'
-            ? monthAnalysesRows(records, month: s.month)
-            : <_JMap>[
-                for (final e
-                    in ref.watch(reposProvider).expenses.getByMonth(s.month))
-                  {
-                    'date': e['date'],
-                    'name': ('${e['title'] ?? ''}'.trim().isNotEmpty)
-                        ? e['title']
-                        : expenseCategoryLabel(e['category']),
-                    // م-مرحلة5 — المصنِّف الموحّد للمصروفات (نظيرُ
-                    // `monthExpenseTotals`): كان «أيُّ شيءٍ غيرُ تحويل» كاشاً
-                    // هنا بينما المجموعُ أعلاه يعدّه تحويلاً.
-                    '_pay': expenseIsCash(e['payment']) ? 'كاش' : 'تحويل',
-                    'amount': e['amount'],
-                  },
-              ];
+        ? monthAnalysesRows(records, month: s.month)
+        : <_JMap>[
+            for (final e
+                in ref.watch(reposProvider).expenses.getByMonth(s.month))
+              {
+                'date': e['date'],
+                'name': ('${e['title'] ?? ''}'.trim().isNotEmpty)
+                    ? e['title']
+                    : expenseCategoryLabel(e['category']),
+                // م-مرحلة5 — المصنِّف الموحّد للمصروفات (نظيرُ
+                // `monthExpenseTotals`): كان «أيُّ شيءٍ غيرُ تحويل» كاشاً
+                // هنا بينما المجموعُ أعلاه يعدّه تحويلاً.
+                '_pay': expenseIsCash(e['payment']) ? 'كاش' : 'تحويل',
+                'amount': e['amount'],
+              },
+          ];
 
-    final doctorPct =
-        jsNumOr0(jsOr(ref.watch(appConfigProvider)['doctorPct'], 50));
+    final doctorPct = jsNumOr0(
+      jsOr(ref.watch(appConfigProvider)['doctorPct'], 50),
+    );
 
     return ListView.builder(
       key: const Key('tr2-detail-pane'),
@@ -386,63 +407,81 @@ class _DesktopTreasuryScreenState
         if (index == 0) {
           return Padding(
             padding: const EdgeInsets.only(bottom: 8),
-            child: Row(children: [
-              Icon(
+            child: Row(
+              children: [
+                Icon(
                   isClinic
                       ? Icons.apartment_rounded
                       : sel == 'anal'
-                          ? Icons.biotech_rounded
-                          : Icons.receipt_long_rounded,
+                      ? Icons.biotech_rounded
+                      : Icons.receipt_long_rounded,
                   size: 18,
                   color: sel == 'exp'
                       ? BrandColors.redText
-                      : BrandColors.goldText),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(title,
+                      : BrandColors.goldText,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    title,
                     key: const Key('tr2-detail-title'),
                     style: TextStyle(
-                        fontSize: 14.5,
-                        fontWeight: FontWeight.w900,
-                        color: BrandColors.brandText)),
-              ),
-              // تبويبا تفصيل العيادة: الحركات | التركيبات.
-              if (isClinic)
-                SegmentedButton<bool>(
-                  key: const Key('tr2-clinic-tab'),
-                  showSelectedIcon: false,
-                  style: SegmentedButton.styleFrom(
-                    visualDensity: VisualDensity.compact,
-                    backgroundColor: BrandColors.surface2,
-                    foregroundColor: BrandColors.mut,
-                    selectedBackgroundColor: BrandColors.goldDark,
-                    selectedForegroundColor: Colors.white,
-                    side: BorderSide(
-                        color: BrandColors.gold.withValues(alpha: .4)),
+                      fontSize: 14.5,
+                      fontWeight: FontWeight.w900,
+                      color: BrandColors.brandText,
+                    ),
                   ),
-                  segments: const [
-                    ButtonSegment(
-                        value: false,
-                        label: Text('الحركات',
-                            style: TextStyle(
-                                fontSize: 11.5, fontWeight: FontWeight.w700))),
-                    ButtonSegment(
-                        value: true,
-                        label: Text('التركيبات',
-                            style: TextStyle(
-                                fontSize: 11.5, fontWeight: FontWeight.w700))),
-                  ],
-                  selected: {_prosTab},
-                  onSelectionChanged: (v) => setState(() => _prosTab = v.first),
                 ),
-              IconButton(
-                key: const Key('tr2-detail-close'),
-                icon: const Icon(Icons.close_rounded, size: 18),
-                color: BrandColors.mut,
-                tooltip: 'إغلاق',
-                onPressed: () => setState(() => _sel = null),
-              ),
-            ]),
+                // تبويبا تفصيل العيادة: الحركات | التركيبات.
+                if (isClinic)
+                  SegmentedButton<bool>(
+                    key: const Key('tr2-clinic-tab'),
+                    showSelectedIcon: false,
+                    style: SegmentedButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      backgroundColor: BrandColors.surface2,
+                      foregroundColor: BrandColors.mut,
+                      selectedBackgroundColor: BrandColors.goldDark,
+                      selectedForegroundColor: Colors.white,
+                      side: BorderSide(
+                        color: BrandColors.gold.withValues(alpha: .4),
+                      ),
+                    ),
+                    segments: const [
+                      ButtonSegment(
+                        value: false,
+                        label: Text(
+                          'الحركات',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                      ButtonSegment(
+                        value: true,
+                        label: Text(
+                          'التركيبات',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ],
+                    selected: {_prosTab},
+                    onSelectionChanged: (v) =>
+                        setState(() => _prosTab = v.first),
+                  ),
+                IconButton(
+                  key: const Key('tr2-detail-close'),
+                  icon: const Icon(Icons.close_rounded, size: 18),
+                  color: BrandColors.mut,
+                  tooltip: 'إغلاق',
+                  onPressed: () => setState(() => _sel = null),
+                ),
+              ],
+            ),
           );
         }
         if (isClinic && _prosTab) {

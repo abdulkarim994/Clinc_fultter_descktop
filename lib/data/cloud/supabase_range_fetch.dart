@@ -25,6 +25,7 @@ import '../sync/range_fetch.dart'
         DebtReferenceFetchTransport,
         AnalysisIncomeFetchTransport;
 import '../sync/transport.dart' show PullRow;
+import 'treasury_summary_transport.dart';
 import 'supabase_transport.dart'
     show SupabaseTransport, TransportException, isMissingRpcFunction;
 
@@ -32,7 +33,8 @@ class SupabaseEntityRangeFetch
     implements
         EntityRangeFetchTransport,
         DebtReferenceFetchTransport,
-        AnalysisIncomeFetchTransport {
+        AnalysisIncomeFetchTransport,
+        TreasurySummaryFetchTransport {
   SupabaseEntityRangeFetch(this.transport, {http.Client? httpClient})
     : _http = httpClient ?? http.Client();
 
@@ -90,6 +92,10 @@ class SupabaseEntityRangeFetch
     }
     return body.isEmpty ? null : jsonDecode(body);
   }
+
+  @override
+  Future<Object?> fetchTreasuryMonthSummary(String month) =>
+      _rpc('treasury_month_summary', {'p_month': month});
 
   @override
   Future<List<PullRow>> fetchEntityRange(

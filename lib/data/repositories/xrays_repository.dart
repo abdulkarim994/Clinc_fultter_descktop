@@ -12,6 +12,7 @@ import 'dart:convert';
 
 import '../../core/utils/js_compat.dart';
 import '../db/local_db.dart';
+import '../db/active_patient_cache.dart';
 import 'base_repository.dart';
 import 'patients_repository.dart';
 
@@ -109,10 +110,24 @@ class XraysRepository extends BaseRepository {
   /// `config.xrayMeta` وحدَها (0 من 514 صفاً على الخادم فيه اسم)، فلا
   /// يستطيع قارئٌ أن يستغني عن الإعدادات. يُختم `_dirty=1` فيتزامن كأيِّ
   /// تعديلٍ محليّ (الدمجُ الحقليُّ مفعَّلٌ لكيان `xrays`).
-  void setName(String id, String name) {
+  void setName(String id, String name, {bool activatePatient = true}) {
     final n = name.trim();
     if (n.isEmpty) return;
-    _setDataKey(id, 'name', n);
+    if (!activatePatient || db.getOwnerUid() == null) {
+      _setDataKey(id, 'name', n);
+      return;
+    }
+    db.transaction(() {
+      if (!_setDataKey(id, 'name', n)) return;
+      final row = db.queryFirst(
+        'SELECT id, owner_uid, patient_id, clinic_id FROM xrays WHERE id = ?',
+        [id],
+      );
+      if (row != null) {
+        ActivePatientCache(db).recordRowMutation('xrays', row, jsNow());
+      }
+      db.kickSync();
+    });
   }
 
   /// مفتاحٌ واحدٌ في كتلة `data` — بلا استبدال الكتلة (انظر [setBytes])

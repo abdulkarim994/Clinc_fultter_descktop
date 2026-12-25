@@ -82,7 +82,7 @@ XrayBackfillResult backfillXrayRows({
             'patient_id': patientKeyFor(name: patient, phone: phone) ?? '',
             if (metaName.isNotEmpty) 'name': metaName,
             if (size > 0) 'bytes': size,
-          });
+          }, activatePatient: false);
           created++;
         } catch (_) {
           skipped++; // عيادةٌ قراءة-فقط مثلاً — لا نُسقط الردمَ كلَّه
@@ -103,7 +103,7 @@ XrayBackfillResult backfillXrayRows({
         } catch (_) {/* كتلةٌ تالفة ⇒ نكتب الاسمَ فوقها */}
       }
       if (current.isEmpty) {
-        repos.xrays.setName(k, metaName);
+        repos.xrays.setName(k, metaName, activatePatient: false);
         named++;
       }
     }

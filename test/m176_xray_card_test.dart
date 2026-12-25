@@ -204,9 +204,20 @@ void main() {
       expect(mini0.contains('من'), isTrue);
 
       // (4) حذف الصورة من قائمة الثلاث نقاط ⇒ الخط يتحدث تلقائياً.
-      await tester.tap(find.byKey(const Key('xray-more-0')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('xray-del-btn-0')));
+      // Scroll the last row clear of the stacked upload/camera FABs.
+      // Requiring a real hit prevents accidental opening of the camera.
+      final more = find.byKey(const Key('xray-more-0'));
+      await Scrollable.ensureVisible(
+        tester.element(more),
+        alignment: 0,
+      );
+      await settle(tester);
+      expect(more.hitTestable(), findsOneWidget);
+      await tester.tap(more);
+      await settle(tester);
+      final delete = find.byKey(const Key('xray-del-btn-0'));
+      expect(delete.hitTestable(), findsOneWidget);
+      await tester.tap(delete);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 250));
       // انقضاء مهلة التراجع (3 ثوان) ⇒ الحذف الفعلي وتحرر المساحة.

@@ -13,6 +13,8 @@ library;
 
 import 'intent_row_merge.dart';
 import '../db/local_db.dart';
+import '../db/active_patient_cache.dart';
+import '../sync/merge/merge_engine.dart' show deepEqual;
 import '../license/clinic_access.dart';
 import '../sync/merge/row_fmeta.dart' show stampRowFields;
 
@@ -781,8 +783,16 @@ class BaseRepository {
         '_origin': db.deviceId,
         '_mod': DateTime.now().millisecondsSinceEpoch,
       };
-      upsert(stamped);
-      db.kickSync();
+      if (_tracksPatientActivity) {
+        db.transaction(() {
+          upsert(stamped);
+          _recordPatientActivity(id);
+          db.kickSync();
+        });
+      } else {
+        upsert(stamped);
+        db.kickSync();
+      }
       return;
     }
     // v32 — «الحذف ينتشر دائماً»: الصف غير الموجود محلياً (لم يصل بعد
@@ -809,7 +819,7 @@ class BaseRepository {
   /// فقط فوق الصف المخزّن الآن. بدونها كانت الكتابة تُرسل الصف كاملاً
   /// بساعة جديدة، فأي حقل عدّله جهاز آخر ووصل بين القراءة والحفظ يعود
   /// لقيمته القديمة ⇒ «جهاز يمسح تعديل الآخر».
-  void upsertLocal(Row record, {Row? base}) {
+  void upsertLocal(Row record, {Row? base, bool activatePatient = true}) {
     final id = record['id'];
     if (id == null || id == '') return;
     db.guardMemberWrite?.call(tableName, record);
@@ -906,8 +916,51 @@ class BaseRepository {
           : t(stamped['name']);
       if (link.isNotEmpty) stamped['patient_id'] = link;
     }
-    upsert(stamped);
-    db.kickSync();
+    // The dirty row itself is the durable delta queue. Its activity marker
+    // commits atomically with that row, never from a server-origin upsert.
+    final activates = activatePatient && _tracksPatientActivity &&
+        (storedLive == null || _patientDomainChanged(storedLive, record0));
+    if (activates) {
+      db.transaction(() {
+        upsert(stamped);
+        _recordPatientActivity('$id');
+        db.kickSync();
+      });
+    } else {
+      upsert(stamped);
+      db.kickSync();
+    }
+  }
+
+  bool get _tracksPatientActivity =>
+      ActivePatientCache.patientTables.contains(tableName) &&
+      db.getOwnerUid() != null;
+
+  void _recordPatientActivity(String id) {
+    final row = db.queryFirst('SELECT * FROM $tableName WHERE id = ?', [id]);
+    if (row == null) return;
+    final scope = <String, Object?>{
+      for (final key in ['owner_uid', 'id', 'patient_id', 'clinic_id', 'clinic'])
+        if (row[key] != null && '${row[key]}'.trim().isNotEmpty)
+          key: row[key],
+      'owner_uid': row['owner_uid'],
+    };
+    final parsed = parseRowDataInPlace(row)..addAll(scope);
+    // A data blob cannot override a populated authoritative scope column.
+    final atMs = DateTime.now().millisecondsSinceEpoch;
+    ActivePatientCache(db).recordRowMutation(tableName, parsed, atMs);
+  }
+
+  // Saving an unchanged form is not an actual mutation. Ignore sync
+  // metadata and timestamps; domain fields (including nested treatment
+  // plans) are compared structurally.
+  bool _patientDomainChanged(Row stored, Row incoming) {
+    const excluded = {'id', 'owner_uid', 'server_seq', 'created_at',
+      'updated_at', 'data'};
+    return incoming.entries.any((entry) =>
+        !entry.key.startsWith('_') &&
+        !excluded.contains(entry.key) &&
+        !deepEqual(stored[entry.key], entry.value));
   }
 
   /// م192/ب — صدّ الكتابة لعيادةٍ قراءة-فقط. تسكن العيادة الحقل 'clinic'
@@ -938,7 +991,7 @@ class BaseRepository {
   void markDirty(String id) {
     final existing = getById(id);
     if (existing == null) return;
-    upsertLocal(existing);
+    upsertLocal(existing, activatePatient: false);
   }
 
   /// Records modified after [timestamp] (for sync).

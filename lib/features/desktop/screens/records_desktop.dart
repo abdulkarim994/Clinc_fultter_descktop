@@ -67,7 +67,7 @@ import '../../patients/scoped_list_rows.dart' show useScopedClinicQuery;
 import '../../../data/search/patient_search_session.dart'
     show PatientSearchSession;
 import '../../patients/unified_search_section.dart'
-    show UnifiedSearchServerSection, createAppPatientSearchSession;
+    show UnifiedSearchServerSection, createAppPatientSearchSession, thinDirectoryAvailable;
 import '../../patients/patient_search_scope.dart'
     show PatientSearchScopeSnapshot, readPatientSearchScope;
 import '../../staff/staff_session.dart' show currentStaffProvider;
@@ -154,7 +154,10 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
       _showArchived ||
       _sortBy != 'activity';
 
-  bool get _canonicalSearch =>
+  bool get _thinDirectory => _searchCtl.text.trim().isEmpty &&
+      !_richLocalOnly && !_selectMode && thinDirectoryAvailable(ref);
+
+  bool get _canonicalSearch => _thinDirectory ||
       _searchCtl.text.trim().isNotEmpty && !_richLocalOnly;
 
   Object get _searchFilterKey =>
@@ -330,6 +333,7 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
     _session = createAppPatientSearchSession(
       ref,
       clinicFilter: () => _clinicFilter,
+      directoryEnabled: () => !_richLocalOnly && !_selectMode,
       localOnly: () => _richLocalOnly,
       filterKey: () => _searchFilterKey,
     );
@@ -956,6 +960,8 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
     ref.watch(membershipProvider);
     ref.watch(currentStaffProvider);
     ref.watch(syncContextProvider);
+    ref.watch(onlineProvider);
+    ref.watch(cloudConfigProvider);
     final permits = _liveScope();
     if (_clinicFilter != null && !permits.permitsClinic(_clinicFilter!)) {
       _clinicFilter = null;
@@ -999,7 +1005,7 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
     // م170 — بطاقات المؤرشفة التاريخية تبقى في السجلات (عرضٌ وتصفح).
     // م470 — المزوّدُ المشترك مع الهاتف: شهرٌ واحدٌ لا التاريخُ كلُّه، ويُبنى
     // من المصادر نفسِها (`clinicsProvider`/`selectedMonthProvider`/المؤرشفة).
-    final cards = canonicalSearch
+    final cards = canonicalSearch && !_thinDirectory
         ? const <ClinicCard>[]
         : ref.watch(
             clinicCardsProvider(
@@ -1019,6 +1025,7 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
     final clinicStripExpanded =
         _clinicStripExpanded ?? (savedExpanded is bool ? savedExpanded : false);
     final showingClinicGateway =
+        !_thinDirectory &&
         _clinicFilter == null &&
         !_showAllPatients &&
         !_selectMode &&
@@ -1126,7 +1133,7 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
                     session: _session,
                     showAllHits: true,
                     legacyCardKeyPrefix: 'dr-patient-card-',
-                    emptyText: 'لا نتائج مطابقة',
+                    emptyText: _thinDirectory ? 'لا يوجد مرضى' : 'لا نتائج مطابقة',
                     onOpenSelected: (h, clinicName) =>
                         _openServerHit(h.id, h.name, clinicName),
                   ),
@@ -1360,6 +1367,7 @@ class _MasterPanel extends StatelessWidget {
   Widget _buildPanel(BuildContext context) {
     final patientCount = canonicalSearch ? session.hits.length : rows.length;
     final gateway =
+        !canonicalSearch &&
         clinicFilter == null &&
         !showAllPatients &&
         !selectMode &&

@@ -71,6 +71,7 @@ class FakeSyncServer
     implements
         SyncTransport,
         BootstrapWindowTransport,
+        AnalysisIncomeFetchTransport,
         MoneySnapshotTransport,
         MoneyComputeTransport,
         MonthFetchTransport,
@@ -450,6 +451,31 @@ class FakeSyncServer
       snapshotStore['${r.clinicKey}|$month'] = (row: copy, fp: expectedFp);
     }
     return true;
+  }
+
+  final List<String> bootIncomeCalls = [];
+
+  @override
+  Future<List<PullRow>> fetchAnalysisIncomeMonth(
+    String month, {
+    String? afterId,
+    int limit = 200,
+  }) async {
+    bootIncomeCalls.add(month);
+    final found = (rows['records'] ?? const <String,SrvRow>{}).entries.where((e) {
+      final p=e.value.payload;
+      final flag=p['isAnalysis'];
+      return (flag==true || flag==1 || flag=='1' || flag=='true') &&
+          '${p['incomeDate'] ?? ''}'.startsWith(month) &&
+          !'${p['date'] ?? ''}'.startsWith(month) &&
+          (afterId==null || e.key.compareTo(afterId)>0);
+    }).toList()..sort((a,b)=>a.key.compareTo(b.key));
+    return [
+      for(final e in found.take(limit.clamp(1,200).toInt()))
+        PullRow(entity:'records',id:e.key,payload:e.value.payload,
+          clinicId:e.value.clinicId,hlc:e.value.hlc,deleted:e.value.deleted,
+          origin:e.value.origin,serverSeq:e.value.serverSeq,txid:e.value.txid),
+    ];
   }
 
   @override

@@ -18,6 +18,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'staff_test_session.dart';
+import 'patient_search_scroll_controls.dart';
 
 class _LandingGuardHarness {
   _LandingGuardHarness(WidgetTester tester) {
@@ -136,10 +137,7 @@ Future<void> verifyLandingSearchDoesNotLosePagedResults(
     final more = find.byKey(const Key('server-search-more'));
     if (count < 62) {
       expect(more, findsOneWidget);
-      await tester.ensureVisible(more);
-      await tester.pumpAndSettle();
-      await tester.tap(more);
-      await tester.pumpAndSettle();
+      await scrollToNextPatientSearchPage(tester);
     } else {
       expect(more, findsNothing);
     }
