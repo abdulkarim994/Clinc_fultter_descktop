@@ -62,7 +62,8 @@ Row? _pendingLocal(LocalDb db,AppointmentNoteCasIntent intent) {
 String? _pendingMarker(LocalDb db,AppointmentNoteCasIntent intent) {
   final row=db.queryFirst('SELECT value,user_id FROM sync_meta WHERE key=?',
       [appointmentCasKey(intent.ownerUid,intent.appointmentId)]);
-  return row?['user_id']==intent.ownerUid ? row?['value'] as String? : null;
+  if (row == null || row['user_id'] != intent.ownerUid) return null;
+  return row['value'] as String?;
 }
 
 Future<AppointmentNoteRebasePreview> prepareAppointmentNoteRebase({
