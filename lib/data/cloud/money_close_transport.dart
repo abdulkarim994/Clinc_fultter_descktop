@@ -231,6 +231,13 @@ class MoneyCloseTransport {
     return result;
   }
 
+  Future<Object?> treasuryPage(String month, String section,
+      String? afterEntity, String? afterId, int limit) =>
+      _read('treasury_detail_page', {
+        'p_month': month, 'p_section': section,
+        'p_after_entity': afterEntity, 'p_after_id': afterId, 'p_limit': limit,
+      });
+
   Future<Object?> treasury(String month) =>
       _rpc('treasury_month_summary', {'p_month': month});
 

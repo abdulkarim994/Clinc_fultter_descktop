@@ -17,7 +17,7 @@ class BootstrapBanner extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final p = ref.watch(bootstrapProgressProvider);
-    if (p == null || p.done) return const SizedBox.shrink();
+    if (p == null || p.done || p.coreReady) return const SizedBox.shrink();
     return Directionality(
       textDirection: TextDirection.rtl,
       child: Container(
@@ -33,9 +33,7 @@ class BootstrapBanner extends ConsumerWidget {
             const SizedBox(width: 8),
             Expanded(
               child: Text(
-                p.coreReady
-                    ? 'جارٍ تنزيل المواعيد والديون المفتوحة في الخلفية… (${p.rows} سجل)'
-                    : bootstrapBannerText(p.monthsDone, p.monthsTotal),
+                bootstrapBannerText(p.monthsDone, p.monthsTotal),
                 style: const TextStyle(fontSize: 12, color: Color(0xFF5A4300)),
               ),
             ),

@@ -259,7 +259,7 @@ void main() {
   );
 
   testWidgets(
-    'treasury reuses verified months but refreshes on financial changes and expiry',
+    'treasury releases verified months when the last pane closes',
     (t) async {
       final f = Phase3PatientFixture();
       addTearDown(f.dispose);
@@ -310,17 +310,19 @@ void main() {
         );
         expect(reads, expected);
         sub.close();
-        await t.pump();
+        await t.pump(const Duration(milliseconds: 1));
       }
 
       try {
         await visit(1);
-        await visit(1);
-        c.read(financeRevProvider.notifier).state++;
         await visit(2);
-        await t.pump(const Duration(seconds: 91));
+        final sub = c.listen(provider, (_, _) {});
         await t.pump();
-        await visit(3);
+        expect(reads, 3);
+        c.read(financeRevProvider.notifier).state++;
+        await t.pump(const Duration(milliseconds: 1));
+        expect(reads, 4);
+        sub.close();
       } finally {
         c.dispose();
       }

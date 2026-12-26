@@ -16,6 +16,7 @@
 library;
 
 import 'treasury_overview.dart';
+import 'treasury_read.dart';
 
 import '../../core/theme/phone_glass_theme.dart';
 import 'package:flutter/material.dart';
@@ -33,11 +34,7 @@ import '../settings/analyses3.dart' show triVisibleInMonth;
 import '../settings/clinic_admin.dart'
     show FrozenRow, archivedClinicsOf, frozenRowsForMonth, frozenTotalsForMonth;
 import 'money_tables.dart'
-    show
-        MoneyTables,
-        monthMoneyTablesProvider,
-        scopedDebtReadsProvider,
-        scopedMonthReadsProvider;
+    show MoneyTables;
 import 'scoped_money_reads.dart' show prosCaseLinkTables;
 import 'treasury_logic.dart';
 import 'treasury_tables.dart';
@@ -73,14 +70,14 @@ class _TreasurySectionState extends ConsumerState<TreasurySection> {
   }
 
   String get _month => ref.watch(selectedMonthProvider);
-  MoneyTables get _tables => ref.watch(monthMoneyTablesProvider(_month));
+  MoneyTables get _tables => ref.watch(treasuryLocalTablesProvider(_month));
 
   @override
   Widget build(BuildContext context) {
     final month = ref.watch(selectedMonthProvider);
     final overview = treasuryOverview(ref, month);
     if (overview != null && (overview.isLoading || overview.hasError)) {
-      return treasuryPending(ref, month, overview.hasError);
+      return treasuryPending(ref, month, overview);
     }
     final cloud = overview?.value;
     late final s = _slice();
@@ -292,8 +289,7 @@ class _TreasuryDetailScreenState
   ({List<_JMap> debts, List<_JMap> prosthetics}) _prosLinks(MoneyTables tb) {
     if (!identical(tb, _linksSrc) || _links == null) {
       _links = prosCaseLinkTables(ref.read(reposProvider), tb,
-          scopedMonth: ref.read(scopedMonthReadsProvider),
-          scopedDebts: ref.read(scopedDebtReadsProvider));
+          scopedMonth: true, scopedDebts: true);
       _linksSrc = tb;
     }
     return _links!;
@@ -307,7 +303,7 @@ class _TreasuryDetailScreenState
   /// (§17-٣) في الاتجاه المعاكس**: الهاتفُ أثقلُ من المكتب لا العكس.
   ///
   /// ⚠️ **ولماذا لم يمسكها حارسُ م280/٤**: يفحص أنّ **الملفَّ** يحتوي
-  /// `monthMoneyTablesProvider(` — وشاشةُ الملخّص في الملفِّ نفسِه تُشبعه.
+  /// `treasuryLocalTablesProvider(` — وشاشةُ الملخّص في الملفِّ نفسِه تُشبعه.
   /// فصنفٌ ثانٍ في ملفٍ «أخضر» بقي كاملَ القراءة **سنةً بلا أن يُلاحظ**.
   /// وهذا نمطُ «حارسٌ يُطمئن ولا يحرس» (§17-٤) — والحارسُ شُدِّد في م293
   /// ليفحص **الصنفَ** لا الملف.
@@ -318,7 +314,20 @@ class _TreasuryDetailScreenState
   /// المصدر المقصور نفسِه (قاعدةُ المالك: لا تُبرَّد أبداً).
   @override
   Widget build(BuildContext context) {
-    final tb = ref.watch(monthMoneyTablesProvider(widget.month));
+    final overview = treasuryOverview(ref, widget.month);
+    TreasuryDetail? remote;
+    if (overview != null) {
+      if (overview.hasError || overview.isLoading) {
+        return Scaffold(appBar: AppBar(), body: treasuryPending(ref, widget.month, overview));
+      }
+      final key = (month: widget.month, section: widget.sel);
+      final request = ref.watch(treasuryDetailProvider(key));
+      if (request.hasError || request.isLoading) {
+        return Scaffold(appBar: AppBar(), body: treasuryDetailPending(ref, key, request.hasError));
+      }
+      remote = request.requireValue;
+    }
+    final MoneyTables tb = remote == null ? ref.watch(treasuryLocalTablesProvider(widget.month)) : remote.tables;
     final repos = ref.watch(reposProvider);
     final s = TreasurySlice(
       widget.month,
@@ -340,7 +349,7 @@ class _TreasuryDetailScreenState
         : widget.sel == 'anal'
             ? monthAnalysesRows(records, month: widget.month)
             : <_JMap>[
-                for (final e in repos.expenses.getByMonth(widget.month))
+                for (final e in remote?.expenses ?? repos.expenses.getByMonth(widget.month))
                   {
                     'date': e['date'],
                     'name': ('${e['title'] ?? ''}'.trim().isNotEmpty)
@@ -416,6 +425,7 @@ class _TreasuryDetailScreenState
         children: [
           if (isClinic && _prosTab)
             TreasuryProsTable(
+              monthTables: remote?.tables,
               groups: prosGrouped(s, clinic, doctorPct),
               // م157 — صفوف الجدول الجديد: حالات الشهر + دفعات ديون
               // الشهور السابقة صفوفاً مستقلة موسومة.
@@ -443,8 +453,8 @@ class _TreasuryDetailScreenState
                 // الشهر نفسِها (دَينُ التركيبة · دَينُ الدفعة · تركيبتُه الأمّ)
                 // ⇒ تُجلب بالمعرّف **من أيِّ شهر** — فالدفعةُ العابرةُ باقية
                 // (برهانُه عند [prosCaseLinkTables]). ومذكَّرةٌ بهويةِ `tb`.
-                allDebts: _prosLinks(tb).debts,
-                allPros: _prosLinks(tb).prosthetics,
+                allDebts: remote?.tables.debts ?? _prosLinks(tb).debts,
+                allPros: remote?.origins ?? _prosLinks(tb).prosthetics,
                 doctorPct: doctorPct,
               ),
               doctorPct: doctorPct,

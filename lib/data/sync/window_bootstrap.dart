@@ -63,6 +63,9 @@ DateTime windowSince(DateTime now, [int months = kFastBootMonths]) =>
 
 /// أكبرُ حجمِ صفحةٍ يسمح به الخادم (0127: `least(..., 2000)`).
 const int kBootstrapPageSize = 2000;
+/// Keep the background working set small while the clinic is already usable.
+/// The cursor must still cover every open debt, linked payment and booking.
+const int kBackgroundBootstrapPageSize = 400;
 
 /// R4 — تقدّمُ التمهيد (للواجهة عبر حالة المحرّك).
 /// [stage] 1 = الشهرُ الحاليّ + الديون/المواعيد/السجلّات، 2 = بقيّةُ الأشهر
@@ -101,7 +104,9 @@ Future<BootstrapWindowPage> _startupPage(
         apptSince: apptSince,
         after: after,
         highWater: highWater,
-        limit: kBootstrapPageSize >> retry,
+        limit: (after.phase == 6 || after.phase >= 9
+            ? kBackgroundBootstrapPageSize
+            : kBootstrapPageSize) >> retry,
       );
       if (after.phase == 1 || after.phase == 2) {
         final expected = after.phase == 1 ? 'settings' : 'employees';

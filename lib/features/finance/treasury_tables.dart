@@ -29,7 +29,7 @@ import '../print/reports.dart' show simpleTablePdf, treatmentTablesPdf;
 import '../print/treatment_tables.dart' show buildTreatmentTables;
 import '../print/treatment_tables.dart' show formatNumber;
 import 'reports_bridge.dart';
-import 'money_tables.dart' show scopedMonthReadsProvider;
+import 'money_tables.dart' show MoneyTables, scopedMonthReadsProvider;
 import 'scoped_money_reads.dart'
     show prosCaseDetailTablesFor, prosCaseDetailTablesProvider, prosCaseKeyOf;
 import 'treasury_logic.dart'
@@ -833,9 +833,13 @@ class TreasuryProsTable extends ConsumerStatefulWidget {
     required this.clinic,
     this.dense = false,
     this.backHandle,
+    this.monthTables,
   });
 
   /// م173 — مقبض رجوعٍ اختياري تربطه شاشة التفصيل بزر رجوع النظام.
+  // A transient statement must use the selected month's rows for both
+  // rendering and printing, even when no visits exist in the device DB.
+  final MoneyTables? monthTables;
   final ProsTableBackHandle? backHandle;
 
   final List<ProsGroup> groups;
@@ -898,7 +902,10 @@ class _TreasuryProsTableState extends ConsumerState<TreasuryProsTable> {
     // من كلِّ الشهور · التركيبة) بدل الجدولين كاملين — برهانُه عند
     // [prosCaseDetailTables]. وطازجةٌ عند الطلب كما كانت (لا ذاكرة)،
     // ومخرجُ الطوارئ: المفتاحُ مطفأٌ ⇒ القراءتان الكاملتان حرفياً.
-    final linked = prosCaseDetailTablesFor(
+    final data = widget.monthTables;
+    final linked = data != null
+        ? (records: data.records, prosthetics: data.prosthetics)
+        : prosCaseDetailTablesFor(
         ref.read(reposProvider), [for (final k in cases) prosCaseKeyOf(k)],
         scoped: ref.read(scopedMonthReadsProvider));
     final allRecords = linked.records;
@@ -948,7 +955,10 @@ class _TreasuryProsTableState extends ConsumerState<TreasuryProsTable> {
       // م470 — كان هنا مسحان كاملان **في كلِّ بناء** (خطُّ م300 الأساس)،
       // وكلُّ نقرةِ فلترِ كاش/تحويل تُعيدهما. والحالةُ الواحدةُ لا تحتاج إلا
       // روابطَها بالمفتاح ⇒ مزوّدٌ مذكَّرٌ لكلِّ نبضة، والدالّةُ النقيةُ نفسُها.
-      final linked = ref.watch(prosCaseDetailTablesProvider(prosCaseKeyOf(oc)));
+      final data = widget.monthTables;
+      final linked = data != null
+          ? (records: data.records, prosthetics: data.prosthetics)
+          : ref.watch(prosCaseDetailTablesProvider(prosCaseKeyOf(oc)));
       final all = prosCaseDetailRows(
         oc,
         allRecords: linked.records,

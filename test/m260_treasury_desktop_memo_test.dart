@@ -172,7 +172,7 @@ void main() {
       // جدول التركيبات بالمعرّف (`prosCaseLinkTables`) — والتوأمان عليه معاً.
       for (final f in [desktop, phone]) {
         final src = File(f).readAsStringSync();
-        expect(src.contains('monthMoneyTablesProvider('), isTrue,
+        expect(src.contains('treasuryLocalTablesProvider('), isTrue,
             reason: '$f لا يقرأ من المصدر المذكَّر');
         expect(src.contains('prosCaseLinkTables('), isTrue,
             reason: '$f — روابطُ جدول التركيبات ليست من المصدر المشترك');

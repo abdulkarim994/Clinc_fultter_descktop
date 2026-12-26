@@ -573,6 +573,46 @@ class SupabaseTransport
 
   /// Request-scoped abort. Other RPCs retain their established
   /// behavior. HTTP abort is best effort on supporting clients, not SQL cancel.
+  /// The clinic directory is a read model. It never merges patient rows into
+  /// SQLite. The pair (last_activity DESC, patient_key ASC) is the cursor.
+  Future<List<PatientSearchRow>> clinicDirectoryPage(
+    String clinic,
+    PatientSearchRow? after,
+    PatientSearchCancellation cancel,
+  ) => _retryPatientRead(cancel, () async {
+    if (clinic.trim().isEmpty || (after != null && after.clinicId != clinic)) {
+      throw ArgumentError('Invalid directory scope');
+    }
+    final raw = await _searchRpc({
+      'p_clinic': clinic,
+      'p_after_activity': after?.lastActivity,
+      'p_after_key': after?.id,
+      'p_limit': 20,
+    }, cancel, endpoint: 'list_patients_page');
+    if (raw is! List || raw.length > 20) {
+      throw const FormatException('Invalid directory response');
+    }
+    final keys = <String>{};
+    final result = <PatientSearchRow>[];
+    for (final row in raw) {
+      if (row is! Map || row['patient_key'] is! String ||
+          (row['patient_key'] as String).trim().isEmpty ||
+          !keys.add(row['patient_key'] as String) ||
+          row['name'] is! String || (row['name'] as String).trim().isEmpty ||
+          row['registered'] is! bool || row['last_activity'] is! String ||
+          row['clinic_ids'] is! List || !(row['clinic_ids'] as List).contains(clinic)) {
+        throw const FormatException('Invalid clinic directory row');
+      }
+      result.add(PatientSearchRow(
+        id: row['patient_key'] as String, name: row['name'] as String,
+        clinicId: clinic, fileCode: (row['file_code'] as String?) ?? '',
+        registered: row['registered'] as bool, lastActivity: row['last_activity'] as String,
+        bucket: 0, sortKey: '',
+      ));
+    }
+    return result;
+  });
+
   Future<List<Map>> historyPage(String id, String clinic, Map? cursor,
       PatientSearchCancellation token, {bool activity = false, bool allClinics = false}) async {
     if (allClinics && !activity) throw ArgumentError('Activity endpoint required');

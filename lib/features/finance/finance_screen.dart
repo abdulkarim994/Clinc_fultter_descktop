@@ -115,7 +115,7 @@ class FinanceSectionScreen extends ConsumerWidget {
             : Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  const MoneyCoverageBanner(),
+                  if (id != 'treasury') const MoneyCoverageBanner(),
                   Expanded(
                     child: switch (id) {
                       'profits' => const ProfitsSection(),

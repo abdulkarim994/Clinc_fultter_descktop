@@ -23,6 +23,7 @@ PatientProfileSource resolvePatientProfileSource(
   String patientId = '',
   String phone = '',
   String identity = '',
+  List<Map<String, Object?>>? candidatesForName,
 }) {
   String registryPhone(Map<String, Object?> row) {
     final value = '${row['phone'] ?? ''}';
@@ -61,7 +62,7 @@ PatientProfileSource resolvePatientProfileSource(
     selectedPhone = normPhone(raw.substring(2).split(':').first);
   }
 
-  final candidates = (repos.patients.profileCandidates(name) as List)
+  final candidates = (candidatesForName ?? repos.patients.profileCandidates(name) as List)
       .cast<Map<String, Object?>>()
       .where(
         (row) =>

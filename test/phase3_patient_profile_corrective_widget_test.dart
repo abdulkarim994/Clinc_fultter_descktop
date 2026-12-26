@@ -209,6 +209,15 @@ void main() {
     await tester.pump();
   }
 
+  Future<void> openHistoryAction(WidgetTester tester) async {
+    expect(find.textContaining('المعروض محلي'), findsNothing);
+    expect(find.byKey(const Key('pp-history-limited')), findsNothing);
+    await tester.tap(find.byKey(const Key('pp-actions')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text('تحديث الزيارات من السحابة'), findsOneWidget);
+  }
+
   testWidgets('empty local history waits for confirmation and supports a real retry', (
     tester,
   ) async {
@@ -225,10 +234,13 @@ void main() {
     await tester.pump();
     expect(find.text('لا توجد زيارات محفوظة على هذا الجهاز'), findsOneWidget);
     history = Completer<PatientHistoryOutcome>();
-    await tester.tap(find.text('إعادة تحميل السجل الخادمي'));
+    await openHistoryAction(tester);
+    await tester.tap(find.byKey(const Key('pp-history-limited')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
     await tester.pump();
     expect(historyCalls, 2);
-    expect(find.text('جارٍ تحميل السجل الخادمي…'), findsOneWidget);
+    expect(find.byKey(const Key('pp-visits-loading')), findsOneWidget);
     expect(find.byKey(const Key('pp-visits-empty')), findsNothing);
     await tester.runAsync(() async {
       history.complete(const PatientHistoryOutcome(merged: 0, ok: true, capped: false));
@@ -267,7 +279,7 @@ void main() {
         });
         await tester.pump();
         await tester.pump();
-        expect(find.byKey(const Key('pp-history-limited')), findsOneWidget);
+        await openHistoryAction(tester);
         expect(
           repos.patientReads.summaries,
           0,
@@ -601,6 +613,6 @@ void main() {
       await history.future;
     });
     await tester.pump();
-    expect(find.byKey(const Key('pp-history-limited')), findsOneWidget);
+    await openHistoryAction(tester);
   });
 }

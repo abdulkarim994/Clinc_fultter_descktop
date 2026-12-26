@@ -16,6 +16,7 @@
 library;
 
 import '../../finance/treasury_overview.dart';
+import '../../finance/treasury_read.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -28,13 +29,8 @@ import '../../expenses/expenses_report.dart'
 import '../../finance/analyses_filter.dart'
     show monthAnalysesRows, monthAnalysesTotals;
 // م-مرحلة5 — لافتةُ تغطية البيانات («جارٍ الجلب…»/«غير مكتملة»).
-import '../../finance/money_coverage_banner.dart' show MoneyCoverageBanner;
 import '../../finance/money_tables.dart'
-    show
-        MoneyTables,
-        monthMoneyTablesProvider,
-        scopedDebtReadsProvider,
-        scopedMonthReadsProvider;
+    show MoneyTables;
 import '../../finance/scoped_money_reads.dart' show prosCaseLinkTables;
 import '../../finance/treasury_logic.dart';
 // م168 — رؤية الشهر المركزية للتحاليل (اختفاء شامل بعد تاريخ الإيقاف).
@@ -65,6 +61,7 @@ class _DesktopTreasuryScreenState
     extends ConsumerState<DesktopTreasuryScreen> {
   /// الاختيار في وضع التفصيل: null | 'anal' | 'exp' | عيادة بسابقة c:.
   String? _sel;
+  String? _visibleMonth;
 
   /// م470 — روابطُ جدول التركيبات مذكَّرةً **بهويةِ جداول الشهر** (توأمُ
   /// الهاتف): تتغيّر الهويةُ مع كلِّ نبضةِ بيانات أو قلبِ مفتاحَي التقصير
@@ -74,8 +71,7 @@ class _DesktopTreasuryScreenState
   ({List<_JMap> debts, List<_JMap> prosthetics}) _prosLinks(MoneyTables tb) {
     if (!identical(tb, _linksSrc) || _links == null) {
       _links = prosCaseLinkTables(ref.read(reposProvider), tb,
-          scopedMonth: ref.read(scopedMonthReadsProvider),
-          scopedDebts: ref.read(scopedDebtReadsProvider));
+          scopedMonth: true, scopedDebts: true);
       _linksSrc = tb;
     }
     return _links!;
@@ -105,12 +101,20 @@ class _DesktopTreasuryScreenState
   @override
   Widget build(BuildContext context) {
     final month = ref.watch(selectedMonthProvider);
+    if (_visibleMonth != month) {
+      _visibleMonth = month;
+      _sel = null;
+      _prosTab = false;
+      _links = null;
+      _linksSrc = null;
+    }
     final overview = treasuryOverview(ref, month);
     if (overview != null && (overview.isLoading || overview.hasError)) {
-      return treasuryPending(ref, month, overview.hasError);
+      return treasuryPending(ref, month, overview);
     }
     final cloud = overview?.value;
-    late final tb = ref.watch(monthMoneyTablesProvider(month));
+    final local = cloud == null ? ref.watch(treasuryLocalTablesProvider(month)) : null;
+    late final tb = local!;
     late final s = TreasurySlice(
       month,
       records: tb.records,
@@ -178,13 +182,7 @@ class _DesktopTreasuryScreenState
     );
     // م-مرحلة5 — تحت الرأس في الوضعين: إن لم تكن بياناتُ الشهر مكتملةً
     // محلياً تُجلب من السحابة، والأرقامُ تُوسَم «غير مكتملة» حتى تكتمل.
-    final header = Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      mainAxisSize: MainAxisSize.min,
-      children: [headerRow, const MoneyCoverageBanner()],
-    );
-
-    // ── وضع «الإجمالي»: جدول واحد بعرضٍ مريح ─────────────────────────────
+    final header = headerRow;
     if (totalsView) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -300,6 +298,24 @@ class _DesktopTreasuryScreenState
       ],
     );
 
+    Widget? detail;
+    if (effSel != null) {
+      if (cloud == null) {
+        detail = _detail(s, tb, cur, effSel);
+      } else {
+        final key = (month: month, section: effSel);
+        final request = ref.watch(treasuryDetailProvider(key));
+        if (request.isLoading || request.hasError) {
+          detail = treasuryDetailPending(ref, key, request.hasError);
+        } else {
+          final remote = request.requireValue;
+          final data = remote.tables;
+          final slice = TreasurySlice(month, records: data.records,
+              prosthetics: data.prosthetics, debts: data.debts);
+          detail = _detail(slice, data, cur, effSel, remote: remote);
+        }
+      }
+    }
     return DesktopSplitView(
       id: 'treasury',
       emptyIcon: Icons.account_balance_rounded,
@@ -310,11 +326,11 @@ class _DesktopTreasuryScreenState
       maxMasterWidth: 520,
       master: master,
       // م168 — عبر effSel: تحديد «التحاليل» في شهرٍ مخفي = لا تفصيل.
-      detail: effSel == null
+      detail: detail == null
           ? null
           : KeyedSubtree(
               key: ValueKey('tr2-detail-$effSel-$_prosTab'),
-              child: _detail(s, tb, cur, effSel),
+              child: detail,
             ),
     );
   }
@@ -350,7 +366,7 @@ class _DesktopTreasuryScreenState
   // ── لوح التفصيل ───────────────────────────────────────────────────────
 
   // م168 — البند المعروض يُمرَّر صراحةً (effSel) بدل قراءة _sel مباشرة.
-  Widget _detail(TreasurySlice s, MoneyTables tb, String cur, String sel) {
+  Widget _detail(TreasurySlice s, MoneyTables tb, String cur, String sel, {TreasuryDetail? remote}) {
     final records = tb.records;
     final isClinic = sel.startsWith('c:');
     final clinic = isClinic ? sel.substring(2) : '';
@@ -366,7 +382,7 @@ class _DesktopTreasuryScreenState
             ? monthAnalysesRows(records, month: s.month)
             : <_JMap>[
                 for (final e
-                    in ref.watch(reposProvider).expenses.getByMonth(s.month))
+                    in remote?.expenses ?? ref.watch(reposProvider).expenses.getByMonth(s.month))
                   {
                     'date': e['date'],
                     'name': ('${e['title'] ?? ''}'.trim().isNotEmpty)
@@ -452,6 +468,7 @@ class _DesktopTreasuryScreenState
         }
         if (isClinic && _prosTab) {
           return TreasuryProsTable(
+            monthTables: remote?.tables,
             groups: prosGrouped(s, clinic, doctorPct),
             // م157 — صفوف الجدول الجديد: حالات الشهر + دفعات ديون
             // الشهور السابقة صفوفاً مستقلة موسومة.
@@ -461,8 +478,8 @@ class _DesktopTreasuryScreenState
               // م260/ب-1 — من المصدر المذكَّر لا قراءتين كاملتين.
               // م470 — وبالروابط لا بالتاريخ كلِّه: توأمُ الهاتف حرفياً
               // (§17-٣)، والبرهانُ عند [prosCaseLinkTables].
-              allDebts: _prosLinks(tb).debts,
-              allPros: _prosLinks(tb).prosthetics,
+              allDebts: remote?.tables.debts ?? _prosLinks(tb).debts,
+              allPros: remote?.origins ?? _prosLinks(tb).prosthetics,
               doctorPct: doctorPct,
             ),
             doctorPct: doctorPct,

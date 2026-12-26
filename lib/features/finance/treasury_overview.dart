@@ -1,4 +1,5 @@
-import 'dart:async';
+import '../appointments/appointments_range.dart' show apptRangeFetcherProvider;
+import '../../data/sync/money_coverage.dart' show moneyCoverage;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/providers.dart';
@@ -75,13 +76,6 @@ final treasuryMonthProvider = FutureProvider.autoDispose
         account.user.uid,
         month,
       );
-      // Reuse a verified month for a short return trip. A finance update or
-      // identity change invalidates the provider even during this grace period.
-      if (ref.mounted) {
-        final link = ref.keepAlive();
-        final expiry = Timer(const Duration(seconds: 90), link.close);
-        ref.onDispose(expiry.cancel);
-      }
       return result;
     }, retry: (_, _) => null);
 
@@ -92,24 +86,54 @@ AsyncValue<TreasuryOverview>? treasuryOverview(WidgetRef ref, String month) {
   final staff = ref.watch(currentStaffProvider);
   final now = DateTime.now();
   final current = '${now.year}-${now.month.toString().padLeft(2, "0")}';
-  if (month.compareTo(current) >= 0 ||
-      ref.watch(moneyCloseTransportProvider) == null ||
-      !member.isOwner ||
+  final pending = ref.watch(initialDataPendingProvider);
+  if (month.compareTo(current) >= 0 && !pending) return null;
+  if (ref.watch(moneyCloseTransportProvider) == null) return null;
+  final ctx = ref.watch(syncContextProvider);
+  if (!member.isOwner ||
       member.locked ||
+      member.revoked ||
       member.permissionLeaseExpired ||
       (staff != null && !staffIsAdmin(staff)) ||
-      !ref.watch(syncContextProvider).isOnline()) {
-    return null;
+      !ref.watch(onlineProvider) ||
+      !ctx.isOnline()) {
+    // Never show a partial old month as a verified zero or import it to
+    // fill gaps. Local-only accounts still use their existing ledger.
+    if (!pending &&
+        moneyCoverage(ctx, ref.watch(apptRangeFetcherProvider), (
+          first: month,
+          last: month,
+        )).covered) {
+      return null;
+    }
+    return AsyncError(const _MissingMonth(), StackTrace.current);
   }
   return ref.watch(treasuryMonthProvider(month));
 }
 
-Widget treasuryPending(WidgetRef ref, String month, bool failed) => Center(
-  child: failed
-      ? TextButton.icon(
-          onPressed: () => ref.invalidate(treasuryMonthProvider(month)),
-          icon: const Icon(Icons.refresh),
-          label: const Text('تعذر التحقق من الخزينة، إعادة تحميل'),
-        )
-      : const AppSkeleton(variant: AppSkeletonVariant.tableRow, itemCount: 4),
-);
+class _MissingMonth {
+  const _MissingMonth();
+}
+
+Widget treasuryPending(
+  WidgetRef ref,
+  String month,
+  AsyncValue<TreasuryOverview> value,
+) {
+  if (value.error is _MissingMonth) {
+    return const Center(
+      child: Text(
+        'بيانات هذا الشهر غير مكتملة على الجهاز. يتطلب عرضها اتصالاً وصلاحية الخزينة.',
+      ),
+    );
+  }
+  return Center(
+    child: value.hasError
+        ? TextButton.icon(
+            onPressed: () => ref.invalidate(treasuryMonthProvider(month)),
+            icon: const Icon(Icons.refresh),
+            label: const Text('تعذر التحقق من الخزينة، إعادة تحميل'),
+          )
+        : const AppSkeleton(variant: AppSkeletonVariant.tableRow, itemCount: 4),
+  );
+}

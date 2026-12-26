@@ -24,6 +24,7 @@ import '../../widgets/app_skeleton.dart'
 import '../../core/utils/js_compat.dart';
 import '../../core/utils/ar_normalize.dart' show normAr;
 import '../print/treatment_tables.dart' show formatNumber;
+import 'clinic_directory.dart';
 import 'archive_store.dart' show PatientArchiveStore;
 import 'clinic_scope.dart' show medicalScopedKey;
 import 'patient_profile_target.dart'
@@ -1555,6 +1556,9 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
         !debtOnly &&
         !showArchived;
     // م315 — والصفحةُ تنمو بالتمرير: بلا هذا كان الترقيمُ **يُخفي مرضى**.
+    final directory = canPage && !selectMode && !_richSearchMode &&
+        searchCtl.text.trim().isEmpty
+        ? watchClinicDirectory(ref, widget.clinicName) : null;
     var moreToLoad = false;
     List<ClinicPatientRow> rows;
     if (identitySearch) {
@@ -1595,7 +1599,7 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
       rows = ref.watch(clinicRowsProvider(widget.clinicName));
       _totalNames = null;
     }
-    _hasMore = moreToLoad;
+    _hasMore = moreToLoad && directory == null;
     // 🔴 وإن كانت الصفحةُ **أقصرَ من الشاشة** (نافذةٌ عريضةٌ على الكمبيوتر)
     // فلا تمريرَ يقع ⇒ لا مستمعَ يُنادى ⇒ يقف العدُّ عند العشرين إلى الأبد.
     // فتُوسَّع بعد أوّلِ إطارٍ حتى تملأ الشاشةَ ويصير التمريرُ ممكناً.
@@ -1615,6 +1619,7 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
       showArchived: showArchived, // م75
     );
 
+    final directoryIds = directory == null ? null : directoryLocalIds(ref, filtered);
     return Column(
       children: [
         // ── v59 — صف واحد مدمج على خلفية الصفحة (توأم صف الديون):
@@ -1667,6 +1672,10 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
                       Text(
                         identitySearch
                             ? 'نتائج البحث'
+                            : directory != null && (!directory.failed || directory.hits.isNotEmpty)
+                            ? (directory.hits.isEmpty && directory.more
+                                ? 'ملفات المرضى'
+                                : '${directory.hits.length} ملف${directory.more ? ' +' : ''}')
                             : moreToLoad
                             ? '${filtered.length} من ${_totalNames ?? filtered.length} مريض'
                             : '${filtered.length} مريض',
@@ -1889,6 +1898,17 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
                       ),
                     ),
                   ],
+                )
+              : directory != null
+              ? UnifiedSearchServerSection(
+                  key: ObjectKey(directory),
+                  session: _session,
+                  directory: directory,
+                  directoryScroll: _listCtl,
+                  nativeCards: {
+                    for (final row in filtered)
+                      ?directoryIds![row]: (_) => _patientRow(row, cur, n),
+                  },
                 )
               : filtered.isEmpty && ref.watch(initialDataPendingProvider)
               ? const PendingPatientList()

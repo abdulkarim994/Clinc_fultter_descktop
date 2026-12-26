@@ -17,6 +17,7 @@
 library;
 
 import 'dart:async';
+import '../../patients/clinic_directory.dart';
 import '../../patients/legacy_history_search_section.dart' show showLegacyVisits;
 
 import 'package:flutter/material.dart';
@@ -967,13 +968,23 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
     final month = ref.watch(selectedMonthProvider);
     final cur = ref.watch(currencyProvider);
     final canonicalSearch = _canonicalSearch;
+    final directory = _clinicFilter != null && !_richLocalOnly &&
+        !_selectMode && _searchCtl.text.trim().isEmpty &&
+        ref.watch(patientsPageEnabledProvider)
+        ? watchClinicDirectory(ref, _clinicFilter!) : null;
     // Do not even read the legacy aggregate providers behind the thin list.
     // Apart from cost, their row indices are not canonical patient identities.
     final rows = canonicalSearch ? const <ClinicPatientRow>[] : _buildRows(ref);
-    if (canonicalSearch) {
+    if (canonicalSearch || directory != null) {
       _totalNames = null;
       _hasMore = false;
     }
+    final directoryIds = directory == null ? null : directoryLocalIds(ref, rows);
+    final directoryCodes = {
+      if (directory != null)
+        for (final h in directory.hits)
+          if (h.registered) h.id: h.fileCode,
+    };
     final openRequest = ref.watch(desktopPatientOpenRequestProvider);
     if (openRequest != null &&
         !identical(openRequest, _lastPatientOpenRequest)) {
@@ -1038,7 +1049,7 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
           _searchFocus.requestFocus();
         },
         // السهم للأعلى — تنقل لأعلى في القائمة.
-        if (!canonicalSearch)
+        if (!canonicalSearch && directory == null)
           const SingleActivator(LogicalKeyboardKey.arrowUp): () {
             if (rows.isEmpty) return;
             final cur = _keyboardIndex ?? 0;
@@ -1046,7 +1057,7 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
             setState(() => _keyboardIndex = next);
           },
         // السهم للأسفل — تنقل لأسفل في القائمة.
-        if (!canonicalSearch)
+        if (!canonicalSearch && directory == null)
           const SingleActivator(LogicalKeyboardKey.arrowDown): () {
             if (rows.isEmpty) return;
             final cur = _keyboardIndex ?? -1;
@@ -1054,7 +1065,7 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
             setState(() => _keyboardIndex = next);
           },
         // Enter — فتح المريض المحدد لوحياً.
-        if (!canonicalSearch)
+        if (!canonicalSearch && directory == null)
           const SingleActivator(LogicalKeyboardKey.enter): () {
             final idx = _keyboardIndex;
             if (idx != null && idx < rows.length) {
@@ -1121,6 +1132,9 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
             session: _session,
             canonicalSearch: canonicalSearch,
             // البحث الموحّد: ذيلُ القائمة أثناء البحث وحدَه.
+            directory: directory,
+            directoryId: (p) => directoryIds?[p],
+            openDirectoryHit: _openServerHit,
             serverSection: !canonicalSearch
                 ? null
                 : UnifiedSearchServerSection(
@@ -1167,10 +1181,10 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
                 ? 'نتائج محلية فقط — الفلاتر المتقدمة تُتحقق على هذا الجهاز'
                 : null,
             identityKeyOf: (p) => (
-              tileTarget(p)?.patientId, p.agg.clinic, p.agg.name,
+              directoryIds?[p] ?? tileTarget(p)?.patientId, p.agg.clinic, p.agg.name,
               p.agg.identity, p.agg.phone,
             ),
-            fileCodeOf: (p) => tileTarget(p)?.fileCode ?? '',
+            fileCodeOf: (p) => directoryCodes[directoryIds?[p]] ?? tileTarget(p)?.fileCode ?? '',
             onSelect: (p) => _select(p.agg),
             onBarcodeMatch: (row) => _selectScannedPatient(row, rows),
             onToggleSelect: _toggleSelect,
@@ -1230,6 +1244,9 @@ class _MasterPanel extends StatelessWidget {
     required this.readonlyClinics,
     required this.archivedClinics,
     this.serverSection,
+    required this.directory,
+    required this.directoryId,
+    required this.openDirectoryHit,
     required this.showAnalysesEntry,
     required this.analysesSelected,
     required this.onOpenAnalyses,
@@ -1286,6 +1303,9 @@ class _MasterPanel extends StatelessWidget {
 
   /// البحث الموحّد — ذيلُ نتائج الخادم (null خارج البحث).
   final Widget? serverSection;
+  final ClinicDirectory? directory;
+  final String? Function(ClinicPatientRow) directoryId;
+  final void Function(String, String, String) openDirectoryHit;
   final bool showAnalysesEntry;
   final bool analysesSelected;
   final VoidCallback onOpenAnalyses;
@@ -1338,7 +1358,9 @@ class _MasterPanel extends StatelessWidget {
   );
 
   Widget _buildPanel(BuildContext context) {
-    final patientCount = canonicalSearch ? session.hits.length : rows.length;
+    final page = directory;
+    final patientCount = canonicalSearch ? session.hits.length :
+        (page == null || page.failed && page.hits.isEmpty ? rows.length : page.hits.length);
     final gateway =
         clinicFilter == null &&
         !showAllPatients &&
@@ -1486,7 +1508,9 @@ class _MasterPanel extends StatelessWidget {
                             // م317 — «٢٠ من ٥٥» ما بقيت صفحاتٌ: العددُ المعروضُ
                             // وحدَه يقول للمالك إنّ نطاقَه أصغرُ ممّا هو.
                             Text(
-                              moreToLoad
+                              page != null && page.more && !page.failed
+                                  ? (patientCount == 0 ? 'ملفات المرضى' : '$patientCount ملف +')
+                                  : moreToLoad
                                   ? '${rows.length} من ${totalNames ?? rows.length} مريض'
                                   : '$patientCount مريض',
                               style: TextStyle(
@@ -1640,6 +1664,20 @@ class _MasterPanel extends StatelessWidget {
                   )
                 // البحث الموحّد: أثناء البحث قائمةٌ **واحدة** — صفوفُ ثابتة
                 // الارتفاع ثم ذيلُ الخادم («عرض المزيد»/«تعذّر الاتصال»).
+                : page != null
+                ? UnifiedSearchServerSection(
+                    key: ObjectKey(page),
+                    session: session,
+                    directory: page,
+                    directoryScroll: listController,
+                    onOpenSelected: (hit, clinic) => openDirectoryHit(hit.id, hit.name, clinic),
+                    nativeCards: {
+                      for (var i=0; i<rows.length; i++)
+                        ?directoryId(rows[i]): (ctx) => SizedBox(
+                          height: _kItemHeight, child: tileAt(ctx, i),
+                        ),
+                    },
+                  )
                 : serverSection != null
                 ? CustomScrollView(
                     controller: listController,

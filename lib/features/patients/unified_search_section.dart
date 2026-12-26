@@ -7,6 +7,7 @@ import 'package:flutter/rendering.dart' show ScrollDirection;
 import '../../data/cloud/supabase_transport.dart' show SupabaseTransport;
 import '../staff/staff_session.dart' show currentStaffProvider, staffIsAdmin;
 import 'patient_view_only.dart';
+import 'clinic_directory.dart';
 import 'patient_profile_target.dart' show PatientProfileRoute;
 
 import 'package:flutter/material.dart';
@@ -56,8 +57,14 @@ class UnifiedSearchServerSection extends ConsumerStatefulWidget {
     this.legacyCardKeyPrefix,
     this.emptyText = 'لا توجد نتائج',
     this.onOpenSelected,
+    this.directory,
+    this.directoryScroll,
+    this.nativeCards = const {},
   });
 
+  final ClinicDirectory? directory;
+  final ScrollController? directoryScroll;
+  final Map<String, WidgetBuilder> nativeCards;
   final PatientSearchSession session;
 
   /// Compatibility-only presentation keys. They are deliberately NOT used to
@@ -151,7 +158,8 @@ class _UnifiedSearchServerSectionState
       oldWidget.session.removeListener(_sessionChanged);
       widget.session.addListener(_sessionChanged);
       _expireOpen();
-    } else if (oldWidget.showAllHits != widget.showAllHits ||
+    } else if (!identical(oldWidget.directory, widget.directory) ||
+        oldWidget.showAllHits != widget.showAllHits ||
         oldWidget.localOnlyLabel != widget.localOnlyLabel ||
         (_openingScope != null && _openingScope != _scope)) {
       _expireOpen();
@@ -188,7 +196,7 @@ class _UnifiedSearchServerSectionState
         PatientProfileRoute<void>(
           _HistoryPage(
             hit: h,
-            allClinics: session.clinicFilter == null,
+            allClinics: widget.directory == null && session.clinicFilter == null,
             transport: transport,
             current: () => isCurrent() && !contextAtStart.isStaleEpoch,
           ),
@@ -196,7 +204,8 @@ class _UnifiedSearchServerSectionState
       );
       return;
     }
-    final needsColdSearch = repos.patients.getById(h.id) == null;
+    final needsColdSearch = repos.patients.getById(h.id) == null ||
+        (widget.directory != null && !widget.nativeCards.containsKey(h.id));
     _openingScope = scope;
     _openingClinic = h.clinicId.trim();
     // Lock before awaiting, including the already-local registry fast path.
@@ -286,6 +295,10 @@ class _UnifiedSearchServerSectionState
 
   @override
   Widget build(BuildContext context) {
+    if (widget.directory case final directory?) {
+      return directoryBody(ref, directory, widget.directoryScroll!,
+          widget.nativeCards, (h) => _open(h, directory.clinic), _opening);
+    }
     final clinics = ref.watch(clinicsProvider);
     return ListenableBuilder(
       listenable: widget.session,

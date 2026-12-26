@@ -389,6 +389,32 @@ class PatientsRepository extends BaseRepository {
     ];
   }
 
+  /// Same candidate set as registryByNormName for a bounded page. Only
+  /// identity columns are needed to attach native controls to cloud cards.
+  Map<String,List<Row>> directoryCandidates(Iterable<String> names) {
+    final values = names.map(arNorm).where((n)=>n.isNotEmpty).toSet().toList();
+    if (values.isEmpty) return const {};
+    registerPatientSearchFunctions(db);
+    final owner = db.ownerClause();
+    final result = <String,List<Row>>{};
+    for (var start=0; start<values.length; start+=200) {
+      final part = values.skip(start).take(200).toList();
+      final marks = List.filled(part.length,'?').join(',');
+      final rows = db.query(
+        'SELECT id,name,phone FROM (SELECT rowid AS rid FROM patients WHERE _deleted=0 '
+        'AND $visitNameExpression IN ($marks) UNION SELECT rowid FROM patients '
+        'WHERE _deleted=0 AND ($visitNameException)=1) AS candidates '
+        'CROSS JOIN patients ON patients.rowid=candidates.rid '
+        'WHERE p4_registry_name(name) IN ($marks)${owner.sql}',
+        [...part,...part,...owner.params],
+      );
+      for (final row in rows) {
+        (result[arNorm('${row['name']}')] ??= []).add(row);
+      }
+    }
+    return result;
+  }
+
   /// Complete local registry candidates for profile identity resolution.
   /// Unlike interactive search this has no result cap: ambiguity must be
   /// determined from the complete owner-scoped normalized-name match set.

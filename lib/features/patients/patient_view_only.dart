@@ -270,9 +270,6 @@ class _PatientViewOnlyState extends ConsumerState<PatientViewOnly> {
                   trailing: Text(widget.clinic),
                 ),
               ),
-              const Text(
-                'للاطلاع فقط. قد توجد سجلات قديمة غير مرتبطة بمعرّف الملف.',
-              ),
               Wrap(
                 spacing: 6,
                 children: [

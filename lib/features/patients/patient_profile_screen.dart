@@ -2077,22 +2077,6 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                                 key: Key('pp-profile-identity-unavailable'),
                               ),
                             ),
-                          if (_historyLimited)
-                            const Padding(
-                              padding: EdgeInsets.only(bottom: 8),
-                              child: Text(
-                                'المعروض محلي فقط أو محدود؛ تعذّر تأكيد اكتمال السجل الخادمي.',
-                                key: Key('pp-history-limited'),
-                              ),
-                            ),
-                          if (_historyLimited && _profileSession != null)
-                            TextButton(
-                              onPressed: _profileSession!.isHistoryLoading
-                                  ? null : _profileSession!.retryHistory,
-                              child: Text(_profileSession!.isHistoryLoading
-                                  ? 'جارٍ تحميل السجل الخادمي…'
-                                  : 'إعادة تحميل السجل الخادمي'),
-                            ),
                           // م405 — العنوانان طرفان متكافئان بين زري التحكم:
                           // الاسم يبدأ من اليمين (اتجاه الملف RTL) والعيادة من اليسار.
                           // لا نسمح للعيادة أن تنافس الاسم بقياسها الطبيعي؛ لكلٍّ منهما
@@ -4077,6 +4061,16 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                 ],
               ),
             ),
+            if (_historyLimited && _profileSession != null)
+              action(
+                sheetCtx,
+                const Key('pp-history-limited'),
+                Icons.cloud_sync_outlined,
+                _profileSession!.isHistoryLoading
+                    ? 'جارٍ تحديث الزيارات…'
+                    : 'تحديث الزيارات من السحابة',
+                _profileSession!.retryHistory,
+              ),
             action(
               sheetCtx,
               const Key('pp-act-wa'),

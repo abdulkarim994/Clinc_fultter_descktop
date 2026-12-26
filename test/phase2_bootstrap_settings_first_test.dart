@@ -373,10 +373,10 @@ void main() {
         server.requests.map((r) => r.apptSince),
         everyElement('2026-11-04'),
       );
-      expect(
-        server.requests.map((r) => r.limit),
-        everyElement(kBootstrapPageSize),
-      );
+      for (final r in server.requests) {
+        final background = r.cursor.phase == 6 || r.cursor.phase >= 9;
+        expect(r.limit, background ? 400 : kBootstrapPageSize);
+      }
       expect(getMetaValue(db, cursorKey), '$_highWater');
       expect(getMetaValue(db, fileCodeFloorKey), '97');
       expect(getMetaValue(db, windowFloorKey), '2026-12');
