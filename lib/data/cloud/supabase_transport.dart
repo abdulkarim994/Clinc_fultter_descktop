@@ -64,10 +64,12 @@ class SupabaseTransport
         MonthFetchTransport,
         TailFetchTransport,
         ColdPatientReadTransport,
+        RegistryMatchTransport,
+        BatchedHistoryTransport,
         ActivePatientsTransport,
         PagedPatientSearchTransport,
         UnifiedPatientSearchTransport,
-        ClinicPatientSearchTransport {
+        RegistrySearchTransport {
   SupabaseTransport({
     required this.baseUrl,
     required this.anonKey,
@@ -387,7 +389,7 @@ class SupabaseTransport
 
   @override
   Future<PatientSearchResult> searchPatientsV2Cancellable({
-    required String query, String? clinic,
+    required String query, String? clinic, bool registeredOnly = false,
     PatientSearchCursor? after,
     int limit = 21,
     required PatientSearchCancellation cancellation,
@@ -408,7 +410,9 @@ class SupabaseTransport
         'p_after_key': after?.sortKey,
         'p_after_id': after?.id,
         'p_limit': limit,
-      }, cancellation, clinic:clinic);
+        if (registeredOnly) 'p_clinic': clinic,
+      }, cancellation, clinic: clinic,
+        endpoint: registeredOnly ? 'clinic_registry_search' : null);
       _checkSearchActive(cancellation);
       // Decode the entire raw page, including its lookahead row, atomically.
       // An invalid element must never shorten a page into false exhaustion.
@@ -419,6 +423,9 @@ class SupabaseTransport
       for (final value in data) {
         if (value is! Map) {
           throw const FormatException('invalid patient search row');
+        }
+        if (registeredOnly && value['registered'] != true) {
+          throw const FormatException('Unexpected history result');
         }
         final id = value['id'];
         final bucket = value['bucket'];
@@ -538,29 +545,55 @@ class SupabaseTransport
     }
   }
 
+  @override
+  Future<List<PullRow>> registryMatch(String name, {
+    String? id,
+    required PatientSearchCancellation cancellation,
+  }) async {
+    final raw = await _searchRpc({
+      'p_name': name.trim(), 'p_id': id,
+    }, cancellation, endpoint: 'clinic_registry_match');
+    if (raw is! List || raw.length > (id == null ? 50 : 1)) {
+      throw const FormatException('Ambiguous registry result');
+    }
+    final rows = _toPullRows(raw);
+    if (rows.length != raw.length || rows.any((r) =>
+        r.entity != 'patients' || r.deleted || r.id.trim().isEmpty ||
+        r.payload['name'] is! String || (id != null && r.id != id))) {
+      throw const FormatException('Invalid registry result');
+    }
+    return rows;
+  }
+
   /// Request-scoped abort. Other RPCs retain their established
   /// behavior. HTTP abort is best effort on supporting clients, not SQL cancel.
   Future<List<Map>> historyPage(String id, String clinic, Map? cursor,
-      PatientSearchCancellation token) async {
+      PatientSearchCancellation token, {bool activity = false, bool allClinics = false}) async {
+    if (allClinics && !activity) throw ArgumentError('Activity endpoint required');
     return _retryPatientRead(token, () async {
       final page = await _searchRpc({
         'p_patient_id': id,
-        'p_clinic_id': clinic,
+        'p_clinic_id': allClinics ? null : clinic,
         'p_after_txid': cursor?['change_id'],
         'p_after_id': cursor?['item_key'],
-      }, token, endpoint: 'clinic_history_page');
+      }, token, endpoint: activity ? 'clinic_activity_page' : 'clinic_history_page');
       if (page is! List || page.length > 21) {
         throw const FormatException('Invalid history page');
       }
       final keys = <String>{};
+      Map? previous = cursor;
       for (final row in page) {
         if (row is! Map || row['item_key'] is! String ||
             (row['item_key'] as String).isEmpty || row['change_id'] is! int ||
             !keys.add(row['item_key']) ||
-            (row['item_key'] == cursor?['item_key'] &&
-                row['change_id'] == cursor?['change_id'])) {
+            (activity && !allClinics && row['source_clinic'] != clinic) ||
+            (previous != null &&
+                ((row['change_id'] as int) > (previous['change_id'] as int) ||
+                (row['change_id'] == previous['change_id'] &&
+                 (row['item_key'] as String).compareTo(previous['item_key'] as String) >= 0)))) {
           throw const FormatException('Invalid history cursor');
         }
+        previous = row;
       }
       return page.cast<Map>();
     });
@@ -684,14 +717,37 @@ class SupabaseTransport
   /// والترقيم تصعد حتى لا يُعلّم المحرّك ملفاً ناقصاً بأنه مكتمل.
   @override
   Future<List<PullRow>> fetchPatientHistory({String? key, String? name}) async {
+    final out = <PullRow>[];
+    await readHistoryBatches(
+      key: key,
+      name: name,
+      accept: (rows) async => out.addAll(rows),
+      current: () => true,
+    );
+    return out;
+  }
+
+  @override
+  Future<bool> readHistoryBatches({
+    String? key,
+    String? name,
+    required Future<void> Function(List<PullRow>) accept,
+    required bool Function() current,
+  }) async {
     if (useV2 && !_missingFns.contains('fetch_patient_history_v2')) {
+      var started = false;
       try {
-        return await _patientHistoryV2(key ?? '', name ?? '');
+        await _patientHistoryV2(key ?? '', name ?? '', (rows) async {
+          started = true;
+          await accept(rows);
+        }, current);
+        return true;
       } on TransportException catch (e) {
-        if (!isMissingRpcFunction(e)) rethrow;
+        if (started || !isMissingRpcFunction(e)) rethrow;
         _missingFns.add('fetch_patient_history_v2');
       }
     }
+    if (!current()) throw StateError('Expired history read');
     final data = await _rpc('fetch_patient_history', {
       'p_key': key ?? '',
       'p_name': name ?? '',
@@ -702,7 +758,9 @@ class SupabaseTransport
     if (data is! List || data.any((row) => row is! Map)) {
       throw TransportException('history: malformed rows');
     }
-    return _toPullRows(data);
+    if (!current()) throw StateError('Expired history read');
+    await accept(_toPullRows(data));
+    return data.length < 2000;
   }
 
   /// أقصى صفحاتٍ لملفّ مريضٍ واحد (200 × 1000). تجاوزُه ⇒ فشلٌ (لا اقتطاعٌ صامت).
@@ -723,11 +781,18 @@ class SupabaseTransport
     }
   }
 
-  Future<List<PullRow>> _patientHistoryV2(String key, String name) async {
-    final out = <PullRow>[];
+  Future<void> _patientHistoryV2(
+    String key, String name,
+    Future<void> Function(List<PullRow>) accept,
+    bool Function() current,
+  ) async {
+    // Keep one page pending until the next response validates. A bad second
+    // page cannot commit the first; longer failures never set freshness.
+    List<PullRow>? pending;
     final seenCursors = <String>{};
     Map? cursor;
     for (var i = 0; i < _historyMaxPages; i++) {
+      if (!current()) throw StateError('Expired history read');
       final data = await _historyPage({
         'p_key': key,
         'p_name': name,
@@ -743,11 +808,17 @@ class SupabaseTransport
         throw TransportException('history v2: malformed page');
       }
       final rows = data['rows'] as List;
-      if (rows.any((row) => row is! Map)) {
+      if (rows.length > 1000 || rows.any((row) => row is! Map)) {
         throw TransportException('history v2: malformed rows');
       }
-      out.addAll(_toPullRows(rows));
-      if (data['has_more'] == false) return out;
+      if (!current()) throw StateError('Expired history read');
+      final page = _toPullRows(rows);
+      if (data['has_more'] == false) {
+        if (pending != null) await accept(pending);
+        if (!current()) throw StateError('Expired history read');
+        await accept(page);
+        return;
+      }
       final next = data['next'];
       if (next is! Map ||
           next['txid'] is! int ||
@@ -764,6 +835,8 @@ class SupabaseTransport
           (cursor != null && (next['txid'] as int) < (cursor['txid'] as int))) {
         throw TransportException('history v2: cursor did not advance');
       }
+      if (pending != null) await accept(pending);
+      pending = page;
       cursor = next;
     }
     throw TransportException('history v2: page cap exceeded');

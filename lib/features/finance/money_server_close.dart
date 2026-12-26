@@ -281,6 +281,7 @@ final profitCalendarProvider = Provider.autoDispose<DateTime>((ref) {
 
 final profitPeriodProvider = StreamProvider.autoDispose
     .family<ProfitPeriod, String>((ref, period) async* {
+      if (!ref.mounted) return;
       final transport = ref.watch(moneyCloseTransportProvider);
       if (transport == null) return;
       final session = ref.watch(authProvider);
@@ -451,6 +452,7 @@ final profitPeriodProvider = StreamProvider.autoDispose
             saved: saved,
             stale: true,
           );
+          if (!ref.mounted) return;
           final wake = Completer<void>();
           final timer = Timer(const Duration(seconds: 20), wake.complete);
           ref.onDispose(() {
@@ -460,6 +462,7 @@ final profitPeriodProvider = StreamProvider.autoDispose
           await wake.future;
         }
       } on MoneyCloseException catch (e) {
+        if (!ref.mounted) return;
         if (!complete || e.forbidden || e.statusCode == 401) rethrow;
         scheduleRefresh();
         yield (months: prior, pending: 0, saved: saved, stale: true);

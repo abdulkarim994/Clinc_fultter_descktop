@@ -465,6 +465,26 @@ void main() {
       expect(find.byKey(const Key('gate-verify-repair')), findsOneWidget);
     }
 
+    testWidgets('repair continues after a retired network request times out',
+        (tester) async {
+      await mount(tester);
+      probe.response = Completer<Map<String, Object?>>();
+      await tester.tap(find.byKey(const Key('gate-verify-repair')));
+      await tester.pump();
+      expect(oldContext.isStaleEpoch, isTrue);
+      await tester.pump(const Duration(seconds: 11));
+      await tester.pump();
+      expect(getMetaValue(db, cursorKey), isNull);
+      expect(isHotReplayPending(db), isTrue);
+      expect(container.read(syncContextProvider), isNot(same(oldContext)));
+      expect(oldEngine.stopped.isCompleted, isFalse);
+      oldEngine.stopped.complete();
+      probe.response!.complete({'configured': false});
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+    });
+
     testWidgets(
       'repair retires before stop; replaces only after reset and keeps preparation busy',
       (tester) async {

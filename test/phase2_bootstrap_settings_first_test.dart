@@ -197,6 +197,42 @@ void main() {
     syncFlags.resetForTest();
   });
 
+  test('startup with an existing cursor confirms access before normal pull', () async {
+    setMetaValue(db, cursorKey, '43');
+    final engine = SyncEngine(ctx);
+    var readyBeforePull = false;
+    engine.statusListeners.add((status) {
+      if (ctx.startupAccessReady && server.pulls == 0 && settingsReady()) {
+        readyBeforePull = true;
+      }
+    });
+    final cycle = await engine.syncStartup(needsAccess: true);
+    expect(cycle.ok, isTrue);
+    expect(readyBeforePull, isTrue);
+    expect(server.requests.map((r) => r.cursor.phase), [1, 1, 2]);
+    expect(server.pulls, greaterThan(0));
+    await engine.syncNow();
+    expect(server.requests, hasLength(3));
+  });
+
+  test('access recovery reads only settings and staff, preserving resume', () async {
+    setMetaValue(db, cursorKey, '43');
+    setMetaValue(db, pullResumeKey, 'pending');
+    expect(await recoverStartupAccess(ctx), isTrue);
+    expect(settingsReady(), isTrue);
+    expect(server.requests.map((r) => r.cursor.phase), [1, 1, 2]);
+    expect(getMetaValue(db, cursorKey), '43');
+    expect(getMetaValue(db, pullResumeKey), 'pending');
+    expect(getMetaValue(db, windowFloorKey), isNull);
+  });
+
+  test('failed access recovery cannot certify clinical coverage', () async {
+    server.failSettings = true;
+    expect(await recoverStartupAccess(ctx), isFalse);
+    expectNoCompletion();
+    expect(ctx.startupAccessReady, isFalse);
+  });
+
   test(
     'settings merge before blocked multipage patients; completion waits for background',
     () async {
@@ -220,6 +256,7 @@ void main() {
             return result;
           });
       await server.patientEntered.future;
+      expect(ctx.startupAccessReady, isTrue);
       final readyBeforePatients = settingsReady();
       final settingsRequestsBeforePatients = server.requests
           .where((r) => r.cursor.phase == 1)
@@ -273,9 +310,9 @@ void main() {
       expect(server.requests.map((r) => r.cursor.phase), [
         1,
         1,
-        0,
-        0,
         2,
+        0,
+        0,
         3,
         4,
         5,
@@ -375,7 +412,7 @@ void main() {
       expect(settingsReady(), isTrue);
       expect(repos.patients.getById('patient-1'), isNotNull);
       expect(repos.patients.getById('patient-2'), isNull);
-      expect(server.requests.map((r) => r.cursor.phase), [1, 1, 0, 0]);
+      expect(server.requests.map((r) => r.cursor.phase), [1, 1, 2, 0, 0]);
       expect(progress.any((p) => p.coreReady || p.done), isFalse);
       db.execute('DROP TRIGGER reject_row');
       expect(await runWindowBootstrap(ctx, now: _now), 4);

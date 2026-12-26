@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/providers.dart';
@@ -52,41 +53,61 @@ class TreasuryOverview {
   }
 }
 
-final _overview = FutureProvider.autoDispose.family<TreasuryOverview, String>((
-  ref,
-  month,
-) async {
-  final client = ref.watch(moneyCloseTransportProvider)!;
-  final account = ref.watch(authProvider) as SignedIn;
-  ref.watch(financeRevProvider);
-  return TreasuryOverview.parse(
-    await client.treasury(month),
-    account.user.uid,
-    month,
-  );
-}, retry: (_, _) => null);
+final treasuryMonthProvider = FutureProvider.autoDispose
+    .family<TreasuryOverview, String>((ref, month) async {
+      final client = ref.watch(moneyCloseTransportProvider)!;
+      final account = ref.watch(authProvider);
+      final member = ref.watch(membershipProvider);
+      final staff = ref.watch(currentStaffProvider);
+      ref.watch(accountEpochProvider);
+      if (account is! SignedIn ||
+          ref.watch(localDbProvider).getOwnerUid() != account.user.uid ||
+          !member.isOwner ||
+          member.locked ||
+          member.permissionLeaseExpired ||
+          member.membership?.active != true ||
+          (staff != null && !staffIsAdmin(staff))) {
+        throw StateError('Treasury scope unavailable');
+      }
+      ref.watch(financeRevProvider);
+      final result = TreasuryOverview.parse(
+        await client.treasury(month),
+        account.user.uid,
+        month,
+      );
+      // Reuse a verified month for a short return trip. A finance update or
+      // identity change invalidates the provider even during this grace period.
+      if (ref.mounted) {
+        final link = ref.keepAlive();
+        final expiry = Timer(const Duration(seconds: 90), link.close);
+        ref.onDispose(expiry.cancel);
+      }
+      return result;
+    }, retry: (_, _) => null);
 
 /// Only owners may use the account-wide RPC. The detail pane separately
 /// acquires the selected month when opened.
 AsyncValue<TreasuryOverview>? treasuryOverview(WidgetRef ref, String month) {
-  final member=ref.watch(membershipProvider);
-  final staff=ref.watch(currentStaffProvider);
+  final member = ref.watch(membershipProvider);
+  final staff = ref.watch(currentStaffProvider);
   final now = DateTime.now();
   final current = '${now.year}-${now.month.toString().padLeft(2, "0")}';
   if (month.compareTo(current) >= 0 ||
       ref.watch(moneyCloseTransportProvider) == null ||
-      !member.isOwner || member.locked || member.permissionLeaseExpired ||
-      (staff!=null && !staffIsAdmin(staff)) ||
+      !member.isOwner ||
+      member.locked ||
+      member.permissionLeaseExpired ||
+      (staff != null && !staffIsAdmin(staff)) ||
       !ref.watch(syncContextProvider).isOnline()) {
     return null;
   }
-  return ref.watch(_overview(month));
+  return ref.watch(treasuryMonthProvider(month));
 }
 
 Widget treasuryPending(WidgetRef ref, String month, bool failed) => Center(
   child: failed
       ? TextButton.icon(
-          onPressed: () => ref.invalidate(_overview(month)),
+          onPressed: () => ref.invalidate(treasuryMonthProvider(month)),
           icon: const Icon(Icons.refresh),
           label: const Text('تعذر التحقق من الخزينة، إعادة تحميل'),
         )

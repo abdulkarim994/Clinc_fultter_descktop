@@ -37,6 +37,7 @@ PatientSearchSession createAppPatientSearchSession(
   WidgetRef ref, {
   String? Function()? clinicFilter,
   bool Function()? localOnly,
+  bool registeredOnly = false,
   Object? Function()? filterKey,
 }) {
   final widgetContext = ref.context;
@@ -132,6 +133,7 @@ PatientSearchSession createAppPatientSearchSession(
   }
 
   session = PatientSearchSession(
+    registeredOnly: registeredOnly,
     transport: () {
       final scope = readScope();
       if (scope == null || !scope.isValid || !scope.serverEnabled) return null;

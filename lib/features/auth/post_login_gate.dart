@@ -233,7 +233,11 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
     engine.statusListeners.add(progress);
     load.detach = () => engine.statusListeners.remove(progress);
     // الإقلاع ينضم للدورة الجارية؛ زر المزامنة اليدوي يبقى قسرياً كما كان.
-    load.work = engine.syncNow(force: false);
+    load.work = engine.syncStartup(
+      needsAccess: _verifyClinics > 0 &&
+          (ref.read(membershipTransportProvider) != null ||
+           ref.read(membershipProvider).membership != null),
+    );
     unawaited(
       load.work.then((result) {
         final completePull = _isCurrent(attempt) &&
@@ -868,6 +872,7 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
     var shownRows = -1;
     var prevCfg = _configFresh();
     var prevStamp = r.db.cfgStamp;
+    var receivedConfig = prevCfg.isNotEmpty;
     try {
       while (_isCurrent(attempt) && !expired) {
         if (!settled.isCompleted) {
@@ -878,6 +883,7 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
         final freshCfg = _configFresh();
         final freshStamp = r.db.cfgStamp;
         if (freshStamp != prevStamp || !_configDeepEqual(prevCfg, freshCfg)) {
+          receivedConfig |= freshCfg.isNotEmpty;
           prevCfg = freshCfg;
           prevStamp = freshStamp;
           // نبضةٌ للمخبأ فقط عند تغيّر الإعدادات فعلاً.
@@ -909,7 +915,7 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
       // إعدادٍ بحالٍ — حسابُه موجودٌ ومعروفٌ اسمُه وعددُ عياداته.
       setState(() {
         _state = _GateState.verifying;
-        _verifyError = r.db.cfgStamp != prevStamp
+        _verifyError = receivedConfig
             ? 'تعذّر التحقق من اكتمال الإعدادات.'
             : 'تعذّر تحميل إعدادات الحساب. تحقق من الاتصال ثم أعد المحاولة.';
       });
@@ -3221,7 +3227,14 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
       // المهلة لا تلغي الطلب الأصلي؛ التقاعد يسبق انتظار إيقاف المحرك.
       oldContext.invalidate();
       try {
-        await oldEngine.stopEngine().timeout(const Duration(seconds: 10));
+        // The obsolete context was invalidated before stopping. An HTTP
+        // request still draining after the grace period cannot merge its reply.
+        await oldEngine.stopEngine().timeout(
+          const Duration(seconds: 10),
+          onTimeout: () {
+            if (!oldContext.isStaleEpoch) throw StateError('active context');
+          },
+        );
         if (!unchangedAccount()) return;
         resetSyncReadPositions(r.db);
       } finally {
@@ -3350,6 +3363,7 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
                           _verifyError = '';
                           _verifyAttempt = 0;
                         });
+                        ref.read(syncEngineProvider).retryStartup();
                         unawaited(_decide());
                       },
                 icon: const Icon(Icons.refresh_rounded, size: 18),

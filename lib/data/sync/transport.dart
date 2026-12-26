@@ -223,6 +223,24 @@ abstract interface class PagedPatientSearchTransport {
   });
 }
 
+/// Returns true only after a server-confirmed terminal page. A legacy
+/// fallback may reach its row cap without proving history completeness.
+abstract interface class BatchedHistoryTransport {
+  Future<bool> readHistoryBatches({
+    String? key,
+    String? name,
+    required Future<void> Function(List<PullRow>) accept,
+    required bool Function() current,
+  });
+}
+
+abstract interface class RegistryMatchTransport {
+  Future<List<PullRow>> registryMatch(String name, {
+    String? id,
+    required PatientSearchCancellation cancellation,
+  });
+}
+
 abstract interface class ColdPatientReadTransport {
   /// `search_patients_by_name(p_q)` — صفوفُ `patients` المطابقةُ (يحتوي).
   /// فارغةٌ عند الغيابِ أو التعذُّر — لا استثناءَ يصعد.
@@ -443,6 +461,15 @@ class PatientSearchCancellation {
 }
 
 /// Optional capability. Legacy unified transports remain source compatible.
+abstract interface class RegistrySearchTransport implements ClinicPatientSearchTransport {
+  @override
+  Future<PatientSearchResult> searchPatientsV2Cancellable({
+    required String query, PatientSearchCursor? after, int limit = 21,
+    required PatientSearchCancellation cancellation, String? clinic,
+    bool registeredOnly = false,
+  });
+}
+
 abstract interface class ClinicPatientSearchTransport implements CancellablePatientSearchTransport {
   @override
   Future<PatientSearchResult> searchPatientsV2Cancellable({

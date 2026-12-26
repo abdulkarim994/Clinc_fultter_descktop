@@ -31,6 +31,7 @@ class _PickerState extends ConsumerState<EntryPatientPicker> {
     session = createAppPatientSearchSession(
       ref,
       clinicFilter: () => widget.clinic,
+      registeredOnly: true,
     );
     query = TextEditingController(text: widget.initial);
     WidgetsBinding.instance.addPostFrameCallback((_) {

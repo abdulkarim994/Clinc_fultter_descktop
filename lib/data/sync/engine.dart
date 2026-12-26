@@ -27,7 +27,7 @@ import 'push.dart';
 import 'active_bootstrap.dart' show runActiveBootstrap;
 import 'server_search.dart' show ServerSearchPage, fetchServerSearchPage;
 import 'recent_bootstrap.dart' show runRecentBootstrap, runTailBootstrap;
-import 'transport.dart' show ColdPatientReadTransport, PullRow;
+import 'transport.dart' show BatchedHistoryTransport, ColdPatientReadTransport, PullRow, RegistryMatchTransport, PatientSearchCancellation;
 
 const timerMs = 30 * 1000;
 const idlePollMaxMs = 5 * 60 * 1000;
@@ -323,6 +323,7 @@ class SyncEngine {
 
   /// Never rejects: errors are caught and reported as status 'error'.
   Future<CycleResult> _runCycleInner(String reason, int genAtStart) async {
+    ctx.startupAccessReady = false;
     _emitStatus(_buildCounts(phase: 'start', reason: reason));
 
     var pushed = 0;
@@ -363,6 +364,8 @@ class SyncEngine {
           _syncedTotal += fb;
         }
       } catch (_) {/* سحبٌ كاملٌ كما كان */}
+      if (_accessRequested) await _ensureStartupAccess(reason);
+      if (ctx.isStaleEpoch) return _stoppedCycle;
       try {
         final ab = fastDone ? 0 : await runActiveBootstrap(ctx);
         if (ctx.isStaleEpoch) return _stoppedCycle;
@@ -433,6 +436,9 @@ class SyncEngine {
           await tick();
         } catch (_) {/* أفضل جهد */}
       }
+      if (ctx.isStaleEpoch) return _stoppedCycle;
+      // The gate may have joined after this cycle already began pulling.
+      if (_accessRequested) await _ensureStartupAccess(reason);
       if (ctx.isStaleEpoch) return _stoppedCycle;
       setMetaValue(
           ctx.db, lastSyncKey, '${DateTime.now().millisecondsSinceEpoch}');
@@ -641,6 +647,24 @@ class SyncEngine {
     }
   }
 
+  bool _accessRequested = false;
+
+  Future<void> _ensureStartupAccess(String reason) async {
+    _accessRequested = false;
+    if (!ctx.startupAccessReady && !await recoverStartupAccess(ctx)) return;
+    if (ctx.isStaleEpoch) return;
+    ctx.startupAccessReady = true;
+    _emitStatus(_buildCounts(phase: 'bootstrap', reason: reason));
+  }
+
+  // A user retry bypasses backoff, but still joins any in-flight cycle.
+  void retryStartup() => _backoffUntil = 0;
+
+  Future<CycleResult> syncStartup({required bool needsAccess}) {
+    if (needsAccess) _accessRequested = true;
+    return syncNow(force: false);
+  }
+
   /// Force a reconcile now (user-initiated by default: bypasses backoff).
   Future<CycleResult> syncNow({bool force = true}) =>
       runCycle('manual', force: force);
@@ -658,8 +682,16 @@ class SyncEngine {
         !ctx.isOnline() || transport is! ColdPatientReadTransport) {
       return;
     }
-    final matches = await (transport as ColdPatientReadTransport)
-        .searchPatientsByName(name.trim()).timeout(const Duration(seconds: 12));
+    final cancel = PatientSearchCancellation();
+    final List<PullRow> matches;
+    try {
+      matches = await (transport is RegistryMatchTransport
+          ? (transport as RegistryMatchTransport).registryMatch(name, id: id, cancellation: cancel)
+          : (transport as ColdPatientReadTransport).searchPatientsByName(name.trim()))
+          .timeout(const Duration(seconds: 12));
+    } finally {
+      cancel.cancel();
+    }
     if (ctx.isStaleEpoch || !isCurrent()) return;
     final selected = matches.where((r) => r.entity == 'patients' &&
         r.id == id && !r.deleted).toList();
@@ -744,28 +776,33 @@ class SyncEngine {
       if (_coldHistoryFresh(memKey)) {
         return const PatientHistoryOutcome(merged: 0, ok: true, capped: false);
       }
-      {
-        final found = await (t as ColdPatientReadTransport)
-            .fetchPatientHistory(key: key, name: name);
-        if (ctx.isStaleEpoch) return fail;
-        final capped = found.length >= kPatientHistoryRowCap;
-        if (found.isEmpty) {
-          _markColdHistory(memKey);
-          return const PatientHistoryOutcome(
-              merged: 0, ok: true, capped: false);
-        }
-        var merged = 0;
-        try {
-          merged = await mergePageInBatches(ctx, found);
-        } catch (_) {
-          return PatientHistoryOutcome(merged: merged, ok: false, capped: capped);
+      var merged = 0;
+      var capped = false;
+      Future<void> accept(List<PullRow> rows) async {
+        if (ctx.isStaleEpoch) throw StateError('Expired history read');
+        if (rows.isNotEmpty) merged += await mergePageInBatches(ctx, rows);
+      }
+      try {
+        if (t case final BatchedHistoryTransport paged) {
+          capped = !await paged.readHistoryBatches(
+            key: key, name: name, accept: accept,
+            current: () => !ctx.isStaleEpoch,
+          );
+        } else {
+          final rows = await (t as ColdPatientReadTransport)
+              .fetchPatientHistory(key: key, name: name);
+          capped = rows.length >= kPatientHistoryRowCap;
+          await accept(rows);
         }
         if (ctx.isStaleEpoch) return fail;
         if (!capped) _markColdHistory(memKey);
-        if (merged > 0) {
+        return PatientHistoryOutcome(merged: merged, ok: true, capped: capped);
+      } catch (_) {
+        return PatientHistoryOutcome(merged: merged, ok: false, capped: capped);
+      } finally {
+        if (!ctx.isStaleEpoch && merged > 0) {
           _notifyProjection((merged: merged, reason: 'cold-history'));
         }
-        return PatientHistoryOutcome(merged: merged, ok: true, capped: capped);
       }
     } catch (_) {
       return fail;

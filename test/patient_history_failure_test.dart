@@ -60,6 +60,40 @@ void main() {
       );
     }
 
+    test('complete v2 history over the legacy cap stays fresh and merges in pages', () async {
+      var requests = 0;
+      final engine = engineFor((request) async {
+        final start = ++requests * 1000 - 1000;
+        final count = requests == 3 ? 1 : 1000;
+        final end = start + count;
+        if (requests == 3) {
+          expect(db.getById('records', 'v1'), isNotNull);
+          expect(getMetaValue(db, 'cold_hist.p1'), isNull);
+        }
+        return _json({
+          'rows': [
+            for (var i = start + 1; i <= end; i++)
+              {
+                'entity': 'records',
+                'id': 'v$i',
+                'payload': {'name': 'test', 'patient_id': 'p1'},
+                'txid': i,
+                'server_seq': i,
+                '_hlc': '0000000000001-00001-test',
+              },
+          ],
+          'has_more': requests < 3,
+          'next': {'txid': end, 'entity': 'records', 'id': 'v$end'},
+        });
+      });
+      final first = await engine.fetchPatientHistoryOutcome(key: 'p1');
+      expect(first.ok, isTrue);
+      expect(first.capped, isFalse);
+      expect(db.getById('records','v2001'), isNotNull);
+      await engine.fetchPatientHistoryOutcome(key: 'p1');
+      expect(requests, 3);
+    });
+
     test('simultaneous history opens share one retry sequence', () async {
       var calls = 0;
       final engine = engineFor((request) async {

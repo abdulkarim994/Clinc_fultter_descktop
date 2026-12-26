@@ -60,7 +60,11 @@ import '../../data/audit/audit_trail.dart' show recordAudit;
 import '../../data/sync/feature_flags.dart'
     show isColdNameSearchEnabled, syncFlags;
 import '../../data/sync/pull.dart' show mergePage, reconstruct;
-import '../../data/sync/transport.dart' show ColdPatientReadTransport;
+import '../../data/sync/transport.dart'
+    show
+        ColdPatientReadTransport,
+        RegistryMatchTransport,
+        PatientSearchCancellation;
 import '../finance/finance_screen.dart' show financeRevProvider;
 import '../patients/clinic_scope.dart'
     show medicalScopedRead, medicalScopedWrite;
@@ -433,6 +437,7 @@ class AddRecordScreen extends ConsumerStatefulWidget {
 
 class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
   bool _saving = false;
+  PatientSearchCancellation? _checkingRegistry;
 
   bool get _saveDisabled => _saving || ref.watch(initialDataPendingProvider);
 
@@ -673,6 +678,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
 
   @override
   void dispose() {
+    _checkingRegistry?.cancel();
     for (final c in [
       nameCtl,
       fileCodeCtl,
@@ -824,6 +830,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
   bool _lastEditedPhone = false;
 
   void _identityChanged({required bool phone}) {
+    _checkingRegistry?.cancel();
     _lastEditedPhone = phone;
     final linked = selectedPatient.isNotEmpty || selectedPatientId.isNotEmpty;
     if (linked &&
@@ -1279,7 +1286,34 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
         try {
           if (ref.read(onlineProvider)) {
             final tp = ref.read(transportProvider);
-            if (tp case final ColdPatientReadTransport coldTp) {
+            if (tp case final RegistryMatchTransport registry) {
+              final scope = ref.read(syncContextProvider);
+              final token = _checkingRegistry = PatientSearchCancellation();
+              try {
+                final matches = await registry
+                    .registryMatch(nameCtl.text, cancellation: token)
+                    .timeout(const Duration(seconds: 6));
+                if (!mounted ||
+                    token.isCancelled ||
+                    scope.isStaleEpoch ||
+                    epoch != ref.read(accountEpochProvider) ||
+                    identity() != checkedIdentity ||
+                    !identical(repos, ref.read(reposProvider))) {
+                  return;
+                }
+                if (matches.isNotEmpty) mergePage(scope, matches);
+              } catch (_) {
+                if (mounted && !token.isCancelled && !scope.isStaleEpoch) {
+                  _snack(
+                    'تعذّر التحقق من الملف. أعد الحفظ أو اختر الملف من البحث',
+                  );
+                }
+                return;
+              } finally {
+                token.cancel();
+                _checkingRegistry = null;
+              }
+            } else if (tp case final ColdPatientReadTransport coldTp) {
               await consultServerForNewPatient(
                 repos,
                 name: nameCtl.text,
@@ -1430,6 +1464,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
       // م34 — تذكّر آخر معالجة اختارها المستخدم (تفضيل محلي فوري).
       followUp(() => rememberTreatment(ref.read(localDbProvider), service));
       followUp(() => ref.read(patientsRevProvider.notifier).state++);
+      followUp(() => ref.read(financeRevProvider.notifier).state++);
       // نموذج سيُغلق: لا نولّد مرشحاً لنموذج تالٍ سيُرمى فوراً.
       if (keepOpen || widget.onSaved == null) {
         followUp(() {

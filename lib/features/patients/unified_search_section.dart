@@ -187,6 +187,7 @@ class _UnifiedSearchServerSectionState
         MaterialPageRoute(
           builder: (_) => _HistoryPage(
             hit: h,
+            allClinics: session.clinicFilter == null,
             transport: transport,
             current: () => isCurrent() && !contextAtStart.isStaleEpoch,
           ),
@@ -239,8 +240,11 @@ class _UnifiedSearchServerSectionState
       searchCold: (name) async {
         final engine = ref.read(syncEngineProvider);
         if (remote is SupabaseTransport) {
-          final outcome = await engine.fetchPatientHistoryOutcome(key: h.id);
-          if (!outcome.ok) throw StateError('Patient unavailable');
+          await engine.loadSelectedRegistryRow(
+            id: h.id,
+            name: name,
+            isCurrent: isCurrent,
+          );
         } else {
           await engine.searchColdPatientsNow(name);
         }
@@ -383,14 +387,15 @@ class _UnifiedSearchServerSectionState
                 subtitle: Text(
                   [
                     if (!h.registered)
-                      'زيارات سابقة'
+                      'سجل سابق للقراءة فقط'
                     else
                       h.fileCode.trim().isNotEmpty
                           ? 'ملف ${h.fileCode.trim()}'
                           : 'رقم الملف غير متاح',
-                    clinicDisplayName(h.clinicId, clinics).isNotEmpty
-                        ? clinicDisplayName(h.clinicId, clinics)
-                        : 'العيادة غير محددة',
+                    if (h.registered || s.clinicFilter != null)
+                      clinicDisplayName(h.clinicId, clinics).isNotEmpty
+                          ? clinicDisplayName(h.clinicId, clinics)
+                          : 'العيادة غير محددة',
                     if (h.lastActivity.isNotEmpty) 'آخر نشاط ${h.lastActivity}',
                   ].join(' • '),
                   softWrap: true,
@@ -496,10 +501,12 @@ class _UnifiedSearchServerSectionState
 class _HistoryPage extends ConsumerStatefulWidget {
   const _HistoryPage({
     required this.hit,
+    required this.allClinics,
     required this.transport,
     required this.current,
   });
   final PatientSearchHit hit;
+  final bool allClinics;
   final SupabaseTransport transport;
   final bool Function() current;
   @override
@@ -546,6 +553,8 @@ class _HistoryState extends ConsumerState<_HistoryPage> {
         widget.hit.clinicId,
         cursor,
         token,
+        activity: true,
+        allClinics: widget.allClinics,
       );
       if (!valid) return;
       setState(() {
@@ -582,8 +591,10 @@ class _HistoryState extends ConsumerState<_HistoryPage> {
         itemBuilder: (_, i) {
           if (i == 0) {
             return ListTile(
-              title: Text(widget.hit.clinicId),
-              subtitle: const Text('زيارات سابقة • للقراءة فقط'),
+              title: Text(
+                widget.allClinics ? 'جميع العيادات' : widget.hit.clinicId,
+              ),
+              subtitle: const Text('النشاط السابق • للقراءة فقط'),
             );
           }
           if (i <= rows.length) {
@@ -592,7 +603,13 @@ class _HistoryState extends ConsumerState<_HistoryPage> {
               child: ListTile(
                 leading: const Icon(Icons.history),
                 title: Text('${row["description"]}'),
-                subtitle: Text('${row["visit_date"]}'),
+                subtitle: Text(
+                  [
+                    if (widget.allClinics && row['source_clinic'] != null)
+                      row['source_clinic'],
+                    row['visit_date'],
+                  ].join(' • '),
+                ),
               ),
             );
           }
@@ -611,7 +628,7 @@ class _HistoryState extends ConsumerState<_HistoryPage> {
             );
           }
           return rows.isEmpty
-              ? const Center(child: Text('لا توجد زيارات في هذه العيادة'))
+              ? const Center(child: Text('لا يوجد نشاط مرتبط بهذا المعرّف'))
               : const SizedBox.shrink();
         },
       ),

@@ -1,5 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
+import 'package:dental_clinic_flutter/features/finance/finance_screen.dart'
+    show financeRevProvider;
 import 'package:dental_clinic_flutter/features/finance/money_server_close.dart';
 import 'package:dental_clinic_flutter/data/sync/transport.dart'
     show PatientSearchCancellation;
@@ -44,6 +46,188 @@ class _Access extends MembershipController {
 }
 
 void main() {
+  test(
+    'entry search filters the registry before pagination, independent of global history',
+    () async {
+      final calls = <String>[];
+      final transport = SupabaseTransport(
+        baseUrl: 'https://example.invalid',
+        anonKey: 'test',
+        accessToken: () async => 'test',
+        rankedSearch: true,
+        httpClient: MockClient((req) async {
+          calls.add(req.url.pathSegments.last);
+          final body = jsonDecode(req.body);
+          expect(body['p_clinic'], 'A');
+          expect(body['p_limit'], 21);
+          return http.Response('[]', 200);
+        }),
+      );
+      addTearDown(transport.close);
+      for (final editor in [true, false]) {
+        final result = await transport.searchPatientsV2Cancellable(
+          query: 'نور الهدى',
+          clinic: 'A',
+          registeredOnly: editor,
+          cancellation: PatientSearchCancellation(),
+        );
+        expect(result.ok, isTrue);
+      }
+      expect(calls, ['clinic_registry_search', 'clinic_directory_search']);
+    },
+  );
+
+  test('registry match uses exact ID and rejects unexpected rows', () async {
+    var id = 'patient-1';
+    final transport = SupabaseTransport(
+      baseUrl: 'https://example.invalid',
+      anonKey: 'test',
+      accessToken: () async => 'test',
+      httpClient: MockClient((req) async {
+        expect(req.url.pathSegments.last, 'clinic_registry_match');
+        expect(jsonDecode(req.body), {
+          'p_id': 'patient-1',
+          'p_name': 'أحمد علي',
+        });
+        return http.Response.bytes(
+          utf8.encode(
+            jsonEncode([
+              {
+                'entity': 'patients',
+                'id': id,
+                'payload': {'name': 'أحمد علي'},
+              },
+            ]),
+          ),
+          200,
+        );
+      }),
+    );
+    addTearDown(transport.close);
+    Future load() => transport.registryMatch(
+      ' أحمد علي ',
+      id: 'patient-1',
+      cancellation: PatientSearchCancellation(),
+    );
+    expect((await load()).single.id, 'patient-1');
+    id = 'patient-2';
+    await expectLater(load(), throwsFormatException);
+    final cancelled = PatientSearchCancellation()..cancel();
+    await expectLater(
+      transport.registryMatch('أحمد', cancellation: cancelled),
+      throwsA(isA<http.RequestAbortedException>()),
+    );
+  });
+
+  test(
+    'historical activity stays in selected clinic and cursor moves backwards',
+    () async {
+      String? clinic;
+      var txid = 8;
+      final transport = SupabaseTransport(
+        baseUrl: 'https://example.invalid',
+        anonKey: 'test',
+        accessToken: () async => 'test',
+        httpClient: MockClient((req) async {
+          expect(req.url.pathSegments.last, 'clinic_activity_page');
+          expect(jsonDecode(req.body)['p_clinic_id'], clinic);
+          return http.Response(
+            jsonEncode([
+              {'item_key': 'debts:1', 'source_clinic': 'B', 'change_id': txid},
+            ]),
+            200,
+          );
+        }),
+      );
+      addTearDown(transport.close);
+      Future<List<Map>> page([Map? cursor]) => transport.historyPage(
+        'p1',
+        clinic ?? 'A',
+        cursor,
+        PatientSearchCancellation(),
+        activity: true,
+        allClinics: clinic == null,
+      );
+      final first = (await page()).single;
+      expect(first['source_clinic'], 'B');
+      txid = 9;
+      await expectLater(page(first), throwsFormatException);
+      clinic = 'A';
+      await expectLater(page(), throwsFormatException);
+      clinic = 'B';
+      expect(await page(), hasLength(1));
+    },
+  );
+
+  testWidgets(
+    'treasury reuses verified months but refreshes on financial changes and expiry',
+    (t) async {
+      final f = Phase3PatientFixture();
+      addTearDown(f.dispose);
+      var reads = 0;
+      final client = MoneyCloseTransport(
+        baseUrl: 'https://example.invalid',
+        anonKey: 'test',
+        accessToken: () async => 'test',
+        httpClient: MockClient((req) async {
+          reads++;
+          return http.Response(
+            jsonEncode({
+              'actor': owner,
+              'tenant': owner,
+              'version': 1,
+              'allScope': true,
+              'month': '2024-02',
+              'clinicCash': reads,
+              'clinicXfer': 0,
+              'prosCash': 0,
+              'prosXfer': 0,
+              'analCash': 0,
+              'analXfer': 0,
+              'expCash': 0,
+              'expXfer': 0,
+              'clinics': {},
+            }),
+            200,
+          );
+        }),
+      );
+      addTearDown(client.close);
+      final c = ProviderContainer(
+        overrides: [
+          localDbProvider.overrideWithValue(f.db),
+          authProvider.overrideWith(_Owner.new),
+          membershipProvider.overrideWith(_Access.new),
+          moneyCloseTransportProvider.overrideWithValue(client),
+        ],
+      );
+      final provider = treasuryMonthProvider('2024-02');
+      Future<void> visit(int expected) async {
+        final sub = c.listen(provider, (_, _) {});
+        await t.pump();
+        expect(
+          c.read(provider).requireValue.amount('clinicCash'),
+          expected / 100,
+        );
+        expect(reads, expected);
+        sub.close();
+        await t.pump();
+      }
+
+      try {
+        await visit(1);
+        await visit(1);
+        c.read(financeRevProvider.notifier).state++;
+        await visit(2);
+        await t.pump(const Duration(seconds: 91));
+        await t.pump();
+        await visit(3);
+      } finally {
+        c.dispose();
+      }
+    },
+  );
+
   test('push recognizes a revoked membership even with HTTP 200', () async {
     final transport = SupabaseTransport(
       baseUrl: 'https://example.invalid',
@@ -58,7 +242,6 @@ void main() {
       throwsA(isA<MembershipRevokedException>()),
     );
   });
-
 
   test(
     'history retries a temporary outage and rejects repeated cursors',

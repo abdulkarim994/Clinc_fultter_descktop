@@ -18,6 +18,7 @@
 ///   فلا يُعرض شهرٌ قديمٌ كأنه مكتمل (المؤشّرُ الموجب وحده كان يعني «تاريخٌ كامل»).
 library;
 
+import '../cloud/membership_transport.dart' show MembershipRevokedException;
 import 'context.dart';
 import 'db_sync.dart' show getMetaValue, setMetaValue;
 import 'feature_flags.dart' show isFastFirstSyncEnabled;
@@ -179,7 +180,7 @@ Future<int?> runWindowBootstrap(
 
     ctx.startupAccessReady = false;
     report(1);
-    for (final ph in const [1, 0, 2, 3, 4, 5, 7, 8]) {
+    for (final ph in const [1, 2, 0, 3, 4, 5, 7, 8]) {
       await runPhase(ph);
       if (ph == 2) {
         // Settings and staff pages are complete, even if clinical pages lag.
@@ -238,5 +239,49 @@ Future<int?> runWindowBootstrap(
       setMetaValue(ctx.db, fastBootFailKey, '${f + 1}');
     } catch (_) {}
     return null;
+  }
+}
+
+
+/// Recover login prerequisites when the window was skipped (existing cursor,
+/// hot replay) or interrupted. Never certify clinical coverage or move cursors.
+Future<bool> recoverStartupAccess(SyncContext ctx) async {
+  final transport = ctx.transport;
+  if (ctx.isStaleEpoch || !ctx.isOnline() ||
+      transport is! BootstrapWindowTransport) {
+    return false;
+  }
+  final api = transport as BootstrapWindowTransport;
+  final now = DateTime.now();
+  final since = _ymd(DateTime(now.year, now.month));
+  int? water;
+  try {
+    for (final phase in [1, 2]) {
+      var cursor = BootstrapCursor(phase: phase);
+      final seen = <(String?, String?)>{};
+      while (true) {
+        if (ctx.isStaleEpoch || seen.length >= 32 ||
+            !seen.add((cursor.a, cursor.b))) {
+          return false;
+        }
+        final page = await api.bootstrapWindow(
+          since: since, after: cursor, highWater: water, limit: kBootstrapPageSize,
+        ).timeout(const Duration(seconds: 10));
+        if (ctx.isStaleEpoch || page.highWater <= 0) return false;
+        water ??= page.highWater;
+        final entity = phase == 1 ? 'settings' : 'employees';
+        if (page.rows.any((row) => row.entity != entity)) return false;
+        if (page.rows.isNotEmpty) await mergePageInBatches(ctx, page.rows);
+        if (ctx.isStaleEpoch) return false;
+        final next = page.next;
+        if (next == null || next.phase != phase) break;
+        cursor = next;
+      }
+    }
+    return true;
+  } on MembershipRevokedException {
+    rethrow;
+  } catch (_) {
+    return false;
   }
 }

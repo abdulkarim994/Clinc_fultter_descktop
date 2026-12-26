@@ -38,6 +38,7 @@ import '../sync/transport.dart'
         PatientSearchRow,
         PatientSearchCancellation,
         ClinicPatientSearchTransport,
+        RegistrySearchTransport,
         CancellablePatientSearchTransport,
         UnifiedPatientSearchTransport;
 
@@ -116,6 +117,7 @@ class PatientSearchSession extends ChangeNotifier {
     String? Function()? clinicFilter,
     this.debounce = const Duration(milliseconds: 300),
     this.pageSize = 20,
+    this.registeredOnly = false,
     this.onCancelInFlight,
   }) : _transport = transport,
        _isOnline = isOnline,
@@ -133,6 +135,7 @@ class PatientSearchSession extends ChangeNotifier {
   final bool Function() _isOnline;
   final bool Function() _serverEnabled;
   final String? Function() _clinicFilter;
+  final bool registeredOnly;
   final LocalPatientSearch? localSearch;
   final LocalPatientSearchPage? localPageSearch;
 
@@ -441,7 +444,11 @@ class PatientSearchSession extends ChangeNotifier {
         return;
       }
       _request = signal;
-      result = await (transport is ClinicPatientSearchTransport
+      result = await (registeredOnly && transport is RegistrySearchTransport
+          ? (transport as RegistrySearchTransport).searchPatientsV2Cancellable(
+              query: _query, after: source.cursor, limit: pageSize + 1,
+              cancellation: signal, clinic: clinicFilter, registeredOnly: true)
+          : transport is ClinicPatientSearchTransport
           ? (transport as ClinicPatientSearchTransport).searchPatientsV2Cancellable(
               query:_query,after:source.cursor,limit:pageSize+1,
               cancellation:signal,clinic:clinicFilter)
