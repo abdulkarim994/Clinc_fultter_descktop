@@ -330,10 +330,7 @@ Future<void> openAddRecordSheet(
   if (!gateStaff(context, editEntry == null ? 'records.add' : 'records.edit')) {
     return Future.value();
   }
-  // نسخة الكمبيوتر: بدل الدرج الجانبي الضيق، يُضبط لوح «زيارة جديدة»
-  // المرسى في DesktopShell (يدفع مساحة العمل للأعلى بتخطيطٍ أفقي متعدد
-  // الأعمدة) — لا حوارٌ ولا overlay. النموذج نفسه بكل حقوله ومنطقه حرفياً؛
-  // الإغلاق يعيد المزود إلى null. للهاتف غلافه الثابت أدناه.
+  // يستضيف سطح المكتب النموذج في مساحة العمل ويُبقي الشريط الجانبي متاحاً.
   if (isDesktopUi(context)) {
     ProviderScope.containerOf(
       context,
@@ -436,6 +433,8 @@ class AddRecordScreen extends ConsumerStatefulWidget {
 }
 
 class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
+  int _savedInSession = 0;
+  final _entryScroll = ScrollController();
   bool _saving = false;
   PatientSearchCancellation? _checkingRegistry;
 
@@ -470,8 +469,12 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
     // مسودة «زيارة جديدة» من قائمة مرضى العيادة — توأم query
     // {patient, clinic}: اسم مربوط + هاتف + عيادة مسبقة.
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
       final draft = ref.read(addVisitDraftProvider);
-      if (draft == null || !mounted) return;
+      if (widget.horizontal && widget.editEntry == null && draft == null) {
+        nameFocus.requestFocus();
+      }
+      if (draft == null) return;
       ref.read(addVisitDraftProvider.notifier).state = null;
       setState(() {
         nameCtl.text = '${draft['name'] ?? ''}';
@@ -485,6 +488,13 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
         _captureVisitSelection(originalId: '${draft['patient_id'] ?? ''}');
         _refreshFileCode(deep: true);
       });
+      if (widget.horizontal && widget.editEntry == null) {
+        if (!_isDoc && selectedPatientId.isNotEmpty) {
+          _desktopAmountFocus.requestFocus();
+        } else {
+          nameFocus.requestFocus();
+        }
+      }
     });
   }
 
@@ -618,6 +628,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
 
   /// م341 — تركيزُ الاسم بعد «حفظ وإضافة أخرى»، وعلمُ تطبيق التثبيت مرّةً.
   final nameFocus = FocusNode();
+  final _desktopAmountFocus = FocusNode();
   bool _pinsApplied = false;
   String service = '';
   String payment = '';
@@ -693,7 +704,9 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
     ]) {
       c.dispose();
     }
+    _entryScroll.dispose();
     nameFocus.dispose();
+    _desktopAmountFocus.dispose();
     super.dispose();
   }
 
@@ -902,6 +915,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
       _selectionError = null;
       _refreshFileCode();
     });
+    if (widget.horizontal && !_isDoc) _desktopAmountFocus.requestFocus();
     _snack('تم الربط بسجل المريض: ${hit.name}');
   }
 
@@ -1469,6 +1483,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
       if (keepOpen || widget.onSaved == null) {
         followUp(() {
           setState(() {
+            if (widget.horizontal && keepOpen) _savedInSession++;
             nameCtl.clear();
             phoneCtl.clear();
             phone2Ctl.clear();
@@ -1501,6 +1516,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
           });
           _codeCandidate = ''; // يُعاد حسابُه بعد أن استُهلك رقمُ هذه الزيارة
           _refreshFileCode(deep: true); // مرشَّحُ المريض القادم
+          if (_entryScroll.hasClients) _entryScroll.jumpTo(0);
           nameFocus.requestFocus();
         });
       }
@@ -2693,19 +2709,8 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
     );
   }
 
-  /// ══════════════════════════════════════════════════════════════════════
-  ///  التخطيط الأفقي متعدد الأعمدة — لوح الكمبيوتر المرسى فقط
-  /// ══════════════════════════════════════════════════════════════════════
-  ///
-  ///  يوزّع مجموعات الحقول على أعمدةٍ عبر Row من Expanded يستغل عرض اللوح:
-  ///   ① هوية المريض: [اليوم][التاريخ/العيادة] · [الهاتف/الاسم] · الاقتراحات
-  ///   ② المعالجة والقيمة: [المعالجة/القيمة] · [الأسنان/الطبية] · التركيبات
-  ///   ③ الدفع والخيارات: [الدفع/دين/موعد] · الدين · الملاحظات
-  ///   ④ أزرار: الحفظ الذهبي + الحاسبة
-  ///
-  ///  كل حقلٍ بمفتاحه الحرفي وكل سلوكه (نفس callbacks الوضع العمودي بلا
-  ///  تغيير) — الفرق التوزيع فقط. غلاف SingleChildScrollView رأسي احتياطي
-  ///  يحمي عند الارتفاعات الصغيرة.
+  /// نموذج المكتب. يبقى شريط الحفظ ثابتاً وتُرصّ الأقسام تحت بعضها
+  /// عندما لا تتسع النافذة لعمود مستقل للدفع.
   Widget _horizontalBody({
     required BuildContext context,
     required List<String> clinics,
@@ -2804,59 +2809,55 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
         color: GlassColors.of(context).mut,
       ),
     );
-    Widget identityBox(String label, Widget child) => Focus(
-      canRequestFocus: false,
-      skipTraversal: true,
-      includeSemantics: false,
-      child: Builder(
-        builder: (fieldContext) {
-          final focused = Focus.of(fieldContext).hasFocus;
-          return SizedBox(
-            height: 44,
-            child: Stack(
-              clipBehavior: Clip.none,
-              children: [
-                Positioned.fill(
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: GlassColors.of(context).surface,
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(
-                        color: focused
-                            ? GlassColors.of(context).brandText
-                            : GlassColors.of(context).line,
-                        width: focused ? 1.5 : .85,
-                      ),
-                    ),
-                    child: child,
-                  ),
+    InputDecoration flatField(String hint) => hdec(hint).copyWith(
+      isDense: false,
+      constraints: const BoxConstraints.tightFor(height: 44),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+    );
+    final palette = GlassColors.of(context);
+    Widget field(String title, Widget input) => Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          title,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            fontSize: 12.5,
+            height: 1.35,
+            fontWeight: FontWeight.w700,
+            color: palette.mut,
+          ),
+        ),
+        const SizedBox(height: 5),
+        SizedBox(height: 44, child: input),
+      ],
+    );
+    Widget identityBox(String title, Widget child) => field(
+      title,
+      Focus(
+        canRequestFocus: false,
+        skipTraversal: true,
+        includeSemantics: false,
+        child: Builder(
+          builder: (fieldContext) {
+            final focused = Focus.of(fieldContext).hasFocus;
+            return DecoratedBox(
+              decoration: BoxDecoration(
+                color: palette.surface,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(
+                  color: focused ? palette.brandText : palette.line,
+                  width: focused ? 1.5 : 1,
                 ),
-                PositionedDirectional(
-                  start: 12,
-                  top: -8,
-                  child: ColoredBox(
-                    color: GlassColors.of(context).surface,
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 4),
-                      child: Text(
-                        label,
-                        style: TextStyle(
-                          height: 1.2,
-                          fontSize: 12,
-                          fontWeight: FontWeight.w800,
-                          color: GlassColors.of(context).brandText,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          );
-        },
+              ),
+              child: child,
+            );
+          },
+        ),
       ),
     );
-
     Widget choiceField(
       Key key,
       String title,
@@ -2885,6 +2886,8 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
               ? identityDecoration(
                   title,
                 ).copyWith(contentPadding: EdgeInsets.zero)
+              : title == 'المعالجة' || title == 'طريقة الدفع'
+              ? flatField('')
               : ddec(title),
           child: Row(
             children: [
@@ -2934,7 +2937,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
           firstDate: DateTime(2020),
           lastDate: DateTime(2035),
         );
-        if (picked != null) {
+        if (picked != null && mounted) {
           setState(
             () => date =
                 '${picked.year.toString().padLeft(4, '0')}-'
@@ -2969,8 +2972,8 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
             minHeight: 32,
           ),
         ),
-        child: Center(
-          heightFactor: 1,
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
           child: Text(
             _enDate(date),
             textDirection: TextDirection.ltr,
@@ -3067,7 +3070,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
             style: const TextStyle(height: 1.2, fontSize: 14),
             keyboardType: TextInputType.phone,
             textDirection: TextDirection.ltr,
-            decoration: ddec('رقم ثانٍ', hint: 'اختياري'),
+            decoration: flatField('اختياري'),
           ),
         ),
         IconButton(
@@ -3130,7 +3133,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
         // حقول ddec حرفياً — كان LockedField يقصّ نصَّه ويكسر الشبكة.
         ? InputDecorator(
             key: const Key('rec-amount-locked'),
-            decoration: ddec('القيمة'),
+            decoration: flatField(''),
             child: const Text(
               'دون قيمة',
               textAlign: TextAlign.center,
@@ -3141,12 +3144,12 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
             textAlign: TextAlign.center,
             textAlignVertical: TextAlignVertical.center,
             key: const Key('rec-amount'),
-
+            focusNode: _desktopAmountFocus,
             textInputAction: TextInputAction.next,
             controller: amountCtl,
             style: const TextStyle(height: 1.2, fontSize: 14),
             keyboardType: TextInputType.number,
-            decoration: ddec('القيمة ($cur)', hint: '0').copyWith(
+            decoration: flatField('0').copyWith(
               prefixIcon: const SizedBox.shrink(),
               prefixIconConstraints: const BoxConstraints.tightFor(width: 40),
               suffixIcon: IconButton(
@@ -3326,14 +3329,12 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
       onTap: _openMedicalInfo,
     );
 
-    // م146 — الدفع شريط أزرارٍ مقسّم واحد (كاش | تحويل | دين) بدل قائمةٍ
-    // منسدلة + مفتاح دينٍ منفصل: أوضاعٌ متنافية تُطبَّق فوراً (النمط
-    // المكتبي القياسي للاختيار الفوري من 2-5 خيارات). يربط نفس الحالة
-    // القديمة حرفياً: payment + isDebt — لا تغيير في نموذج البيانات.
-    final segPays = [
-      for (final p in payments)
-        if (p != 'دين') p,
-    ];
+    // يظل الدين مستقلاً عن طريقة سداد الدفعة الأولى.
+    final segPays = payments
+        .where((p) => p.trim().isNotEmpty && p != 'دين')
+        .toSet()
+        .toList();
+    if (segPays.isEmpty) segPays.add('كاش');
     final paySelected = segPays.contains(payment) ? payment : segPays.first;
     final segStyle = SegmentedButton.styleFrom(
       visualDensity: VisualDensity.compact,
@@ -3345,40 +3346,43 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
       side: BorderSide(color: GlassColors.of(context).line),
       // لا textStyle هنا: يرث خط العلامة من الثيم (تحديده يدوياً كان
       // يطمس عائلة الخط فتُرسم التسميات بخطٍ غريب).
-      padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 5),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
     );
     // م146/هـ (ملاحظة المالك): «كاش/تحويل تُختار مرةً واحدة» — الشريط
     // المقسّم يحمل طريقة الدفع وحدها وتبقى محددةً دائماً، و«دين» زرُّ
     // تبديلٍ مستقل بجانبه (بهوية الدين الذهبية) لا يزاحمها ولا يكررها:
     // تفعيله يفتح حقل الدفعة الأولى فقط، ومسمّى الحقل يُظهر الطريقة
     // المختارة تلقائياً — لا مصدرين لحقيقةٍ واحدة.
-    final debtToggle = SegmentedButton<String>(
+    final debtToggle = InkWell(
       key: const Key('rec-debt-toggle'),
-      style: SegmentedButton.styleFrom(
-        visualDensity: VisualDensity.compact,
-        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-        backgroundColor: GlassColors.of(context).surface2,
-        foregroundColor: GlassColors.of(context).goldDark,
-        selectedBackgroundColor: (GlassColors.active(context)
-            ? GlassColors.of(context).brand600
-            : GlassColors.of(context).goldDark),
-        selectedForegroundColor: Colors.white,
-        side: BorderSide(
-          color: GlassColors.of(context).gold.withValues(alpha: .45),
-        ),
-        padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 5),
+      borderRadius: BorderRadius.circular(10),
+      onTap: () => setState(() => isDebt = !isDebt),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              'تسجيل دين',
+              style: TextStyle(
+                fontWeight: FontWeight.w700,
+                color: palette.ink,
+                fontSize: 14,
+              ),
+            ),
+          ),
+          Switch.adaptive(
+            materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            value: isDebt,
+            activeTrackColor: palette.brand600,
+            onChanged: (v) => setState(() => isDebt = v),
+          ),
+        ],
       ),
-      showSelectedIcon: false,
-      emptySelectionAllowed: true,
-      segments: const [ButtonSegment(value: 'دين', label: Text('دين'))],
-      selected: {if (isDebt) 'دين'},
-      onSelectionChanged: (s) => setState(() => isDebt = s.contains('دين')),
     );
 
     final analysisOn = widget.editEntry == null && triAnalysesEnabled(config);
     Widget summaryLine(String label, String value, {bool strong = false}) =>
         Padding(
-          padding: const EdgeInsets.symmetric(vertical: 1),
+          padding: const EdgeInsets.symmetric(vertical: 6),
           child: Row(
             children: [
               Expanded(
@@ -3403,110 +3407,160 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
             ],
           ),
         );
+    Widget sectionTitle(IconData icon, String title) => Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(icon, size: 19, color: palette.brandText),
+        const SizedBox(width: 8),
+        Flexible(
+          child: Text(
+            title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 16,
+              height: 1.4,
+              fontWeight: FontWeight.w900,
+              color: palette.brandText,
+            ),
+          ),
+        ),
+      ],
+    );
     final paymentPanel = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
-        Text(
-          'الدفع والملخص',
-          style: TextStyle(
-            height: 1.2,
-            fontSize: 15,
-            fontWeight: FontWeight.w800,
-            color: GlassColors.of(context).brandText,
-          ),
-        ),
-        SizedBox(height: compactHeight ? 8 : 10),
-        if (_isDoc)
-          Container(
-            key: const Key('rec-pay-seg-locked'),
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: GlassColors.of(context).surface2,
-              borderRadius: BorderRadius.circular(8),
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            sectionTitle(
+              Icons.account_balance_wallet_outlined,
+              'الدفع والملخص',
             ),
-            child: const Text(
-              'زيارة توثيقية — دون قيمة أو دفعة',
-              style: TextStyle(height: 1.2, fontSize: 13),
-            ),
-          )
-        else ...[
-          SegmentedButton<String>(
-            key: const Key('rec-payment-seg'),
-            style: segStyle,
-            showSelectedIcon: false,
-            segments: [
-              for (final p in segPays) ButtonSegment(value: p, label: Text(p)),
-            ],
-            selected: {paySelected},
-            onSelectionChanged: (v) => setState(() => payment = v.first),
-          ),
-          const SizedBox(height: 6),
-          Row(
-            children: [
-              debtToggle,
-              if (analysisOn) ...[
-                const SizedBox(width: 6),
-                Flexible(child: _analToggle(config)),
-              ],
-            ],
-          ),
-          if (isDebt) ...[
-            const SizedBox(height: 8),
-            TextField(
-              textAlign: TextAlign.center,
-              textAlignVertical: TextAlignVertical.center,
-              key: const Key('rec-firstpay'),
-              controller: firstPayCtl,
-              style: const TextStyle(height: 1.2, fontSize: 14),
-              keyboardType: TextInputType.number,
-              decoration: ddec('الدفعة الأولى ($payment)', hint: '0'),
-              onChanged: (_) => setState(() {}),
-            ),
-          ],
-        ],
-        if (analysisOn && hasAnalysis) ...[
-          const SizedBox(height: 8),
-          Row(
-            children: [
-              const Expanded(
-                child: Text(
-                  'دفع التحليل',
-                  style: TextStyle(height: 1.2, fontSize: 12.5),
+            const SizedBox(height: 18),
+            if (_isDoc)
+              Container(
+                key: const Key('rec-pay-seg-locked'),
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: GlassColors.of(context).surface2,
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: const Text(
+                  'زيارة توثيقية — دون قيمة أو دفعة',
+                  style: TextStyle(height: 1.2, fontSize: 13),
+                ),
+              )
+            else ...[
+              Text(
+                'طريقة الدفع',
+                style: TextStyle(
+                  color: palette.mut,
+                  fontWeight: FontWeight.w700,
+                  fontSize: 12.5,
                 ),
               ),
-              SegmentedButton<String>(
-                key: const Key('rec-analysis-pay'),
-                style: segStyle,
-                showSelectedIcon: false,
-                segments: const [
-                  ButtonSegment(value: 'كاش', label: Text('كاش')),
-                  ButtonSegment(value: 'تحويل', label: Text('تحويل')),
+              const SizedBox(height: 7),
+              if (segPays.length <= 3 && segPays.every((p) => p.length <= 9))
+                SegmentedButton<String>(
+                  key: const Key('rec-payment-seg'),
+                  style: segStyle,
+                  showSelectedIcon: false,
+                  expandedInsets: EdgeInsets.zero,
+                  segments: [
+                    for (final p in segPays)
+                      ButtonSegment(
+                        value: p,
+                        label: Text(
+                          p,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                  ],
+                  selected: {paySelected},
+                  onSelectionChanged: (v) => setState(() => payment = v.first),
+                )
+              else
+                choiceField(
+                  const Key('rec-payment-seg'),
+                  'طريقة الدفع',
+                  paySelected,
+                  segPays,
+                  (v) => setState(() => payment = v),
+                ),
+              const SizedBox(height: 12),
+              debtToggle,
+              if (analysisOn) _analToggle(config),
+              if (isDebt) ...[
+                const SizedBox(height: 8),
+                field(
+                  'الدفعة الأولى ($payment)',
+                  TextField(
+                    textAlign: TextAlign.center,
+                    textAlignVertical: TextAlignVertical.center,
+                    key: const Key('rec-firstpay'),
+                    controller: firstPayCtl,
+                    style: const TextStyle(height: 1.2, fontSize: 14),
+                    keyboardType: TextInputType.number,
+                    decoration: flatField('0'),
+                    onChanged: (_) => setState(() {}),
+                  ),
+                ),
+              ],
+            ],
+            if (analysisOn && hasAnalysis) ...[
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  const Expanded(
+                    child: Text(
+                      'دفع التحليل',
+                      style: TextStyle(height: 1.2, fontSize: 12.5),
+                    ),
+                  ),
+                  SegmentedButton<String>(
+                    key: const Key('rec-analysis-pay'),
+                    style: segStyle,
+                    showSelectedIcon: false,
+                    segments: const [
+                      ButtonSegment(value: 'كاش', label: Text('كاش')),
+                      ButtonSegment(value: 'تحويل', label: Text('تحويل')),
+                    ],
+                    selected: {analysisPay},
+                    onSelectionChanged: (v) =>
+                        setState(() => analysisPay = v.first),
+                  ),
                 ],
-                selected: {analysisPay},
-                onSelectionChanged: (v) =>
-                    setState(() => analysisPay = v.first),
+              ),
+              summaryLine(
+                'التحليل · مستقل عن الزيارة',
+                '${n(triAnalysesPrice(config))} $cur',
+              ),
+            ],
+          ],
+        ),
+        if (!_isDoc)
+          Column(
+            children: [
+              Divider(height: compactHeight ? 20 : 26),
+              summaryLine(
+                'قيمة المعالجة',
+                '${n(jsNumOr0(amountCtl.text))} $cur',
+              ),
+              summaryLine(
+                'المدفوع للزيارة',
+                '${n(isDebt ? jsNumOr0(firstPayCtl.text) : jsNumOr0(amountCtl.text))} $cur',
+              ),
+              summaryLine(
+                'المتبقي للزيارة',
+                '${n(isDebt ? (jsNumOr0(amountCtl.text) - jsNumOr0(firstPayCtl.text)).clamp(0, double.infinity) : 0)} $cur',
+                strong: true,
               ),
             ],
           ),
-          summaryLine(
-            'التحليل · مستقل عن الزيارة',
-            '${n(triAnalysesPrice(config))} $cur',
-          ),
-        ],
-        if (!_isDoc) ...[
-          Divider(height: compactHeight ? 12 : 16),
-          summaryLine('قيمة المعالجة', '${n(jsNumOr0(amountCtl.text))} $cur'),
-          summaryLine(
-            'المدفوع للزيارة',
-            '${n(isDebt ? jsNumOr0(firstPayCtl.text) : jsNumOr0(amountCtl.text))} $cur',
-          ),
-          summaryLine(
-            'المتبقي للزيارة',
-            '${n(isDebt ? (jsNumOr0(amountCtl.text) - jsNumOr0(firstPayCtl.text)).clamp(0, double.infinity) : 0)} $cur',
-            strong: true,
-          ),
-        ],
       ],
     );
 
@@ -3646,9 +3700,9 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
       controller: notesCtl,
       style: const TextStyle(height: 1.2, fontSize: 14),
 
-      maxLines: 2,
       minLines: 1,
-      decoration: ddec('معلومات مختصرة', hint: 'اختياري'),
+      maxLines: 2,
+      decoration: flatField('اختياري'),
     );
 
     // م167 — زر الحفظ بنفس ارتفاع الحقول وزواياها (نظام واحد).
@@ -3677,203 +3731,243 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
       ),
     );
 
+    final editing = widget.editEntry != null;
+    final fileCode = identityBox(
+      'رقم الملف',
+      FileCodeBox(
+        controller: fileCodeCtl,
+        fieldKey: const Key('rec-file-code'),
+        compact: true,
+        decoration: identityDecoration('رقم الملف'),
+        textStyle: const TextStyle(
+          height: 1.2,
+          fontSize: 14,
+          fontWeight: FontWeight.w800,
+        ),
+        onChanged: (_) => fileCodeEdited = true,
+      ),
+    );
+
+    const gap = SizedBox(width: 12);
+    Widget clinicalForm(bool narrow) => Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: sectionTitle(
+                Icons.person_outline_rounded,
+                'بيانات المريض',
+              ),
+            ),
+            if (!editing) ...[
+              if (!narrow)
+                Text('F2', style: TextStyle(color: palette.mut2, fontSize: 11)),
+              _patientLookupButton(),
+            ],
+          ],
+        ),
+        const SizedBox(height: 9),
+        Row(
+          children: [
+            Expanded(flex: 6, child: identityBox('اسم المريض', nameField)),
+            gap,
+            Expanded(flex: 4, child: identityBox('رقم الهاتف', phoneField)),
+          ],
+        ),
+        if (showPhone2) ...[
+          const SizedBox(height: 10),
+          field('رقم ثانٍ', phone2Row),
+        ],
+        const SizedBox(height: 12),
+        Row(
+          children: [
+            Expanded(flex: 9, child: identityBox('العيادة', clinicField)),
+            gap,
+            Expanded(flex: 9, child: identityBox('التاريخ', dateField)),
+            if (!editing && !narrow) ...[
+              gap,
+              Expanded(flex: 6, child: fileCode),
+            ],
+          ],
+        ),
+        if (!editing && narrow) ...[const SizedBox(height: 10), fileCode],
+        Divider(height: 29, color: palette.line),
+        Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          runSpacing: 6,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            sectionTitle(Icons.medical_services_outlined, 'المعالجة'),
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                medicalChip,
+                const SizedBox(width: 8),
+                Tooltip(message: 'تحديد الأسنان', child: teethIconBtn),
+              ],
+            ),
+          ],
+        ),
+        const SizedBox(height: 9),
+        Row(
+          children: [
+            Expanded(flex: 6, child: field('نوع المعالجة', serviceField)),
+            gap,
+            Expanded(flex: 4, child: field('القيمة ($cur)', amountField)),
+          ],
+        ),
+        if (pros) ...[const SizedBox(height: 16), prosSection],
+        if (_isDoc) ...[
+          const SizedBox(height: 8),
+          const Text('مراجعة لتوثيق الزيارة فقط'),
+        ],
+        const SizedBox(height: 12),
+        field('معلومات مختصرة', notesField),
+      ],
+    );
+
+    final billing = Container(
+      key: const Key('entry-billing'),
+      constraints: BoxConstraints(minHeight: _isDoc ? 0 : 404),
+      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
+      decoration: BoxDecoration(
+        color: Color.alphaBlend(
+          palette.brand600.withValues(alpha: .055),
+          palette.surface,
+        ),
+        border: Border.all(color: palette.brand600.withValues(alpha: .16)),
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: paymentPanel,
+    );
     return CallbackShortcuts(
       bindings: <ShortcutActivator, VoidCallback>{
-        const SingleActivator(LogicalKeyboardKey.enter, control: true): () =>
-            _save(),
-        const SingleActivator(
+        if (!editing)
+          const SingleActivator(LogicalKeyboardKey.f2): _chooseExistingPatient,
+        for (final key in [
           LogicalKeyboardKey.enter,
-          control: true,
-          shift: true,
-        ): () =>
-            _save(keepOpen: true),
-        const SingleActivator(
           LogicalKeyboardKey.numpadEnter,
-          control: true,
-        ): () =>
-            _save(),
+        ]) ...{
+          SingleActivator(key, control: true): () => _save(),
+          if (!editing)
+            SingleActivator(key, control: true, shift: true): () =>
+                _save(keepOpen: true),
+        },
       },
-      child: Column(
-        key: const Key('desktop-visit-form'),
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  'بيانات المريض',
-                  style: TextStyle(
-                    fontSize: 15,
-                    fontWeight: FontWeight.w800,
-                    color: GlassColors.of(context).brandText,
+      child: LayoutBuilder(
+        builder: (context, bounds) {
+          final stacked = bounds.maxWidth < 740;
+          final narrow = bounds.maxWidth < 580;
+          final content = Padding(
+            padding: EdgeInsets.fromLTRB(
+              narrow ? 12 : 22,
+              16,
+              narrow ? 12 : 22,
+              16,
+            ),
+            child: stacked
+                ? Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      clinicalForm(narrow),
+                      const SizedBox(height: 18),
+                      billing,
+                    ],
+                  )
+                : Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(flex: 65, child: clinicalForm(false)),
+                      const SizedBox(width: 24),
+                      Expanded(flex: 35, child: billing),
+                    ],
                   ),
-                ),
-              ),
-              if (widget.editEntry == null) _patientLookupButton(),
-            ],
-          ),
-          const SizedBox(height: 14),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
+          );
+          return Column(
+            key: const Key('desktop-visit-form'),
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
             children: [
-              Expanded(flex: 5, child: identityBox('اسم المريض', nameField)),
-              const SizedBox(width: 10),
-              Expanded(flex: 4, child: identityBox('العيادة', clinicField)),
-              const SizedBox(width: 10),
-              Expanded(flex: 4, child: identityBox('رقم الهاتف', phoneField)),
-              const SizedBox(width: 10),
-              SizedBox(width: 172, child: identityBox('التاريخ', dateField)),
-              if (widget.editEntry == null) ...[
-                const SizedBox(width: 10),
-                SizedBox(
-                  width: 118,
-                  child: identityBox(
-                    'رقم الملف',
-                    FileCodeBox(
-                      controller: fileCodeCtl,
-                      fieldKey: const Key('rec-file-code'),
-                      compact: true,
-                      decoration: identityDecoration('رقم الملف'),
-                      textStyle: const TextStyle(
-                        height: 1.2,
-                        fontSize: 14,
-                        fontWeight: FontWeight.w800,
-                      ),
-                      onChanged: (_) => fileCodeEdited = true,
+              if (!bounds.hasBoundedHeight)
+                content
+              else
+                Expanded(
+                  child: Scrollbar(
+                    controller: _entryScroll,
+                    child: SingleChildScrollView(
+                      controller: _entryScroll,
+                      child: content,
                     ),
                   ),
                 ),
-              ],
-            ],
-          ),
-
-          Divider(height: compactHeight ? 12 : 16),
-          Flexible(
-            child: SingleChildScrollView(
-              primary: false,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 18,
+                  vertical: 12,
+                ),
+                decoration: BoxDecoration(
+                  color: palette.surface,
+                  border: Border(top: BorderSide(color: palette.line)),
+                ),
+                child: Row(
+                  children: [
+                    if (!narrow)
                       Expanded(
-                        flex: 7,
+                        flex: 5,
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Row(
-                              children: [
-                                Expanded(
-                                  child: Text(
-                                    'المعالجة',
-                                    style: TextStyle(
-                                      height: 1.2,
-                                      fontSize: 15,
-                                      fontWeight: FontWeight.w800,
-                                      color: GlassColors.of(context).brandText,
-                                    ),
-                                  ),
+                            if (_savedInSession > 0)
+                              Text(
+                                'تم الحفظ في هذه الجلسة  •  $_savedInSession',
+                                key: const Key('entry-saved-count'),
+                                style: TextStyle(
+                                  color: palette.brandText,
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 13,
                                 ),
-                                medicalChip,
-                                const SizedBox(width: 8),
-                                Tooltip(
-                                  message: 'تحديد الأسنان',
-                                  child: teethIconBtn,
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 8),
-                            Row(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Expanded(flex: 3, child: serviceField),
-                                const SizedBox(width: 12),
-                                Expanded(flex: 2, child: amountField),
-                              ],
-                            ),
-                            if (pros) ...[
-                              const SizedBox(height: 8),
-                              prosSection,
-                            ],
-                            if (_isDoc) ...[
-                              const SizedBox(height: 8),
-                              const Text(
-                                'مراجعة لتوثيق الزيارة فقط',
-                                style: TextStyle(height: 1.2, fontSize: 13),
                               ),
-                            ],
-                            const SizedBox(height: 8),
-                            Row(
-                              children: [
-                                Expanded(child: notesField),
-                                if (showPhone2) ...[
-                                  const SizedBox(width: 10),
-                                  Expanded(child: phone2Row),
-                                ],
-                              ],
+                            Text(
+                              editing
+                                  ? 'Ctrl+Enter  حفظ التعديل'
+                                  : 'Ctrl+Enter  حفظ    ·    Ctrl+Shift+Enter  حفظ وإضافة أخرى',
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                height: 1.45,
+                                fontSize: 12,
+                                color: palette.mut,
+                              ),
                             ),
                           ],
                         ),
                       ),
-                      const SizedBox(width: 20),
-                      Expanded(
-                        flex: 3,
-                        child: Container(
-                          padding: const EdgeInsetsDirectional.only(start: 18),
-                          decoration: BoxDecoration(
-                            border: BorderDirectional(
-                              start: BorderSide(
-                                color: GlassColors.of(
-                                  context,
-                                ).line.withValues(alpha: .6),
-                              ),
-                            ),
-                          ),
-                          child: paymentPanel,
-                        ),
+                    if (!editing) ...[
+                      SizedBox(
+                        width: narrow ? (bounds.maxWidth - 46) * .55 : 208,
+                        height: 46,
+                        child: _saveMoreBtn(fullWidth: false),
                       ),
+                      const SizedBox(width: 10),
                     ],
-                  ),
-                ],
-              ),
-            ),
-          ),
-          Divider(height: compactHeight ? 16 : 24),
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  'Ctrl+Enter حفظ · Esc إغلاق',
-                  style: TextStyle(
-                    height: 1.2,
-                    fontSize: 11,
-                    color: GlassColors.of(context).mut2,
-                  ),
+                    SizedBox(
+                      width: narrow ? (bounds.maxWidth - 46) * .45 : 176,
+                      height: 46,
+                      child: saveBtn,
+                    ),
+                  ],
                 ),
               ),
-              if (widget.editEntry == null) ...[
-                SizedBox(
-                  width: 192,
-                  height: 46,
-                  child: _saveMoreBtn(fullWidth: false),
-                ),
-                const SizedBox(width: 8),
-              ],
-              SizedBox(width: 192, height: 46, child: saveBtn),
             ],
-          ),
-        ],
+          );
+        },
       ),
     );
   }
 
-  /// م94 — غلاف البطاقة: في المضغوط (ورقة الإدخال) تُرسم الحقول على سطح
-  /// الورقة مباشرة بلا بطاقة ولا حشوة مزدوجة (توأم الزيارة السريعة)،
-  /// وفي الشاشة الكاملة تبقى البطاقة كما كانت.
   Widget _maybeCard({required bool compact, required Widget child}) => compact
       ? child
       : Card(

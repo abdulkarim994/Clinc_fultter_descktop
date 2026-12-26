@@ -1,13 +1,5 @@
-/// اختبارات لوح «زيارة جديدة» الجانبي (م146 — عقد التصميم «د»):
-///   • Ctrl+N يضبط addRecordDockProvider فيظهر اللوح الجانبي العائم داخل
-///     DesktopShell — مع AddRecordScreen بتخطيطه المقسّم.
-///   • Esc وزر الإغلاق يغلقانه (يعيدان المزود إلى null).
-///   • كل حقول النموذج (rec-*) موجودة بمفاتيح عقد «د» الحرفية.
-///   • الدفع شريطٌ مقسّم: اختيار «دين» يكشف الدفعة الأولى وطريقتها —
-///     **وإطار اللوح لا يتغير** (نقيض عقد «ج» الذي كان يقفز بين ارتفاعين).
-///   • الحاسبة زرٌّ صغير داخل حقل القيمة نفسه.
-///   • اللوح يطفو فوق مساحة العمل: الشِل والشريط الجانبي يبقيان ظاهرين،
-///     واللوح لا يغطي كامل العرض.
+/// نافذة الزيارة في مساحة عمل سطح المكتب. اختبارات الفتح والإغلاق
+/// وتغيير حجم النافذة وعزل أزرار الحفظ عن تمرير المحتوى.
 library;
 
 import 'dart:io';
@@ -71,11 +63,6 @@ void main() {
     await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
     await tester.sendKeyEvent(LogicalKeyboardKey.keyN);
     await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
-    // م340 — ننتظر اكتمالَ انزلاق اللوح (220 مث) لا مدّةً مثبَّتة: الاختبارُ
-    // كان يعتمد على توقيتٍ مصادف، فلمّا تغيّر إرساءُ اللوح (أسفلَ الوسط)
-    // تأخّر بدءُ الانزلاق إطاراً فصار زرُّ «دين» يُنقر وهو بعيدٌ عن رسمه
-    // بعرضِ لوحٍ كامل (قِيس: -152 بدل 680). المستخدمُ ينتظر ظهورَ اللوح —
-    // والاختبارُ كذلك.
     await tester.pumpAndSettle();
   }
 
@@ -88,6 +75,30 @@ void main() {
     expect(find.byType(AddRecordScreen), findsOneWidget);
     expect(find.byKey(const Key('dock-title')), findsOneWidget);
     expect(find.text('زيارة جديدة'), findsWidgets);
+  });
+
+  testWidgets('resize preserves the draft and keeps save inside the workspace',
+      (tester) async {
+    await boot(tester);
+    await sendCtrlN(tester);
+    final name = find.byKey(const Key('rec-name'));
+    await tester.enterText(name, 'ليلى نور');
+    for (final size in const [Size(1024, 720), Size(900, 620), Size(1366, 768)]) {
+      tester.view.physicalSize = size;
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(tester.widget<TextField>(name).controller!.text, 'ليلى نور');
+      final space = tester.getRect(find.byKey(const Key('desk-workspace')));
+      final panel = tester.getRect(find.byType(AddRecordSidePanel));
+      final save = find.byKey(const Key('rec-save'));
+      expect(space.contains(panel.topLeft), isTrue);
+      expect(space.contains(panel.bottomRight), isTrue);
+      expect(save.hitTestable(), findsOneWidget);
+      expect(panel.contains(tester.getRect(save).bottomRight), isTrue);
+      if (size.width == 1024) {
+        expect(find.byKey(const Key('rec-debt-toggle')).hitTestable(), findsOneWidget);
+      }
+    }
   });
 
   testWidgets('Esc يغلق اللوح الجانبي', (tester) async {
@@ -104,8 +115,6 @@ void main() {
     await boot(tester);
     await sendCtrlN(tester);
     expect(find.byType(AddRecordSidePanel), findsOneWidget);
-    // م167/ب — اللوح الأعرض يبدأ انزلاقه من خارج الشاشة: انتظر اكتماله.
-    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('dock-close')));
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.byType(AddRecordSidePanel), findsNothing);
@@ -157,48 +166,30 @@ void main() {
   });
 
   testWidgets(
-      'زر «دين» يكشف الدفعة الأولى وحدها — والبطاقة تنمو معانقةً بلا تشوه',
+      'تسجيل دين يكشف الدفعة الأولى دون تحريك النافذة أو أزرار الحفظ',
       (tester) async {
     await boot(tester);
-    // شاشةٌ طويلة كي تظهر المعانقة (بعد boot لأنها تضبط 1000؛ على 1000
-    // تبلغ البطاقة الحدَّ الأقصى أصلاً فلا يظهر النمو).
     tester.view.physicalSize = const Size(1600, 1300);
     await tester.pump();
     await sendCtrlN(tester);
-    expect(find.byKey(const Key('rec-firstpay')), findsNothing);
-    // عقد م146/و (المعانقة المتحركة): العرض والقمة لا يتحركان أبداً،
-    // والقاع وحده ينمو بانتقالٍ ناعم ويبقى داخل حدود الشاشة.
-    final before = tester.getRect(find.byType(AddRecordSidePanel));
-    // تعانق فعلاً لا تملأ: قاعها الافتراضي أعلى من قاع مساحة العمل بكثير.
-    // م340 — **عقدُ الإرساء تغيّر بقرار المالك**: كانت القمّةُ مرساةً والقاعُ
-    // ينمو للأسفل؛ صار القاعُ مرساةً (أسفلَ الوسط) والقمّةُ تنمو للأعلى — كي
-    // يبقى دفترُ اليوم فوقَ اللوح مقروءاً أثناء الإدخال. فالأسطرُ التالية
-    // تحرس العقدَ الجديدَ لا القديم.
-    expect(before.height, lessThan(1000),
-        reason: 'البطاقة تعانق محتواها لا تملأ الشاشة (لا فراغ ميت)');
-    expect(1300 - before.bottom, lessThanOrEqualTo(14),
-        reason: 'م340: القاعُ مرساةٌ عند قاع مساحة العمل');
+    final panel = find.byType(AddRecordSidePanel);
+    final firstPay = find.byKey(const Key('rec-firstpay'));
+    final save = find.byKey(const Key('rec-save'));
+    final before = tester.getRect(panel);
+    final button = tester.getRect(save);
+    expect(firstPay, findsNothing);
+    expect(before.height, lessThan(1000));
     await tester.tap(find.byKey(const Key('rec-debt-toggle')));
     await tester.pumpAndSettle();
-    expect(find.byKey(const Key('rec-firstpay')), findsOneWidget);
+    expect(firstPay.hitTestable(), findsOneWidget);
     expect(find.byKey(const Key('rec-debtpay-seg')), findsNothing);
     expect(find.text('الدفعة الأولى (كاش)'), findsOneWidget);
-    final after = tester.getRect(find.byType(AddRecordSidePanel));
-    expect(after.width, equals(before.width),
-        reason: 'عرض البطاقة ثابت لا يتأثر بالتوسعات');
-    expect(after.bottom, equals(before.bottom),
-        reason: 'م340: قاعُ البطاقة مرساةٌ لا يتحرك');
-    expect(after.top, lessThan(before.top),
-        reason: 'القمّةُ تنمو للأعلى معانقةً المحتوى الجديد');
-    expect(after.top, greaterThanOrEqualTo(0),
-        reason: 'النمو محصور بحدود الشاشة');
-    // إلغاء «دين» يعيد البطاقة لقياسها الأول (معانقة في الاتجاهين).
+    expect(tester.getRect(panel), before);
+    expect(tester.getRect(save), button);
     await tester.tap(find.byKey(const Key('rec-debt-toggle')));
     await tester.pumpAndSettle();
-    expect(find.byKey(const Key('rec-firstpay')), findsNothing);
-    final collapsed = tester.getRect(find.byType(AddRecordSidePanel));
-    expect(collapsed.top, equals(before.top),
-        reason: 'الانكماش يعيد القمّةَ لموضعها الأول');
+    expect(firstPay, findsNothing);
+    expect(tester.getRect(panel), before);
   });
 
   testWidgets('اللوح يطفو فوق مساحة العمل ولا يحجب الشِل ولا الشريط الجانبي',

@@ -110,6 +110,38 @@ void main() {
   });
 
   group('ملفّ المريض v2', () {
+    test('retry a statement timeout on the exact page once', () async {
+      final calls = <String>[];
+      final t = _t(MockClient((r) async {
+        calls.add(r.body);
+        if (calls.length == 1) return _json({'code': '57014'}, 500);
+        return _json({
+          'rows': [_row('records', 'r', 1)],
+          'has_more': false,
+          'next': null,
+        });
+      }));
+      expect((await t.fetchPatientHistory(key: 'p')).single.id, 'r');
+      expect(calls, [calls.first, calls.first]);
+    });
+
+    test('an expired patient read cannot retry', () async {
+      var calls = 0;
+      final t = _t(MockClient((r) async {
+        calls++;
+        return _json({'code': '57014'}, 500);
+      }));
+      await expectLater(
+        t.readHistoryBatches(
+          key: 'p',
+          current: () => calls == 0,
+          accept: (_) async => fail('expired page committed'),
+        ),
+        throwsA(isA<TransportException>()),
+      );
+      expect(calls, 1);
+    });
+
     test('صفحتان بمؤشّرٍ ثم تمام — بلا اقتطاع', () async {
       final bodies = <Map>[];
       final t = _t(MockClient((r) async {

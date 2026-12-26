@@ -1020,6 +1020,17 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
         !_showArchived;
 
     // منطقة الاختصارات اللوحية: Ctrl+F للبحث وأسهم التنقل.
+    // A visible tile reads both its key and its file number. Resolve once
+    // for this render, but always revalidate independently when clicked.
+    final tileTargets = <ClinicPatientRow, PatientProfileTarget?>{};
+    PatientProfileTarget? tileTarget(ClinicPatientRow p) =>
+        tileTargets.putIfAbsent(p, () => resolvePatientProfileTarget(
+          ref.read(reposProvider),
+          name: p.agg.name,
+          phone: p.agg.phone,
+          identity: p.agg.identity,
+          clinic: p.agg.clinic,
+        ));
     return CallbackShortcuts(
       bindings: {
         // Ctrl+F — تركيز حقل البحث.
@@ -1155,35 +1166,11 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
             richLocalOnlyLabel: _richLocalOnly
                 ? 'نتائج محلية فقط — الفلاتر المتقدمة تُتحقق على هذا الجهاز'
                 : null,
-            identityKeyOf: (p) {
-              final target = resolvePatientProfileTarget(
-                ref.read(reposProvider),
-                name: p.agg.name,
-                phone: p.agg.phone,
-                identity: p.agg.identity,
-                clinic: p.agg.clinic,
-              );
-              return (
-                target?.patientId,
-                p.agg.clinic,
-                p.agg.name,
-                p.agg.identity,
-                p.agg.phone,
-              );
-            },
-            fileCodeOf: (p) {
-              final repos = ref.read(reposProvider);
-              final target = resolvePatientProfileTarget(
-                repos,
-                name: p.agg.name,
-                phone: p.agg.phone,
-                identity: p.agg.identity,
-                clinic: p.agg.clinic,
-              );
-              if (target == null) return '';
-              return '${repos.patients.getById(target.patientId)?['file_code'] ?? ''}'
-                  .trim();
-            },
+            identityKeyOf: (p) => (
+              tileTarget(p)?.patientId, p.agg.clinic, p.agg.name,
+              p.agg.identity, p.agg.phone,
+            ),
+            fileCodeOf: (p) => tileTarget(p)?.fileCode ?? '',
             onSelect: (p) => _select(p.agg),
             onBarcodeMatch: (row) => _selectScannedPatient(row, rows),
             onToggleSelect: _toggleSelect,

@@ -1055,6 +1055,7 @@ class _DesktopHomeScreenState extends ConsumerState<DesktopHomeScreen> {
       context,
       title: target.name,
       subtitle: target.clinic,
+      animationStyle: AnimationStyle.noAnimation,
       builder: (_) => DetailHost(
         hostKey: 'home-profile-${target.patientId}-${target.clinic}',
         child: patientProfileForTarget(target),

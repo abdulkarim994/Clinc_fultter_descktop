@@ -773,15 +773,24 @@ class SupabaseTransport
   static const int _historyMaxPages = 200;
 
   // Retry just the failed page, never replay earlier history pages.
-  Future<Object?> _historyPage(Map<String, Object?> params) async {
+  Future<Object?> _historyPage(
+    Map<String, Object?> params,
+    bool Function() current,
+  ) async {
     for (var attempt = 0; ; attempt++) {
+      if (!current()) throw StateError('Expired history read');
       try {
         return await _rpc('fetch_patient_history_v2', params);
       } catch (error) {
-        final retry = error is TimeoutException || error is http.ClientException ||
+        // PostgreSQL cancels a timed out statement with 57014. Retry it
+        // once, without restarting the history or retrying expired reads.
+        final cancelled = error is TransportException && error.code == '57014';
+        final retry = cancelled ||
+            error is TimeoutException ||
+            error is http.ClientException ||
             (error is TransportException &&
-             const {408, 429, 502, 503, 504}.contains(error.statusCode));
-        if (!retry || attempt == 2) rethrow;
+                const {408, 429, 502, 503, 504}.contains(error.statusCode));
+        if (!retry || attempt >= (cancelled ? 1 : 2) || !current()) rethrow;
         await Future<void>.delayed(Duration(milliseconds: 250 << attempt));
       }
     }
@@ -806,7 +815,7 @@ class SupabaseTransport
         'p_after_entity': cursor?['entity'],
         'p_after_id': cursor?['id'],
         'p_limit': 1000,
-      });
+      }, current);
       if (isMembershipRevokedPayload(data)) {
         throw const MembershipRevokedException();
       }

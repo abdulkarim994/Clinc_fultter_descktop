@@ -1,4 +1,4 @@
-import 'package:flutter/widgets.dart';
+import 'package:flutter/material.dart';
 
 import '../../data/repositories/repositories.dart' show Repositories;
 import 'patient_profile_identity.dart'
@@ -15,6 +15,7 @@ class PatientProfileTarget {
     required this.autoPrint,
     this.phone = '',
     this.phone2 = '',
+    this.fileCode = '',
   });
 
   final String name;
@@ -24,6 +25,7 @@ class PatientProfileTarget {
   final bool autoPrint;
   final String phone;
   final String phone2;
+  final String fileCode;
 }
 
 /// Resolves a clicked row to a live registry identity using local reads only.
@@ -76,6 +78,7 @@ PatientProfileTarget? resolvePatientProfileTarget(
     autoPrint: autoPrint,
     phone: source.phone ?? phone,
     phone2: source.phone2 ?? '',
+    fileCode: '${row['file_code'] ?? ''}'.trim(),
   );
 }
 
@@ -88,3 +91,11 @@ Widget patientProfileForTarget(PatientProfileTarget target) =>
       identity: target.identity,
       autoPrint: target.autoPrint,
     );
+
+/// Show the identity on the first painted frame, including when the platform
+/// would otherwise slide it in while local details are being read.
+class PatientProfileRoute<T> extends MaterialPageRoute<T> {
+  PatientProfileRoute(Widget profile) : super(builder: (_) => profile);
+  @override
+  Duration get transitionDuration => Duration.zero;
+}

@@ -22,6 +22,7 @@ class PatientVisitsList extends StatelessWidget {
     this.isLoadingContexts = false,
     this.onRetryContexts,
     this.isUnavailable = false,
+    this.localOnly = false,
     required this.isLoading,
     required this.isLoadingMore,
     required this.hasMore,
@@ -41,6 +42,9 @@ class PatientVisitsList extends StatelessWidget {
   final bool isLoadingContexts;
   final Future<void> Function()? onRetryContexts;
   final bool isUnavailable;
+  final bool localOnly;
+
+  bool get _unknownCount => isLoading && items.isEmpty && fullCount == 0;
   final bool isLoading;
   final bool isLoadingMore;
   final bool hasMore;
@@ -80,7 +84,7 @@ class PatientVisitsList extends StatelessWidget {
                 const SizedBox(width: 7),
                 Expanded(
                   child: Text(
-                    'السجلات ($fullCount)',
+                    _unknownCount ? 'السجلات' : 'السجلات ($fullCount)',
                     style: TextStyle(
                       fontWeight: FontWeight.w700,
                       fontSize: 13.5,
@@ -89,7 +93,9 @@ class PatientVisitsList extends StatelessWidget {
                   ),
                 ),
                 Text(
-                  'المحمّل: ${items.length}',
+                  _unknownCount
+                      ? 'جارٍ تحميل الزيارات…'
+                      : 'المحمّل: ${items.length}',
                   key: const Key('pp-visit-loaded-count'),
                   style: TextStyle(
                     fontSize: 11,
@@ -161,10 +167,15 @@ class PatientVisitsList extends StatelessWidget {
             }, childCount: items.length),
           )
         else if (!isLoading && pageError == null && !isUnavailable)
-          const SliverToBoxAdapter(
+          SliverToBoxAdapter(
             child: Padding(
-              padding: EdgeInsets.all(10),
-              child: Text('لا سجلات بعد', key: Key('pp-visits-empty')),
+              padding: const EdgeInsets.all(10),
+              child: Text(
+                localOnly
+                    ? 'لا توجد زيارات محفوظة على هذا الجهاز'
+                    : 'لا سجلات بعد',
+                key: const Key('pp-visits-empty'),
+              ),
             ),
           ),
         SliverToBoxAdapter(child: _control(context)),

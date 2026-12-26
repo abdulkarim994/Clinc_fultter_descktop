@@ -27,7 +27,7 @@ import '../expenses/expenses_report.dart'
 import '../expenses/expenses_screen.dart' show expensesRefreshProvider;
 import '../finance/finance_screen.dart' show financeRevProvider;
 import '../patients/patient_profile_target.dart'
-    show resolvePatientProfileTarget, patientProfileForTarget;
+    show resolvePatientProfileTarget, patientProfileForTarget, PatientProfileRoute;
 import '../patients/patients_logic.dart' show navIdentityOf;
 import '../patients/patients_tab.dart' show patientsRevProvider;
 import '../patients/profile_actions.dart' show deleteEntryCascade;
@@ -313,7 +313,7 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
     }
     Navigator.of(
       context,
-    ).push(MaterialPageRoute(builder: (_) => patientProfileForTarget(target)));
+    ).push(PatientProfileRoute<void>(patientProfileForTarget(target)));
   }
 
   /// م120 — الاسم الظاهر لموظفٍ من اسم دخوله (يعيد اسم الدخول إن حُذف).

@@ -209,6 +209,37 @@ void main() {
     await tester.pump();
   }
 
+  testWidgets('empty local history waits for confirmation and supports a real retry', (
+    tester,
+  ) async {
+    await mount(tester);
+    expect(historyCalls, 1);
+    expect(find.byKey(const Key('pp-visits-loading')), findsOneWidget);
+    expect(find.text('السجلات (0)'), findsNothing);
+    expect(find.byKey(const Key('pp-visits-empty')), findsNothing);
+    await tester.runAsync(() async {
+      history.complete(const PatientHistoryOutcome(merged: 0, ok: false, capped: false));
+      await history.future;
+    });
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('لا توجد زيارات محفوظة على هذا الجهاز'), findsOneWidget);
+    history = Completer<PatientHistoryOutcome>();
+    await tester.tap(find.text('إعادة تحميل السجل الخادمي'));
+    await tester.pump();
+    expect(historyCalls, 2);
+    expect(find.text('جارٍ تحميل السجل الخادمي…'), findsOneWidget);
+    expect(find.byKey(const Key('pp-visits-empty')), findsNothing);
+    await tester.runAsync(() async {
+      history.complete(const PatientHistoryOutcome(merged: 0, ok: true, capped: false));
+      await history.future;
+    });
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('لا سجلات بعد'), findsOneWidget);
+    expect(find.byKey(const Key('pp-history-limited')), findsNothing);
+  });
+
   for (final capped in [true, false]) {
     testWidgets(
       'actual screen retains ${capped ? 'capped' : 'offline'} outcome after audit revision',

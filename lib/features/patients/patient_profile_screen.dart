@@ -17,12 +17,13 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../app/data_revision.dart' show bumpDataRevision;
 import '../../app/providers.dart';
+import '../../widgets/app_skeleton.dart';
 import '../../data/license/clinic_access.dart';
 import '../../core/widgets/shiny_fab.dart' show ShinyFab;
 import '../desktop/desktop_gate.dart' show isDesktopUi;
 import '../desktop/widgets/desktop_dialogs.dart' show showDesktopDialog;
 import 'patient_profile_target.dart'
-    show resolvePatientProfileTarget, patientProfileForTarget;
+    show resolvePatientProfileTarget, patientProfileForTarget, PatientProfileRoute;
 import '../../core/utils/ar_normalize.dart' show normAr;
 import '../../core/utils/js_compat.dart';
 import '../../core/file_code.dart';
@@ -732,13 +733,23 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     super.initState();
     _profileSession = _createProfileSession()
       ?..addListener(_onProfileSessionChanged);
+    _beginOpening();
+  }
+
+  int _openingGeneration = 0;
+  bool _awaitingVisitPage = true;
+
+  void _beginOpening() {
+    final generation = ++_openingGeneration;
+    _initialVisitPending = true;
+    _awaitingVisitPage = true;
     // م79 — تسجيل الاطّلاع. «من اطّلع على ملف هذا المريض؟» هو أكثر ما
     // يُسأل عنه في تحقيق تسريب بيانات صحية، ولم يكن يُسجَّل إطلاقاً.
     //
     // يُسجَّل بعد الإطار الأول لا داخل initState: الكتابة على القاعدة
     // أثناء بناء الشجرة تُخالف انضباط هذا المشروع، والتأخير غير محسوس.
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
+      if (!mounted || generation != _openingGeneration) return;
       recordAudit(
         ref.read(localDbProvider),
         action: AuditAction.viewPatient,
@@ -764,14 +775,22 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
       // The audit changes SQLite total_changes(), part of the read revision.
       // Acquire the visit cursor after that write, never before it.
       setState(() => _initialVisitPending = false);
-      if (activeSection == 'visits' && _visitPageSession == null) {
-        unawaited(_loadMoreProfileVisits());
-      }
       _profileSession?.startHistoryAfterFirstFrame();
+      // Submit the identity frame before starting local visit work. A
+      // patient switch before this callback cancels the previous reader.
+      WidgetsBinding.instance.scheduleFrameCallback((_) {
+        if (!mounted || generation != _openingGeneration) return;
+        if (activeSection == 'visits' && _visitPageSession == null) {
+          unawaited(_loadMoreProfileVisits());
+        }
+        if (mounted) setState(() => _awaitingVisitPage = false);
+      });
     });
     if (widget.autoPrint) {
       WidgetsBinding.instance.addPostFrameCallback(
-        (_) => _printPatientSummary(),
+        (_) {
+          if (mounted && generation == _openingGeneration) _printPatientSummary();
+        },
       );
     }
   }
@@ -845,11 +864,16 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     } catch (_) {
       return;
     }
+    if (session.isHistoryLoading) {
+      // A manual retry must visibly disable the button and keep local rows.
+      if (_historyLimited) setState(() {});
+      return;
+    }
     final outcome = session.historyOutcome;
-    if (outcome == null && session.historyError == null) return;
-    final limited =
-        session.historyError != null || !outcome!.ok || outcome.capped;
-    if (_historyLimited != limited) {
+    final limited = session.historyError != null ||
+        outcome == null || !outcome.ok || outcome.capped;
+    // A successful empty response also completes the initial skeleton.
+    if (_historyLimited || limited || (_visitPageSession?.items.isEmpty ?? true)) {
       setState(() => _historyLimited = limited);
     }
   }
@@ -1016,16 +1040,11 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     _visitPageSession
       ?..removeListener(_onVisitPageSessionChanged)
       ..dispose();
-    _visitPageSession = _createVisitPageSession()
-      ?..addListener(_onVisitPageSessionChanged);
-    if (_visitPageSession case final session?) {
-      unawaited(session.loadInitial());
-    }
-    if (_profileSession != null) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _profileSession?.startHistoryAfterFirstFrame();
-      });
-    }
+    _visitPageSession = null;
+    _revCache = null;
+    summaryOpen = false;
+    expandedProfDebts.clear();
+    _beginOpening();
   }
 
   @override
@@ -1896,9 +1915,12 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     //  في مسار واتساب أعلاه («getById(name) يعيد null للتوائم») — وُثّق
     //  هناك ولم يُعمَّم، فعاد في ميزةٍ جديدة.
     final patient = _patientRow(repos);
-    final records = _records;
-    final pros = _pros;
-    final debts = _debts;
+    // On a registered profile the first frame needs just the registry row.
+    // Never materialize histories, calculate totals or show placeholder zeros.
+    final opening = _initialVisitPending && _profileSession != null;
+    final records = opening ? const <JMap>[] : _records;
+    final pros = opening ? const <JMap>[] : _pros;
+    final debts = opening ? const <JMap>[] : _debts;
     // v55 — المسددة تختفي تلقائياً من قسم الدين وعدّاده (تبقى صفوفها
     // في القاعدة تاريخاً صامتاً فلا تختل الإجماليات ولا سجل الدفعات).
     final activeDebts = [
@@ -1923,7 +1945,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     // تفشل المطابقةُ فيسقط التجميعُ إلى PatientAgg(name) الفارغة = 0/0/0.
     // فنقرأ باسم الصفّ الذي أقرّته _patientRow (storedName) حين يكون
     // المعرّف دقيقاً — وهو الاسم الذي كُتبت به الصفوف فعلاً.
-    final idNow = _identityNow();
+    final idNow = opening ? '' : _identityNow();
     final exactPatientId = widget.patientId.trim();
     // اسمُ القراءة: المخزّن حين أقرّه المعرّف (م438)، وإلا الوسيط كما كان.
     final readName = exactPatientId.isNotEmpty && patient != null
@@ -1938,15 +1960,15 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     // م470 — ومسارُ legacy (بلا معرّف) كان يمرّر الجداولَ **كاملةً**؛ صار
     // [profileAggTables]: مرشّحو الاسم المقصوص + إغلاقُ آبائهم — كلُّ ما
     // يراه patientForClinic وtreatmentCards منها، بلا صفٍّ واحدٍ زائد الأثر.
-    final legacy = exactPatientId.isEmpty ? _cache().aggTables(readName) : null;
+    final legacy = !opening && exactPatientId.isEmpty ? _cache().aggTables(readName) : null;
     final scopedRecords = legacy?.records ?? records;
     final scopedPros = legacy?.prosthetics ?? pros;
     final scopedDebts = legacy?.debts ?? debts;
     // م235 — قيمةُ التحاليل تُحسب مرةً واحدةً لكلِّ بناء (لا خاصّةً تُنادى
     // في أربعة مواضعَ، وهو درسُ م234 مباشرةً).
     final cache = _cache();
-    final anal = cache.analyses ??= _analysesTotal;
-    final agg = cache.summary ??=
+    final anal = opening ? 0 : (cache.analyses ??= _analysesTotal);
+    final agg = opening ? PatientAgg(readName) : cache.summary ??=
         patientForClinic(
           readName,
           clinic,
@@ -1970,7 +1992,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
 
     // Keep the established full local count for the legacy header, but do not
     // construct a full visit list. Display rows come only from the page session.
-    final visibleVisitCount = cache.visitCount ??=
+    final visibleVisitCount = opening ? 0 : cache.visitCount ??=
         records
             .where((r) => !jsTruthy(r['isDebt']) && !jsTruthy(r['isAnalysis']))
             .length +
@@ -1978,6 +2000,14 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
             .where((p) => !jsTruthy(p['isDebt']) && !jsTruthy(p['isAnalysis']))
             .length;
     final visitPageSession = _visitPageSession;
+    final loadedVisits = activeSection == 'visits'
+        ? visitPageSession?.items ?? const <JMap>[]
+        : const <JMap>[];
+    final awaitingRemoteVisits = _profileSession?.isHistoryLoading == true &&
+        visibleVisitCount == 0 &&
+        visitPageSession != null &&
+        loadedVisits.isEmpty &&
+        visitPageSession.pageError == null;
 
     final headerPhone = () {
       // أول هاتف من قيود المريض (patientPhone حرفياً) ثم صف المرضى.
@@ -1990,7 +2020,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     }();
     // المعلومات الطبية تُقرأ بنفس مفتاح العزل المستعمل في محررها؛ لا حساب
     // جديد للعمر ولا كشفٌ لبياناته خارج ما خزّنه المحرر.
-    final medical = medicalScopedRead(
+    final medical = opening ? null : medicalScopedRead(
       cfg['patientMedical'],
       name,
       clinic,
@@ -2036,7 +2066,8 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                             ref.watch(membershipProvider).membership,
                           ))
                             const SharedPatientBanner(),
-                          if (visitPageSession == null)
+                          if (activeSection == 'visits' &&
+                              visitPageSession == null && !_awaitingVisitPage)
                             const Padding(
                               padding: EdgeInsets.only(bottom: 8),
                               child: Text(
@@ -2058,7 +2089,9 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                             TextButton(
                               onPressed: _profileSession!.isHistoryLoading
                                   ? null : _profileSession!.retryHistory,
-                              child: const Text('إعادة تحميل السجل الخادمي'),
+                              child: Text(_profileSession!.isHistoryLoading
+                                  ? 'جارٍ تحميل السجل الخادمي…'
+                                  : 'إعادة تحميل السجل الخادمي'),
                             ),
                           // م405 — العنوانان طرفان متكافئان بين زري التحكم:
                           // الاسم يبدأ من اليمين (اتجاه الملف RTL) والعيادة من اليسار.
@@ -2449,6 +2482,16 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                           // ── بطاقة الملخص القابلة للطي (م65) — توفير مساحة: الشريط
                           // المضغوط يعرض الخلاصة بسطر واحد، واللمس يوسع للبطاقة الكاملة
                           // بترتيب PatientProfile.vue الحرفي. ──
+                          if (opening || (awaitingRemoteVisits &&
+                              records.isEmpty && pros.isEmpty && debts.isEmpty))
+                            const SizedBox(
+                              height: 54,
+                              child: AppSkeleton(
+                                variant: AppSkeletonVariant.tableRow,
+                                itemCount: 1,
+                              ),
+                            )
+                          else
                           Card(
                             clipBehavior: Clip.antiAlias,
                             child: Column(
@@ -3285,15 +3328,17 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                     // local summary/actions above remain unchanged.
                     if (activeSection == 'visits')
                       PatientVisitsList(
-                        items: visitPageSession?.items ?? const <JMap>[],
+                        items: loadedVisits,
                         contexts: visitPageSession?.contexts ?? const {},
                         fullCount: visibleVisitCount,
                         pageError: visitPageSession?.pageError,
                         contextError: visitPageSession?.contextError,
                         isLoadingContexts: visitPageSession?.isLoadingContexts ?? false,
                         onRetryContexts: visitPageSession?.retryContexts,
-                        isUnavailable: visitPageSession == null && !_initialVisitPending,
-                        isLoading: visitPageSession?.isLoading ?? _initialVisitPending,
+                        isUnavailable: visitPageSession == null && !_awaitingVisitPage,
+                        isLoading: awaitingRemoteVisits ||
+                            (visitPageSession?.isLoading ?? _awaitingVisitPage),
+                        localOnly: _historyLimited,
                         isLoadingMore: visitPageSession?.isLoadingMore ?? false,
                         hasMore: visitPageSession?.hasMore ?? false,
                         onMore: _loadMoreProfileVisits,
@@ -3356,7 +3401,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
         // م172 — صارت **سياقيةً بحسب التبويب** (قرار المالك): الزيارات «+»،
         // الديون «تسجيل دفعة» ذهبيةً إن وُجد دينٌ مفتوح، المواعيد «حجز
         // موعد»، الأشعة زرا «تصوير/رفع» متراصان، وخطة العلاج بلا زر.
-        floatingActionButton: ref.watch(initialDataPendingProvider) ? null : _contextFab(activeDebts),
+        floatingActionButton: ref.watch(initialDataPendingProvider) || opening ? null : _contextFab(activeDebts),
         floatingActionButtonLocation: FloatingActionButtonLocation.endFloat,
       ),
     );
@@ -4771,7 +4816,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
         return;
       }
       Navigator.of(context).pushReplacement(
-        MaterialPageRoute(builder: (_) => patientProfileForTarget(target)),
+        PatientProfileRoute<void>(patientProfileForTarget(target)),
       );
     } else {
       setState(() {});

@@ -35,7 +35,6 @@ import '../records/ledger_day.dart'
 import 'desktop_prefs.dart' show desktopPrefsProvider, saveDesktopPref;
 import 'widgets/add_record_dock.dart'
     show
-        AddRecordDockRequest,
         AddRecordSidePanel,
         addRecordDockPosProvider,
         addRecordDockProvider,
@@ -70,23 +69,8 @@ import 'screens/records_desktop.dart';
 import 'screens/treasury_desktop.dart';
 import '../shell/net_chip.dart' show NetChip, syncNowWithProbe;
 
-/// م340 — مفتاحا رسمٍ لقراءة موضع اللوح الفعليِّ داخل مساحة العمل عند أوّل
-/// سحبٍ من الموضع الافتراضيّ (المُرسى بـ`bottom` لا بـ`top`).
 final GlobalKey _workspaceKey = GlobalKey(debugLabel: 'desk-workspace');
 final GlobalKey _dockPanelKey = GlobalKey(debugLabel: 'desk-dock-panel');
-
-/// الزاويةُ العليا اليسرى لصندوق [child] بإحداثيات [ancestor] — أو null إن
-/// لم يُرسم أحدُهما بعد (فيسقط المستدعي إلى تقديرٍ محافظ).
-Offset? _boxTopLeftIn(GlobalKey child, GlobalKey ancestor) {
-  final c = child.currentContext?.findRenderObject();
-  final a = ancestor.currentContext?.findRenderObject();
-  if (c is! RenderBox || a is! RenderBox || !c.hasSize || !a.hasSize) {
-    return null;
-  }
-  return c.localToGlobal(Offset.zero, ancestor: a);
-}
-
-// ── التبويبات ───────────────────────────────────────────────────────────────
 
 class DesktopTab {
   const DesktopTab(this.id, this.label, this.icon);
@@ -286,19 +270,19 @@ class DesktopShell extends ConsumerWidget {
                       color: const Color.fromRGBO(20, 80, 59, .08),
                     ),
                     // ── مساحة العمل — كامل العرض المتبقي ──
-                    // م146: لوح «زيارة جديدة» الجانبي يطفو فوقها (Stack)
-                    // بظلٍّ بلا حاجز — الجدول يبقى مرئياً، واللوح يرسو على
-                    // حافة البداية (يمين RTL) ملاصقاً للشريط الجانبي
-                    // بارتفاع مساحة العمل كاملاً.
+                    // يظل الشريط الجانبي متاحاً واللوح داخل مساحة العمل.
+                    // نبدأ من المنتصف ما لم يحرّكه المستخدم سابقاً.
                     Expanded(
-                      // م167/ج — اللوح قابل للسحب من رأسه: موضعه الحر في
-                      // مزوّدٍ (يُحفظ في تفضيلات الجهاز) بقصٍّ ذكي يمنع
-                      // خروجه؛ null = المرسى الافتراضي (بداية RTL).
                       child: LayoutBuilder(
                         builder: (ctx, cons) {
-                          final panelW = addRecordPanelWidth(
-                            MediaQuery.sizeOf(ctx),
-                          ).clamp(0.0, (cons.maxWidth - 24).clamp(0.0, double.infinity));
+                          final panelW =
+                              addRecordPanelWidth(MediaQuery.sizeOf(ctx)).clamp(
+                                0.0,
+                                (cons.maxWidth - 24).clamp(
+                                  0.0,
+                                  double.infinity,
+                                ),
+                              );
                           // الموضع المحفوظ من جلسات سابقة (dock.pos = "x,y").
                           Offset? savedPos() {
                             final raw =
@@ -307,86 +291,31 @@ class DesktopShell extends ConsumerWidget {
                             if (parts.length != 2) return null;
                             final x = double.tryParse(parts[0]);
                             final y = double.tryParse(parts[1]);
-                            return (x == null || y == null)
+                            return (x == null ||
+                                    y == null ||
+                                    !x.isFinite ||
+                                    !y.isFinite)
                                 ? null
                                 : Offset(x, y);
                           }
 
-                          // م340 — 🔴 الموضعُ الافتراضيُّ **أسفلَ الوسط** لا أعلى الحافّة.
-                          //
-                          // كان المرساةُ `Offset(maxWidth - panelW - 10, 10)`: أعلى
-                          // طرفِ المساحة — فيغطّي رأسَ دفتر اليوم حيث تظهر
-                          // الزياراتُ الأحدث، وهي بالضبط ما يريد المالكُ قراءتَه
-                          // أثناء الإدخال («بحيث عند الإضافة يستطيع قراءة الأسماء
-                          // المضافة حديثاً»).
-                          //
-                          // وارتفاعُ اللوح متغيّرٌ (AnimatedSize يعانق المحتوى)،
-                          // فلا يُحسب `top` مسبقاً: بلا موضعٍ حيٍّ ولا محفوظٍ يُرسى
-                          // بـ`bottom` مباشرةً، وعند أوّل سحبٍ يُقرأ موضعُه الفعليُّ
-                          // من صندوق الرسم فيتحوّل إلى إحداثياتٍ مطلقة — فيبقى
-                          // السحبُ والحفظُ كما كانا حرفاً.
+                          final panelH = (cons.maxHeight - 24).clamp(
+                            0.0,
+                            584.0,
+                          );
+                          final centered = Offset(
+                            (cons.maxWidth - panelW) / 2,
+                            (cons.maxHeight - panelH) / 2,
+                          );
                           Offset clampPos(Offset p) => Offset(
-                            p.dx.clamp(
-                              80.0 - panelW,
-                              (cons.maxWidth - 80).clamp(0.0, 1e6),
-                            ),
-                            p.dy.clamp(
-                              0.0,
-                              (cons.maxHeight - 60).clamp(0.0, 1e6),
-                            ),
+                            p.dx.clamp(0.0, cons.maxWidth - panelW),
+                            p.dy.clamp(0.0, cons.maxHeight - panelH),
                           );
-                          final live = ref.watch(addRecordDockPosProvider);
-                          final pos = live ?? savedPos();
-                          final clamped = pos == null ? null : clampPos(pos);
-                          final centeredLeft = ((cons.maxWidth - panelW) / 2)
-                              .clamp(0.0, 1e6);
-
-                          Widget panelOf(
-                            AddRecordDockRequest req, {
-                            required bool fromBottom,
-                          }) => ConstrainedBox(
-                            // Use the actual workspace below app banners.
-                            constraints: BoxConstraints(
-                              maxWidth: panelW,
-                              maxHeight: (cons.maxHeight - 24).clamp(
-                                0.0,
-                                double.infinity,
-                              ),
-                            ),
-                            child: AddRecordSidePanel(
-                              key: _dockPanelKey,
-                              request: req,
-                              growFromBottom: fromBottom,
-                              onDrag: (delta) {
-                                final cur =
-                                    ref.read(addRecordDockPosProvider) ??
-                                    clamped ??
-                                    _boxTopLeftIn(
-                                      _dockPanelKey,
-                                      _workspaceKey,
-                                    ) ??
-                                    Offset(centeredLeft, cons.maxHeight - 60);
-                                ref
-                                    .read(addRecordDockPosProvider.notifier)
-                                    .state = clampPos(
-                                  cur + delta,
-                                );
-                              },
-                              onDragEnd: () {
-                                final p = ref.read(addRecordDockPosProvider);
-                                if (p == null) {
-                                  return; // لم يُسحب — يبقى افتراضياً
-                                }
-                                saveDesktopPref(
-                                  ref,
-                                  'dock.pos',
-                                  '${p.dx.round()},${p.dy.round()}',
-                                  immediate: true,
-                                );
-                              },
-                            ),
+                          final pos = clampPos(
+                            ref.watch(addRecordDockPosProvider) ??
+                                savedPos() ??
+                                centered,
                           );
-
                           return Stack(
                             key: _workspaceKey,
                             children: [
@@ -397,18 +326,47 @@ class DesktopShell extends ConsumerWidget {
                                   child: body,
                                 ),
                               ),
-                              if (dock != null && clamped == null)
-                                Positioned(
-                                  left: centeredLeft,
-                                  bottom: 12,
-                                  child: panelOf(dock, fromBottom: true),
+                              if (dock != null) ...[
+                                const Positioned.fill(
+                                  child: IgnorePointer(
+                                    child: ColoredBox(color: Color(0x2609251F)),
+                                  ),
                                 ),
-                              if (dock != null && clamped != null)
                                 Positioned(
-                                  left: clamped.dx,
-                                  top: clamped.dy,
-                                  child: panelOf(dock, fromBottom: false),
+                                  left: pos.dx,
+                                  top: pos.dy,
+                                  width: panelW,
+                                  height: panelH,
+                                  child: AddRecordSidePanel(
+                                    key: _dockPanelKey,
+                                    request: dock,
+                                    onDrag: (delta) {
+                                      final current =
+                                          ref.read(addRecordDockPosProvider) ??
+                                          pos;
+                                      ref
+                                          .read(
+                                            addRecordDockPosProvider.notifier,
+                                          )
+                                          .state = clampPos(
+                                        clampPos(current) + delta,
+                                      );
+                                    },
+                                    onDragEnd: () {
+                                      final p = ref.read(
+                                        addRecordDockPosProvider,
+                                      );
+                                      if (p == null) return;
+                                      saveDesktopPref(
+                                        ref,
+                                        'dock.pos',
+                                        '${p.dx.round()},${p.dy.round()}',
+                                        immediate: true,
+                                      );
+                                    },
+                                  ),
                                 ),
+                              ],
                             ],
                           );
                         },

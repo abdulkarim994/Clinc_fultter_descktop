@@ -27,7 +27,7 @@ import '../print/treatment_tables.dart' show formatNumber;
 import 'archive_store.dart' show PatientArchiveStore;
 import 'clinic_scope.dart' show medicalScopedKey;
 import 'patient_profile_target.dart'
-    show resolvePatientProfileTarget, patientProfileForTarget;
+    show resolvePatientProfileTarget, patientProfileForTarget, PatientProfileRoute;
 import 'patient_profile_identity.dart' show resolvePatientProfileSource;
 import '../finance/money_tables.dart'
     show
@@ -2466,7 +2466,7 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
     }
     Navigator.of(
       context,
-    ).push(MaterialPageRoute(builder: (_) => patientProfileForTarget(target)));
+    ).push(PatientProfileRoute<void>(patientProfileForTarget(target)));
   }
 
   // ── م75 — أرشفة المرضى ──────────────────────────────────────────────────

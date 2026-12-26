@@ -7,6 +7,7 @@ import 'package:flutter/rendering.dart' show ScrollDirection;
 import '../../data/cloud/supabase_transport.dart' show SupabaseTransport;
 import '../staff/staff_session.dart' show currentStaffProvider, staffIsAdmin;
 import 'patient_view_only.dart';
+import 'patient_profile_target.dart' show PatientProfileRoute;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -184,8 +185,8 @@ class _UnifiedSearchServerSectionState
       final transport = contextAtStart.transport;
       if (transport is! SupabaseTransport || h.clinicId.isEmpty) return;
       await Navigator.of(context).push<void>(
-        MaterialPageRoute(
-          builder: (_) => _HistoryPage(
+        PatientProfileRoute<void>(
+          _HistoryPage(
             hit: h,
             allClinics: session.clinicFilter == null,
             transport: transport,
@@ -214,8 +215,8 @@ class _UnifiedSearchServerSectionState
         return;
       }
       final edit = await Navigator.of(context).push<bool>(
-        MaterialPageRoute(
-          builder: (_) => PatientViewOnly(
+        PatientProfileRoute<bool>(
+          PatientViewOnly(
             patientId: h.id,
             clinic: h.clinicId.trim(),
             owner: actor.user.uid,

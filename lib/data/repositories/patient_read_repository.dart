@@ -439,6 +439,103 @@ class PatientReadRepository {
     ];
   }
 
+  // Project only keys and attributes used for visit visibility, ordering and
+  // debt links. Preserve the JSON-over-column precedence of _source, including
+  // explicit JSON null. No reports, notes or attachments enter this relation.
+  String _profileRoots(
+    PatientReadScope scope,
+    Set<String>? allowed,
+    List<Object?> params, {
+    required bool phones,
+  }) {
+    params.addAll([
+      scope.patientId,
+      scope.patientId.trim().split(':').last,
+      scope.ownerUid,
+      allowed == null ? null : jsonEncode(allowed.toList()),
+    ]);
+    final parts = <String>[];
+    for (final (kind, table) in ['records', 'prosthetics', 'debts'].indexed) {
+      final a = 'root$kind';
+      final eligible = _eligible(a, table, memberScoped: allowed != null);
+      String token(String field) => _fieldToken(a, table, field);
+      final String projection;
+      if (phones) {
+        final links = [
+          'debtId',
+          'recordId',
+          'prostheticId',
+          'analysisOf',
+        ].map((f) => "pr_id(${token(f)}) NOT IN ('', 'null')").join(' OR ');
+        projection = '''pr_own(${token('phone')}, ${token('patient_id')}) own,
+          CASE WHEN $links THEN 1 ELSE 0 END linked''';
+      } else {
+        final fields = [
+          'id',
+          'name',
+          'clinic',
+          'isDebt',
+          'isAnalysis',
+          'date',
+          '_activityAt',
+          'recordId',
+          'prostheticId',
+          'isDebtPayment',
+          'debtId',
+        ];
+        projection =
+            "json_object(${fields.map((f) => "'$f', json(${token(f)})").join(',')}) payload";
+      }
+      parts.add(
+        '''SELECT $kind kind, $a.rowid seq, $projection
+        FROM $table AS $a WHERE $eligible AND (
+          $a.patient_id = (SELECT pid FROM request)
+          OR ($a.patient_name = (SELECT alias FROM request)
+            AND NOT EXISTS (SELECT 1 FROM patients linked WHERE linked.id = $a.patient_id)))''',
+      );
+    }
+    return '''WITH RECURSIVE request(pid, alias, owner_uid, allowed) AS
+        (VALUES (?, ?, ?, ?)), roots AS MATERIALIZED (${parts.join(' UNION ALL ')})''';
+  }
+
+  bool _maySplit(PatientReadScope scope, Set<String>? allowed) {
+    final params = <Object?>[];
+    final roots = _profileRoots(scope, allowed, params, phones: true);
+    // A missing phone may be inherited from a different patient. Always
+    // follow the full visibility-checked graph when there is any doubt.
+    final result = _query(
+      '''$roots SELECT
+        (count(DISTINCT nullif(own,'')) > 1 OR
+        coalesce(max(own = '' AND linked),0)) AS possible FROM roots''',
+      params,
+    );
+    return result.single['possible'] != 0;
+  }
+
+  // SQLite expands nested recursive phone walks while preparing a statement.
+  // Keep the two walks in separate statements. Only a split identity needs
+  // the compact [kind,rowid,phone] projection between them. Never cache rows.
+  String? _profilePhones(PatientReadScope scope, Set<String>? allowed) {
+    if (scope.identity.isEmpty || !_maySplit(scope, allowed)) return null;
+    final params = <Object?>[];
+    final identity = _identity(
+      allowed,
+      params,
+      profile: scope,
+      phonesOnly: true,
+    );
+    params.addAll([scope.clinic, scope.clinic]);
+    final result = _query('''$identity,
+      candidates AS MATERIALIZED (
+        SELECT kind, seq, iph FROM resolved WHERE is_root = 1
+        AND (? = '' OR payload -> '\$.clinic' = json_quote(?))
+      )
+      SELECT CASE WHEN count(DISTINCT nullif(iph, '')) >= 2
+        THEN (SELECT json_group_array(json_array(kind, seq, iph)) FROM candidates)
+        ELSE NULL END phones FROM candidates''', params);
+    return result.single['phones'] as String?;
+  }
+
   PatientProfileSummary readProfileSummary(PatientReadScope scope) {
     if (!identical(scope.databaseIdentity, databaseIdentity) ||
         scope.ownerUid != db.getOwnerUid() ||
@@ -469,7 +566,13 @@ class PatientReadRepository {
       throw StateError('Patient identity no longer matches');
     }
     final params = <Object?>[];
-    final identity = _identity(allowed, params, profile: scope);
+    final phones = _profilePhones(scope, allowed);
+    final identity = _identity(
+      allowed,
+      params,
+      profile: scope,
+      profilePhones: phones,
+    );
     final alias = scope.patientId.trim().split(':').last;
     params.addAll([
       scope.patientId,
@@ -491,7 +594,7 @@ class PatientReadRepository {
         AND ? <> '' THEN ? ELSE '' END ident FROM raw_scope),
       eligible AS MATERIALIZED (SELECT r.* FROM raw_scope r CROSS JOIN effective e
         WHERE e.ident = '' OR (e.ident = 'none' AND iph = '') OR e.ident = 'p:' || iph)
-      ${scope.identity.isEmpty ? ", local_resolved AS MATERIALIZED (SELECT *, '' second_iph FROM eligible)" : _resolve('eligible', 'local_', 'second_iph')}
+      ${phones == null ? ", local_resolved AS MATERIALIZED (SELECT *, '' second_iph FROM eligible)" : _resolve('eligible', 'local_', 'second_iph')}
        ${_money(domain, memberScoped: allowed != null)},
       treatment_debts AS MATERIALIZED (SELECT * FROM eligible WHERE kind = 2 AND payload -> '\$.name' = ?),
       tr AS MATERIALIZED (SELECT record_key, min(seq), payload -> '\$.paidAmount' paid FROM treatment_debts GROUP BY record_key),
@@ -861,7 +964,25 @@ class PatientReadRepository {
     Set<String>? allowed,
     List<Object?> params,
   ) {
-    final identity = _identity(allowed, params, profile: scope);
+    final phones = _profilePhones(scope, allowed);
+    if (phones == null) {
+      final roots = _profileRoots(scope, allowed, params, phones: false);
+      params.addAll([scope.clinic, scope.clinic, scope.name]);
+      return '''$roots, scoped AS MATERIALIZED (
+        SELECT kind, seq, payload,
+          pr_typed_text(json_extract(payload, '\$.id'), json_type(payload, '\$.id')) id_text,
+          pr_typed_key(json_extract(payload, '\$.id'), json_type(payload, '\$.id')) id_key
+        FROM roots WHERE (? = '' OR payload -> '\$.clinic' = json_quote(?))
+          AND trim(pr_typed_text(json_extract(payload, '\$.name'),
+                json_type(payload, '\$.name')), $_trimCharsSql) = pr_trim(?)
+      )''';
+    }
+    final identity = _identity(
+      allowed,
+      params,
+      profile: scope,
+      profilePhones: phones,
+    );
     final alias = scope.patientId.trim().split(':').last;
     params.addAll([
       scope.patientId,
@@ -872,9 +993,7 @@ class PatientReadRepository {
       scope.identity,
       scope.name,
     ]);
-    final localResolve = scope.identity.isEmpty
-        ? ', local_resolved AS MATERIALIZED (SELECT *, \'\' second_iph FROM eligible)'
-        : _resolve('eligible', 'local_', 'second_iph');
+    final localResolve = _resolve('eligible', 'local_', 'second_iph');
     return '''$identity,
       raw_scope AS MATERIALIZED (
         SELECT * FROM resolved WHERE is_root = 1
@@ -1036,6 +1155,7 @@ class PatientReadRepository {
     int kind,
     List<Object?> params, {
     required bool selectNames,
+    bool phonesOnly = false,
   }) {
     final columns = _columns.putIfAbsent(
       table,
@@ -1073,6 +1193,12 @@ class PatientReadRepository {
       'prostheticId',
       'analysisOf',
     };
+    if (phonesOnly) {
+      return '''SELECT $kind kind, seq, id storage_id,
+        patient_id stored_pid, patient_name stored_name,
+        json_object(${identityFields.map((f) => "'$f', ${value(f)}").join(',')}) payload,
+        is_root, is_lookup FROM ${table}_json''';
+    }
     final selected = selectNames
         ? 'is_root = 1'
         : '''EXISTS (SELECT 1 FROM request
@@ -1146,6 +1272,8 @@ class PatientReadRepository {
     List<Object?> params, {
     PatientReadScope? profile,
     Set<String>? names,
+    bool phonesOnly = false,
+    String? profilePhones,
   }) {
     final nameRanges = names == null
         ? null
@@ -1280,7 +1408,7 @@ class PatientReadRepository {
       'analysisOf': ('records', 0),
     };
     final walk = <String>[];
-    if (profile == null || profile.identity.isNotEmpty) {
+    if (profile == null || phonesOnly) {
       for (final (kind, currentTable) in [
         (0, 'records'),
         (1, 'prosthetics'),
@@ -1332,9 +1460,30 @@ class PatientReadRepository {
         (1, 'prosthetics'),
         (2, 'debts'),
       ])
-        _source(table, kind, params, selectNames: names != null),
+        _source(
+          table,
+          kind,
+          params,
+          selectNames: names != null,
+          phonesOnly: phonesOnly,
+        ),
     ].join(' UNION ALL ');
 
+    final String resolved;
+    if (profile == null || phonesOnly) {
+      resolved =
+          "identity_anchor AS (SELECT 1) ${_resolve('projected', '', 'iph', roots: 'is_root = 1')}";
+    } else if (profilePhones == null) {
+      resolved = "resolved AS MATERIALIZED (SELECT *, '' iph FROM projected)";
+    } else {
+      params.add(profilePhones);
+      resolved = '''phones AS MATERIALIZED (
+        SELECT json_extract(value, '\$[0]') k, json_extract(value, '\$[1]') s,
+          json_extract(value, '\$[2]') iph FROM json_each(?)
+        ), resolved AS MATERIALIZED (
+          SELECT p.*, h.iph FROM projected p JOIN phones h ON h.k=p.kind AND h.s=p.seq
+        )''';
+    }
     return '''WITH RECURSIVE request(names, pid, alias, owner_uid, allowed, name_ranges)
       AS (VALUES (?, ?, ?, ?, ?, ?)),
     root_ids(kind, seq) AS MATERIALIZED (${roots.join(' UNION ALL ')}),
@@ -1371,7 +1520,7 @@ class PatientReadRepository {
          ${typedText('analysisOf')} analysisOf
        FROM source),
      projected AS MATERIALIZED (SELECT * FROM metadata),
-    ${profile != null && profile.identity.isEmpty ? "resolved AS MATERIALIZED (SELECT *, '' iph FROM projected)" : "identity_anchor AS (SELECT 1) ${_resolve('projected', '', 'iph', roots: 'is_root = 1')}"},
+    $resolved,
     root_stats AS MATERIALIZED (SELECT count(*) root_stats FROM root_ids),
     closure_stats AS MATERIALIZED (SELECT count(*) closure_stats FROM closure)''';
   }

@@ -102,8 +102,10 @@ Future<T?> showDesktopDialog<T>(
   double width = 560,
   double? maxHeight,
   bool barrierDismissible = true,
+  AnimationStyle? animationStyle,
 }) {
   return showDialog<T>(
+    animationStyle: animationStyle,
     context: context,
     barrierDismissible: barrierDismissible,
     barrierColor: _kBarrier,
@@ -206,11 +208,13 @@ Future<T?> showDesktopPanel<T>(
   required WidgetBuilder builder,
   String? title,
   String? subtitle,
+  AnimationStyle? animationStyle,
 }) {
   final size = MediaQuery.sizeOf(context);
   return showDesktopDialog<T>(
     context,
     builder: builder,
+    animationStyle: animationStyle,
     title: title,
     subtitle: subtitle,
     width: (size.width * .82).clamp(640.0, 1280.0),

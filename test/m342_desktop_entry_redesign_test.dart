@@ -123,7 +123,8 @@ void main() {
       await t.pumpAndSettle();
       expect(find.byKey(const Key('rec-suggest-نور الهدى')), findsNothing);
       expect(t.widget<TextField>(phone).controller!.text, isEmpty);
-      await t.tap(lookup);
+      expect(lookup, findsOneWidget);
+      await t.sendKeyEvent(LogicalKeyboardKey.f2);
       await t.pumpAndSettle();
       expect(find.byKey(const Key('entry-hit-two')), findsNothing);
       await t.tap(find.byKey(const Key('entry-hit-one')));
@@ -131,6 +132,10 @@ void main() {
       expect(t.widget<TextField>(name).controller!.text, 'نور الهدى');
       expect(t.widget<TextField>(phone).controller!.text, '0912345678');
       expect(find.text('100XJ'), findsWidgets);
+      expect(
+        t.widget<TextField>(find.byKey(const Key('rec-amount'))).focusNode!.hasFocus,
+        isTrue,
+      );
       await t.enterText(phone, '091234');
       await t.pumpAndSettle();
       expect(find.text('100XJ'), findsNothing);
@@ -158,6 +163,29 @@ void main() {
   });
 
   group('م342/ب — الحفظُ بلوحة المفاتيح', () {
+    testWidgets('two consecutive visits keep focus and clear patient data', (
+      t,
+    ) async {
+      await boot(t);
+      final before = records();
+      final name = find.byKey(const Key('rec-name'));
+      final phone = find.byKey(const Key('rec-phone'));
+      final amount = find.byKey(const Key('rec-amount'));
+      for (int i = 1; i <= 2; i++) {
+        await t.enterText(name, i == 1 ? 'ريم سمير' : 'ليلى نور');
+        await t.enterText(phone, '091234567$i');
+        await t.enterText(amount, '150');
+        await t.pumpAndSettle();
+        await ctrlEnter(t, shift: true);
+        expect(records(), before + i);
+        expect(find.text('تم الحفظ في هذه الجلسة  •  $i'), findsOneWidget);
+        for (final field in [name, phone, amount]) {
+          expect(t.widget<TextField>(field).controller!.text, isEmpty);
+        }
+        expect(t.widget<TextField>(name).focusNode!.hasFocus, isTrue);
+      }
+    });
+
     testWidgets('🔴 Ctrl+Enter يحفظ ويُغلق كالزرّ', (t) async {
       await boot(t);
       final before = records();

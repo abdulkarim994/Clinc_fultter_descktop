@@ -29,7 +29,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/providers.dart' show reposProvider;
 import '../shell/app_shell.dart' show activeTabProvider;
 import 'patient_profile_target.dart'
-    show resolvePatientProfileTarget, patientProfileForTarget;
+    show resolvePatientProfileTarget, patientProfileForTarget, PatientProfileRoute;
 import 'patients_tab.dart' show patientSearchProvider;
 
 void openPatientProfileByName(
@@ -64,5 +64,5 @@ void openPatientProfileByName(
   }
   Navigator.of(
     context,
-  ).push(MaterialPageRoute(builder: (_) => patientProfileForTarget(target)));
+  ).push(PatientProfileRoute<void>(patientProfileForTarget(target)));
 }
