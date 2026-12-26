@@ -279,14 +279,14 @@ bool _debtRefsMissing(SyncContext ctx, MoneyMonths m) {
 }
 
 Future<void> _readLinks(SyncContext ctx,
-    Future<List<PullRow>> Function(String?,int) read) async {
+    Future<List<PullRow>> Function(String?,int) read, {bool Function()? current}) async {
   const limit = 100;
   String? cursor;
   final seen = <String>{};
   for (var i = 0; i < kMoneyFetchMaxPages; i++) {
-    if (ctx.isStaleEpoch) throw StateError('Stale account');
+    if (ctx.isStaleEpoch || current?.call() == false) throw StateError('Stale request');
     final rows = await read(cursor, limit);
-    if (ctx.isStaleEpoch || rows.length > limit ||
+    if (ctx.isStaleEpoch || current?.call() == false || rows.length > limit ||
         rows.any((r) => !seen.add(r.id))) {
       throw StateError('Invalid financial continuation');
     }
@@ -298,14 +298,76 @@ Future<void> _readLinks(SyncContext ctx,
   throw StateError('Incomplete financial dependencies');
 }
 
+/// The statement uses transaction dates, not the profit income month. Resolve
+/// only the older debts referenced by payments inside this inclusive range.
+List<String> _statementDebts(SyncContext ctx, String from, String to) {
+  final owner = ctx.db.ownerClause();
+  final rows = ctx.db.query('''
+    SELECT DISTINCT coalesce(json_extract(data, '\$.debtId'), debtId) AS linked
+    FROM records WHERE _deleted=0 AND date>=? AND date<=? ${owner.sql}
+    AND coalesce(json_extract(data, '\$.isDebtPayment'), isDebtPayment, 0) <> 0
+  ''', [from, to, ...owner.params]);
+  final ids = <String>{
+    for (final r in rows)
+      if (jsTruthy(r['linked']) && r['linked'] != 'null') '${r['linked']}',
+  };
+  if (ids.isNotEmpty) {
+    final found = ctx.repos.debts.getByIds(ids.toList());
+    ids.removeAll(found.map((d) => '${d['id']}'));
+  }
+  return ids.toList();
+}
+
+/// A successful partial range must never stamp a whole month as complete.
+Future<RangeLoadResult> loadStatementRange(
+  SyncContext ctx, EntityRangeFetchTransport fetcher,
+  String from, String to, {required bool Function() current}
+) async {
+  final months = moneyMonthsOfClosed(from, to);
+  if (months == null || !current() || ctx.isStaleEpoch) return RangeLoadResult.failed;
+  if (fetcher is! MoneyReferenceTransport) {
+    return ensureMoneyMonthsLoaded(ctx, fetcher, months);
+  }
+  final remote = fetcher as MoneyReferenceTransport;
+  try {
+    final coverage = moneyCoverage(ctx, fetcher, months, statement: (from: from, to: to));
+    if (coverage.covered) return RangeLoadResult.loaded;
+    if (coverage.missing.contains('?')) return RangeLoadResult.failed;
+    for (final entity in ['records', 'prosthetics']) {
+      if (!coverage.missing.any((key) => key.startsWith('$entity|'))) continue;
+      final result = await loadEntityRange(ctx, fetcher, entity: entity,
+          from: from, to: to, pageLimit: kMoneyFetchPage,
+          maxPages: kMoneyFetchMaxPages, current: current);
+      if (result.result != RangeLoadResult.loaded || !current() || ctx.isStaleEpoch) {
+        return RangeLoadResult.failed;
+      }
+    }
+    final missing = _statementDebts(ctx, from, to);
+    for (var i = 0; i < missing.length; i += 100) {
+      if (!current() || ctx.isStaleEpoch) return RangeLoadResult.failed;
+      final keys = missing.skip(i).take(100).toList();
+      await _readLinks(ctx, (after, limit) =>
+          remote.fetchDebtLinks(keys, const [], after, limit), current: current);
+    }
+    if (!current() || ctx.isStaleEpoch ||
+        (missing.isNotEmpty && _statementDebts(ctx, from, to).isNotEmpty)) {
+      return RangeLoadResult.failed;
+    }
+    return RangeLoadResult.loaded;
+  } catch (_) {
+    return RangeLoadResult.failed;
+  }
+}
+
 /// 🔴 **هل يغطّي المحليُّ المدى [m] كلَّه؟** (نقيٌّ — قراءاتُ `sync_meta` وقراءةٌ
 /// مقصورةٌ واحدة عند غياب التاريخ الكامل). لا يرمي: أيُّ عطلٍ ⇒ «غير مغطّى»
 /// (الأمانُ أن نُنبّه لا أن نعلن اكتمالاً).
 MoneyCoverage moneyCoverage(
   SyncContext ctx,
   EntityRangeFetchTransport? fetcher,
-  MoneyMonths m,
-) {
+  MoneyMonths m, {
+  ({String from, String to})? statement,
+}) {
   if (fetcher == null) {
     return (covered: true, missing: const <String>[], debtRefsMissing: false);
   }
@@ -320,6 +382,7 @@ MoneyCoverage moneyCoverage(
     final wf = windowFetchedKeys(ctx.db).toSet();
     final missing = <String>[];
     for (final e in kMoneyEntities) {
+      if (statement != null && e != 'records' && e != 'prosthetics') continue;
       for (final mm in monthsIn(m)) {
         final k = '$e|$mm';
         final belowFloor = floor.isNotEmpty && mm.compareTo(floor) < 0;
@@ -335,7 +398,10 @@ MoneyCoverage moneyCoverage(
     // The cursor certifies the hot window, not every debt it references.
     if (!full || floor.isNotEmpty) {
       final upTo = '${getMetaValue(ctx.db, kDebtsHistoryUpToKey) ?? ''}';
-      if (fetcher is MoneyReferenceTransport || upTo.compareTo(m.last) < 0) refs = _debtRefsMissing(ctx, m);
+      if (fetcher is MoneyReferenceTransport || upTo.compareTo(m.last) < 0) {
+        refs = statement == null ? _debtRefsMissing(ctx, m)
+            : missing.isEmpty && _statementDebts(ctx, statement.from, statement.to).isNotEmpty;
+      }
     }
     return (
       covered: missing.isEmpty && !refs,

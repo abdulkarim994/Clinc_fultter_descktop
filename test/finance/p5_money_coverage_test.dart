@@ -114,6 +114,24 @@ class _Links extends FakeEntityRangeFetch implements MoneyReferenceTransport {
 }
 
 void main() {
+  test('statement retry reads one day and its debt, without marking a month complete', () async {
+    final b = await _seeded();
+    addTearDown(b.dispose);
+    final links = _Links(b.server);
+    Future<RangeLoadResult> load() => loadStatementRange(
+        b.b.ctx, links, '2025-02-10', '2025-02-10', current: () => true);
+    expect(await load(), RangeLoadResult.failed);
+    links.fail = false;
+    expect(await load(), RangeLoadResult.loaded);
+    expect(links.requests, ['d1', 'd1']);
+    expect(links.calls.map((r) => r.entity),
+        ['records', 'prosthetics', 'records', 'prosthetics']);
+    expect(links.calls.every((r) => r.from == '2025-02-10' && r.from == r.to), isTrue);
+    expect(moneyCoverage(b.b.ctx, links, _febOnly).covered, isFalse);
+    expect(b.b.repos.records.getById('r2'), isNull);
+    expect(b.b.repos.debts.getById('d1'), isNotNull);
+  });
+
   test('retry resolves only missing debt IDs and never marks earlier months complete', () async {
     final b = await _seeded();
     addTearDown(b.dispose);

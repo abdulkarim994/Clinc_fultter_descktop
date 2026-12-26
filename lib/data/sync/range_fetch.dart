@@ -88,6 +88,7 @@ Future<({RangeLoadResult result, int merged, int fetched})> loadEntityRange(
   required String to,
   int pageLimit = 1000,
   int maxPages = 20,
+  bool Function()? current,
 }) async {
   if (ctx.isStaleEpoch) {
     return (result: RangeLoadResult.failed, merged: 0, fetched: 0);
@@ -105,6 +106,9 @@ Future<({RangeLoadResult result, int merged, int fetched})> loadEntityRange(
     String? afterDate;
     String? afterId;
     for (var page = 0; page < maxPages; page++) {
+      if (ctx.isStaleEpoch || current?.call() == false) {
+        return (result: RangeLoadResult.failed, merged: merged, fetched: fetched);
+      }
       final rows = await fetcher.fetchEntityRange(
         entity,
         from,
@@ -113,7 +117,7 @@ Future<({RangeLoadResult result, int merged, int fetched})> loadEntityRange(
         afterId: afterId,
         limit: pageLimit,
       );
-      if (ctx.isStaleEpoch) {
+      if (ctx.isStaleEpoch || current?.call() == false) {
         return (
           result: RangeLoadResult.failed,
           merged: merged,

@@ -37,6 +37,14 @@ List<ClosedMonthRow> _month(String m, int grand) => [
 ];
 
 void main() {
+  test('historical rates stay frozen and live rates must still match', () {
+    final frozen = serverClosedMonthFromRows(_month('2026-11', 900), '2026-11')!;
+    expect(frozen.acceptsRate(17), isTrue);
+    final live = ServerClosedMonth(frozen.money, 50, live: true);
+    expect(live.acceptsRate(17), isFalse);
+    expect(live.acceptsRate(50), isTrue);
+  });
+
   test('server month parses to identical cents (no drift)', () {
     final s = serverClosedMonthFromRows(_month('2026-11', 195000), '2026-11')!;
     final local = MonthMoney(

@@ -11,6 +11,8 @@ class MoneyCloseException implements Exception {
   const MoneyCloseException(this.code, {this.statusCode});
   final String code;
   final int? statusCode;
+  bool get transient => code == 'statement timeout' ||
+      code == 'offline' || const {408, 429, 502, 503, 504}.contains(statusCode);
   bool get forbidden => statusCode == 403 || code.startsWith('forbidden');
   @override
   String toString() => forbidden
@@ -109,24 +111,64 @@ class MoneyCloseTransport {
   final Future<String?> Function()? onUnauthorized;
   final http.Client _http;
 
-  void close() => _http.close();
+  final _reads = <String, Future<Object?>>{};
+  bool _closed = false;
 
-  Future<Object?> _rpc(String fn, Map<String, Object?> body) async {
+  void close() {
+    _closed = true;
+    _reads.clear();
+    _http.close();
+  }
+
+  // Only idempotent reads share a request. In particular never replay a
+  // reopen/finish/close command after losing the HTTP response.
+  Future<Object?> _read(String fn, Map<String, Object?> body) {
+    final key = jsonEncode([fn, body]);
+    return _reads.putIfAbsent(key, () => _readOnce(fn, body).whenComplete(() {
+      _reads.remove(key);
+    }));
+  }
+
+  Future<Object?> _readOnce(String fn, Map<String, Object?> body) async {
+    try {
+      return await _rpc(fn, body, read: true);
+    } on MoneyCloseException catch (e) {
+      if (!e.transient || _closed || fn == 'read_profit_month' ||
+          e.code == 'statement timeout') {
+        rethrow;
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 350));
+      if (_closed) rethrow;
+      return _rpc(fn, body, read: true);
+    }
+  }
+
+  Future<Object?> _rpc(String fn, Map<String, Object?> body, {bool read = false}) async {
     Future<http.Response> call(String? token) {
       if (token == null || token.isEmpty) {
         throw const MoneyCloseException('unauthorized', statusCode: 401);
       }
-      return _http
-        .post(
-          Uri.parse('${baseUrl.replaceFirst(RegExp(r'/$'), '')}/rest/v1/rpc/$fn'),
-          headers: {
-            'apikey': anonKey,
-            'Authorization': 'Bearer $token',
-            'Content-Type': 'application/json',
-          },
-          body: jsonEncode(body),
-        )
-        .timeout(const Duration(seconds: 60));
+      final url = Uri.parse('${baseUrl.replaceFirst(RegExp(r'/$'), '')}/rest/v1/rpc/$fn');
+      final headers = {
+        'apikey': anonKey,
+        'Authorization': 'Bearer $token',
+        'Content-Type': 'application/json',
+      };
+      if (!read) {
+        return _http.post(url, headers: headers, body: jsonEncode(body))
+            .timeout(const Duration(seconds: 60));
+      }
+      // Abort the underlying read as well. Future.timeout by itself leaves
+      // the old socket consuming a pool slot while the user retries.
+      final abort = Completer<void>();
+      final request = http.AbortableRequest('POST', url, abortTrigger: abort.future)
+        ..headers.addAll(headers)
+        ..body = jsonEncode(body);
+      return _http.send(request).then(http.Response.fromStream)
+          .timeout(const Duration(seconds: 12), onTimeout: () {
+        abort.complete();
+        throw const MoneyCloseException('read timeout');
+      });
     }
     http.Response r;
     try {
@@ -139,7 +181,15 @@ class MoneyCloseTransport {
     } on http.ClientException {
       throw const MoneyCloseException('offline');
     }
-    final decoded = r.body.isEmpty ? null : jsonDecode(utf8.decode(r.bodyBytes));
+    Object? decoded;
+    if (r.bodyBytes.isNotEmpty) {
+      try {
+        decoded = jsonDecode(utf8.decode(r.bodyBytes));
+      } on FormatException {
+        // Gateway errors may be HTML. Preserve the status for retry policy.
+        if (r.statusCode < 400) rethrow;
+      }
+    }
     if (r.statusCode >= 400) {
       final m = decoded is Map ? decoded : const {};
       throw MoneyCloseException(
@@ -154,13 +204,23 @@ class MoneyCloseTransport {
       [for (final e in (d as List? ?? const [])) if (e is Map) f(e)];
 
   /// Closed months come from the server index; only the current month is live.
-  Future<List<ClosedMonthRow>> getYear(String year) async => _rows(
-    await _rpc('get_money_year', {'p_year': year}),
-    ClosedMonthRow.fromJson,
-  );
+  Future<List<ClosedMonthRow>> getYear(String year) async {
+    try {
+      return _rows(await _read('get_money_year', {'p_year': year}),
+          ClosedMonthRow.fromJson);
+    } on MoneyCloseException catch (e) {
+      if (e.code != 'statement timeout' || _closed) rethrow;
+      // Reduce statement work on an overloaded server. Only return a full year.
+      final keys = [for (var m = 1; m <= 12; m++)
+        '$year-${m.toString().padLeft(2, '0')}'];
+      final first = await getMonths(keys.sublist(0, 6));
+      if (_closed) rethrow;
+      return [...first, ...await getMonths(keys.sublist(6))];
+    }
+  }
 
   Future<Map<String,int>> versions(List<String> months) async {
-    final data = await _rpc('clinic_period_versions', {'p_months': months});
+    final data = await _read('clinic_period_versions', {'p_months': months});
     final result = {
       for (final row in data as List)
         row['period'] as String: row['version_no'] as int,
@@ -176,11 +236,11 @@ class MoneyCloseTransport {
 
   Future<List<ClosedMonthRow>> readMonth(String month) async {
     try {
-      return _rows(await _rpc('read_profit_month', {'p_month': month}),
+      return _rows(await _read('read_profit_month', {'p_month': month}),
           ClosedMonthRow.fromJson);
     } on MoneyCloseException catch (e) {
       // Older deployments and large cold months use the asynchronous queue.
-      if (e.statusCode != 404 && !e.code.contains('statement timeout')) {
+      if (_closed || (e.statusCode != 404 && !e.transient)) {
         rethrow;
       }
       return getMonths([month]);
@@ -188,7 +248,7 @@ class MoneyCloseTransport {
   }
 
   Future<List<ClosedMonthRow>> getMonths(List<String> months) async => _rows(
-    await _rpc('get_money_months', {'p_months': months}),
+    await _read('get_money_months', {'p_months': months}),
     ClosedMonthRow.fromJson,
   );
 

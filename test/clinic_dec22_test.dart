@@ -46,6 +46,105 @@ class _Access extends MembershipController {
 }
 
 void main() {
+  testWidgets('stalled profit read frees its slot for the next attempt', (tester) async {
+    var calls = 0;
+    final stalled = Completer<http.Response>();
+    final remote = MoneyCloseTransport(
+      baseUrl: 'https://example.invalid', anonKey: 'test',
+      accessToken: () async => 'test',
+      httpClient: MockClient((req) async {
+        if (++calls == 1) return stalled.future;
+        return http.Response(jsonEncode([{
+          'month':'2024-01', 'source':'empty', 'doctor_pct':0,
+          'fields':{'empty_verified':true},
+        }]),200);
+      }),
+    );
+    addTearDown(remote.close);
+    final first = expectLater(remote.readMonth('2024-01'),
+        throwsA(isA<MoneyCloseException>().having((e) => e.code, 'code', 'read timeout')));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 12));
+    await first;
+    final fresh = await remote.readMonth('2024-01');
+    expect(fresh.single.source, 'empty');
+    expect(calls, 2);
+    stalled.complete(http.Response('[]',200));
+    await tester.pump();
+  });
+
+  testWidgets('retry makes one new monthly request and shows confirmed empty data',
+      (tester) async {
+    final f = Phase3PatientFixture();
+    addTearDown(f.dispose);
+    var calls = 0;
+    final response = Completer<http.Response>();
+    final remote = MoneyCloseTransport(
+      baseUrl: 'https://example.invalid', anonKey: 'test',
+      accessToken: () async => 'test',
+      httpClient: MockClient((req) async {
+        expect(req.url.pathSegments.last, 'read_profit_month');
+        calls++;
+        if (calls == 1) return http.Response('{"code":"XX000"}', 500);
+        return response.future;
+      }),
+    );
+    addTearDown(remote.close);
+    await tester.pumpWidget(ProviderScope(
+      overrides: [
+        localDbProvider.overrideWithValue(f.db),
+        authProvider.overrideWith(_Owner.new),
+        membershipProvider.overrideWith(_Access.new),
+        moneyCloseTransportProvider.overrideWithValue(remote),
+      ],
+      child: MaterialApp(home: Scaffold(body: Consumer(
+        builder: (context, ref, child) => serverProfitBody(
+          ref, '2024-01', 50, (months) => const Text('verified summary'),
+        )!,
+      ))),
+    ));
+    await tester.pump();
+    await tester.pump();
+    expect(calls, 1);
+    await tester.tap(find.textContaining('إعادة تحميل'));
+    await tester.pump();
+    await tester.pump();
+    expect(calls, 2);
+    expect(find.textContaining('إعادة تحميل'), findsNothing);
+    response.complete(http.Response(jsonEncode([{
+      'month':'2024-01', 'source':'empty', 'doctor_pct':0,
+      'fields':{'empty_verified':true},
+    }]),200));
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('verified summary'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  test('concurrent year reads share one request and recover in two bounded halves', () async {
+    final calls = <String>[];
+    final remote = MoneyCloseTransport(
+      baseUrl: 'https://example.invalid', anonKey: 'test',
+      accessToken: () async => 'test',
+      httpClient: MockClient((req) async {
+        final fn = req.url.pathSegments.last;
+        calls.add(fn);
+        if (fn == 'get_money_year') return http.Response('{"code":"57014"}', 500);
+        final keys = jsonDecode(req.body)['p_months'] as List;
+        expect(keys.length, 6);
+        return http.Response(jsonEncode([for(final m in keys) {
+          'month':m,'doctor_pct':0,'source':'empty','fields':{'empty_verified':true},
+        }]),200);
+      }),
+    );
+    addTearDown(remote.close);
+    final both = await Future.wait([remote.getYear('2024'), remote.getYear('2024')]);
+    for (final rows in both) {
+      expect(rows.map((r) => r.month).toSet().length, 12);
+    }
+    expect(calls, ['get_money_year','get_money_months','get_money_months']);
+  });
+
   test(
     'entry search filters the registry before pagination, independent of global history',
     () async {

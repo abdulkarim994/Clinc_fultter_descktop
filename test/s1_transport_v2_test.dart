@@ -170,6 +170,30 @@ void main() {
   });
 
   group('محوّل النطاق', () {
+    test('تعاد صفحة الكشف ذاتها مرة واحدة عند انتهاء مهلة SQL فقط', () async {
+      final calls = <http.Request>[];
+      final client = MockClient((request) async {
+        calls.add(request);
+        if (calls.length == 1) return _json({'code': '57014'}, 500);
+        if (calls.length == 2) {
+          return _json({'rows': [_row('records', 'x', 1)]});
+        }
+        return _json({'code': '42501'}, 403);
+      });
+      final fetcher = SupabaseEntityRangeFetch(_t(client), httpClient: client);
+      addTearDown(fetcher.close);
+      Future<List<PullRow>> read() => fetcher.fetchEntityRange(
+          'records', '2026-02-01', '2026-02-08',
+          afterDate: '2026-02-02', afterId: 'a');
+      expect((await read()).single.id, 'x');
+      expect(calls.length, 2);
+      expect(calls.first.body, calls.last.body);
+      await expectLater(read(), throwsA(isA<TransportException>()));
+      expect(calls.length, 3);
+      expect(calls.every((r) => r.url.path.endsWith('fetch_entity_range_v2')), isTrue);
+    });
+
+
     test('v2 بـp_to حصريّ (يوماً بعد) وتُقرأ rows', () async {
       Map? sent;
       String? fn;

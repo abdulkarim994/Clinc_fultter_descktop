@@ -46,7 +46,7 @@ import 'scoped_money_reads.dart'
 import 'statement_logic.dart';
 import '../../widgets/app_skeleton.dart';
 import '../appointments/appointments_range.dart' show apptRangeFetcherProvider;
-import '../../data/sync/money_coverage.dart' show ensureMoneyMonthsLoaded, moneyMonthsOfClosed, moneyCoverage;
+import '../../data/sync/money_coverage.dart' show loadStatementRange, moneyMonthsOfClosed, moneyCoverage;
 import '../../data/sync/range_fetch.dart' show RangeLoadResult;
 import 'finance_screen.dart' show financeRevProvider;
 import '../appointments/appointments_tab.dart' show apptRevProvider;
@@ -153,7 +153,8 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
     String? failure;
     try {
       if (months == null) throw const FormatException();
-      if (fetcher != null && !moneyCoverage(contextAtStart, fetcher, months).covered) {
+      if (fetcher != null && !moneyCoverage(contextAtStart, fetcher, months,
+          statement: (from: _from, to: _to)).covered) {
         if (statementPatientScoped(name) && statementPatientExact(repos, name)) {
           final id = repos.patients.profileCandidates(name).single['id'] as String;
           final result = await ref.read(syncEngineProvider).fetchPatientHistoryOutcome(key: id);
@@ -161,8 +162,8 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
         } else if (statementFetchRange(_from, _to).capped) {
           failure = 'اختر فترة لا تتجاوز 12 شهراً';
         } else {
-          final result = await ensureMoneyMonthsLoaded(contextAtStart, fetcher, months);
-          if (result != RangeLoadResult.loaded || !moneyCoverage(contextAtStart, fetcher, months).covered) {
+          final result = await loadStatementRange(contextAtStart, fetcher, _from, _to, current: current);
+          if (result != RangeLoadResult.loaded) {
             failure = 'تعذّر استكمال بيانات الفترة';
           }
         }

@@ -5,6 +5,7 @@ library;
 import 'dart:async';
 import 'dart:convert';
 import '../../data/db/local_db.dart';
+import '../../data/rates/rate_snapshot.dart' show resolveDoctorPct;
 import '../../data/sync/db_sync.dart' show getMetaValue;
 import '../../widgets/app_skeleton.dart';
 import '../staff/staff_session.dart' show currentStaffProvider;
@@ -29,7 +30,11 @@ bool moneyServerCloseEnabled(Map<String, Object?> config) {
 
 /// شهرٌ مقفلٌ مخدومٌ من الخادم.
 class ServerClosedMonth {
-  const ServerClosedMonth(this.money, this.doctorPct);
+  const ServerClosedMonth(this.money, this.doctorPct, {this.live = false});
+  final bool live;
+  // Closed amounts belong to the rate frozen at close. An explicitly
+  // verified empty month has no split to validate against today's rate.
+  bool acceptsRate(num current) => !live || doctorPct == current;
   final MonthMoney money;
   final num doctorPct;
 }
@@ -44,7 +49,8 @@ ServerClosedMonth? serverClosedMonthFromRows(
   if (rows.isEmpty) return null;
   bool okSource(ClosedMonthRow r) =>
       r.source == 'closed' || (allowLive && r.source == 'live');
-  if (rows.any((r) => r.month != month || !okSource(r) || r.pendingReclose)) {
+  if (rows.any((r) => r.month != month || !okSource(r) || r.pendingReclose ||
+      r.source != rows.first.source || r.revision != rows.first.revision)) {
     return null;
   }
   // يحتاج ordinal العيادة (ord) ضمن الحقول — يأتي من الخادم كما في اللقطات.
@@ -61,7 +67,8 @@ ServerClosedMonth? serverClosedMonthFromRows(
   ];
   final parsed = parseMoneySnapshotRows(snapRows, month);
   if (parsed == null) return null;
-  return ServerClosedMonth(parsed.money, parsed.doctorPct);
+  return ServerClosedMonth(parsed.money, parsed.doctorPct,
+      live: rows.first.source == 'live');
 }
 
 /// أشهر سنةٍ كاملة: month → مقفل مخدوم. الأشهر الحيّة/المعلّقة/غير السليمة غائبة.
@@ -274,8 +281,16 @@ typedef ProfitPeriod = ({
 final profitCalendarProvider = Provider.autoDispose<DateTime>((ref) {
   final now = DateTime.now();
   final next = DateTime(now.year, now.month + 1);
-  final timer = Timer(next.difference(now), ref.invalidateSelf);
-  ref.onDispose(timer.cancel);
+  Timer? timer;
+  void cancel() => timer?.cancel();
+  void schedule() {
+    cancel();
+    timer = Timer(next.difference(DateTime.now()), ref.invalidateSelf);
+  }
+  schedule();
+  ref.onCancel(cancel);
+  ref.onResume(schedule);
+  ref.onDispose(cancel);
   return DateTime(now.year, now.month);
 });
 
@@ -302,6 +317,8 @@ final profitPeriodProvider = StreamProvider.autoDispose
       final staff = ref.watch(currentStaffProvider);
       ref.watch(accountEpochProvider);
       final rev = ref.watch(financeRevProvider);
+      final rate = ref.watch(appConfigProvider.select((cfg) =>
+          resolveDoctorPct(cfg)));
       final online = ref.watch(onlineProvider);
       if (session is! SignedIn ||
           session.user.uid != db.getOwnerUid() ||
@@ -367,7 +384,7 @@ final profitPeriodProvider = StreamProvider.autoDispose
               final row = local.rows.first;
               if (row.source == 'live' && versions[m] == -1) {
                 final age = DateTime.now().difference(local.at);
-                return age.isNegative ||
+                return row.doctorPct != rate || age.isNegative ||
                     age >= const Duration(minutes: 2) ||
                     _liveRevisions[db]?[store._key(m)] != rev;
               }
@@ -376,7 +393,9 @@ final profitPeriodProvider = StreamProvider.autoDispose
                   : row.source != 'closed' || versions[m] != row.revision;
             }).toList();
           } on MoneyCloseException catch (e) {
-            if (e.statusCode != 404) rethrow;
+            // Failure to read the version index cannot certify cached totals.
+            // Read the requested summaries directly in that case.
+            if (e.statusCode != 404 && !e.transient) rethrow;
           }
         }
         for (var attempt = 0; attempt <= 15 && ref.mounted; attempt++) {
@@ -485,7 +504,7 @@ Widget? serverProfitBody(
   final provider = profitPeriodProvider(period);
   final state = ref.watch(provider);
   final data = state.value;
-  if (state.isLoading && !state.hasError) {
+  if (state.isLoading) {
     return SingleChildScrollView(
       padding: const EdgeInsets.all(16),
       child: AppSkeleton(
@@ -497,19 +516,21 @@ Widget? serverProfitBody(
   if (!state.hasError && data != null) {
     if (data.pending > 0 && data.months.isEmpty) {
       return Center(
-        child: Text(
-          'بانتظار إقفال الأشهر المتبقية (${data.pending})',
+        child: TextButton.icon(
           key: const Key('money-closing-placeholder'),
+          onPressed: () => ref.invalidate(provider, asReload: true),
+          icon: const Icon(Icons.refresh),
+          label: Text('بانتظار إقفال الأشهر المتبقية (${data.pending})، إعادة التحقق'),
         ),
       );
     }
-    if (data.months.values.every((m) => m.doctorPct == pct)) {
+    if (data.months.values.every((m) => m.acceptsRate(pct))) {
       if (!data.stale) return render(data.months);
       final date = data.saved?.toLocal().toString().substring(0, 16);
       return Column(
         children: [
           TextButton.icon(
-            onPressed: () => ref.invalidate(provider),
+            onPressed: () => ref.invalidate(provider, asReload: true),
             icon: const Icon(Icons.refresh),
             label: Text(
               data.pending > 0
@@ -524,9 +545,11 @@ Widget? serverProfitBody(
   }
   return Center(
     child: TextButton.icon(
-      onPressed: () => ref.invalidate(provider),
+      onPressed: () => ref.invalidate(provider, asReload: true),
       icon: const Icon(Icons.refresh),
-      label: const Text('تعذر التحقق من ملخص الأرباح، إعادة تحميل'),
+      label: Text(data != null && !state.hasError
+          ? 'تغيّرت نسبة الطبيب. أعد تحميل الملخص'
+          : 'تعذر التحقق من ملخص الأرباح، إعادة تحميل'),
     ),
   );
 }

@@ -31,7 +31,11 @@ class SupabaseEntityRangeFetch implements EntityRangeFetchTransport, MoneyRefere
   final SupabaseTransport transport;
   final http.Client _http;
 
-  void close() => _http.close();
+  bool _closed = false;
+  void close() {
+    _closed = true;
+    _http.close();
+  }
 
   /// S1 — `fetch_entity_range_v2` غائبةٌ على الخادم في هذه الجلسة ⇒ القديمة.
   bool _v2Missing = false;
@@ -48,6 +52,20 @@ class SupabaseEntityRangeFetch implements EntityRangeFetchTransport, MoneyRefere
   }
 
   Future<Object?> _rpc(String fn, Map<String, Object?> params) async {
+    try {
+      return await _request(fn, params);
+    } on TransportException catch (e) {
+      if (_closed || (e.code != '57014' &&
+          !const {502,503,504}.contains(e.statusCode))) {
+        rethrow;
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 350));
+      if (_closed) rethrow;
+      return _request(fn, params);
+    }
+  }
+
+  Future<Object?> _request(String fn, Map<String, Object?> params) async {
     final t = transport;
     Future<http.Response> call(String? token) => _http
         .post(
@@ -69,12 +87,16 @@ class SupabaseEntityRangeFetch implements EntityRangeFetchTransport, MoneyRefere
     }
     final body = utf8.decode(res.bodyBytes, allowMalformed: true);
     if (res.statusCode >= 400) {
+      String? code;
       String msg = body;
       try {
         final b = jsonDecode(body);
-        if (b is Map) msg = '${b['message'] ?? b['error'] ?? body}';
+        if (b is Map) {
+          code = b['code']?.toString();
+          msg = '${b['message'] ?? b['error'] ?? body}';
+        }
       } catch (_) {}
-      throw TransportException(msg, statusCode: res.statusCode);
+      throw TransportException(msg, statusCode: res.statusCode, code: code);
     }
     return body.isEmpty ? null : jsonDecode(body);
   }

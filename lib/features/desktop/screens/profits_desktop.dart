@@ -221,7 +221,7 @@ class _DesktopProfitsScreenState
                 final prior = years.contains(previous)
                     ? ref.watch(profitPeriodProvider(previous)).asData?.value : null;
                 final comparison = prior != null && prior.pending == 0 && !prior.stale &&
-                    prior.months.values.every((m)=>m.doctorPct == doctorPct)
+                    prior.months.values.every((m)=>m.acceptsRate(doctorPct))
                     ? serverYearView(previous, prior.months,
                         frozenRowsOf: (m) => frozenClinicProfitRows(cfg, m)) : null;
                 return _yearlyRender(view.report, comparison?.report, view.clinicRows, cur, ratesOn);

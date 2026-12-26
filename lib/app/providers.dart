@@ -421,6 +421,12 @@ final bookingAlertsTransportProvider =
     });
 
 final moneyCloseTransportProvider = Provider<MoneyCloseTransport?>((ref) {
+  // Scope any shared in-flight summary reads to this permission lease.
+  ref.watch(accountEpochProvider);
+  ref.watch(membershipProvider.select((s) => (
+    s.membership?.tenantId, s.membership?.permissionEpoch,
+    s.membership?.epoch, s.locked, s.permissionLeaseExpired,
+  )));
   final cfg = ref.watch(cloudConfigProvider);
   if (cfg == null) return null;
   final auth = ref.watch(supabaseAuthProvider);
