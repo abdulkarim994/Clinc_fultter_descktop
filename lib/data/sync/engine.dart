@@ -349,7 +349,7 @@ class SyncEngine {
       // null ⇒ المسارُ القديمُ حرفياً (تمهيد النشطين ثم السحب الكامل).
       var fastDone = false;
       try {
-        final fb = await runWindowBootstrap(ctx, onProgress: (p) {
+        final fb = await runWindowBootstrap(ctx, retryStartup: _accessRequested, onProgress: (p) {
           if (p.coreReady && !_coreReady.isCompleted) _coreReady.complete();
           _emitStatus(_buildCounts(
               phase: 'bootstrap',
@@ -363,6 +363,8 @@ class SyncEngine {
           merged += fb;
           _syncedTotal += fb;
         }
+      } on MembershipRevokedException {
+        rethrow;
       } catch (_) {/* سحبٌ كاملٌ كما كان */}
       if (_accessRequested) await _ensureStartupAccess(reason);
       if (ctx.isStaleEpoch) return _stoppedCycle;

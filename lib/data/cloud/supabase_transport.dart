@@ -25,7 +25,9 @@ import 'membership_transport.dart'
     show MembershipRevokedException, isMembershipRevokedPayload;
 
 class TransportException implements Exception {
-  TransportException(this.message, {this.statusCode});
+  TransportException(this.message, {this.statusCode, this.code});
+
+  final String? code;
 
   final String message;
   final int? statusCode;
@@ -147,6 +149,7 @@ class SupabaseTransport
     final body = utf8.decode(res.bodyBytes, allowMalformed: true);
     if (res.statusCode >= 400) {
       String msg = body;
+      String? code;
       try {
         final b = jsonDecode(body);
         // م-عزل — خطأٌ خادميٌّ يحمل رمز «العضوية موقوفة» (استثناءُ
@@ -154,11 +157,14 @@ class SupabaseTransport
         if (isMembershipRevokedPayload(b)) {
           throw const MembershipRevokedException();
         }
-        if (b is Map) msg = '${b['message'] ?? b['error'] ?? body}';
+        if (b is Map) {
+          code = b['code']?.toString();
+          msg = '${b['message'] ?? b['error'] ?? body}';
+        }
       } on MembershipRevokedException {
         rethrow;
       } catch (_) {}
-      throw TransportException(msg, statusCode: res.statusCode);
+      throw TransportException(msg, statusCode: res.statusCode, code: code);
     }
     return body.isEmpty ? null : jsonDecode(body);
   }
@@ -876,8 +882,28 @@ class SupabaseTransport
     if (isMembershipRevokedPayload(data)) {
       throw const MembershipRevokedException();
     }
-    final map = data is Map ? data : const {};
+    if (data is! Map || data['rows'] is! List ||
+        data['high_water'] is! int || (data['high_water'] as int) <= 0 ||
+        (highWater != null && data['high_water'] != highWater) ||
+        data['error'] != null) {
+      throw const FormatException('Incomplete startup response');
+    }
+    final map = data;
+    for (final row in map['rows'] as List) {
+      if (row is! Map || row['id'] is! String || row['entity'] is! String ||
+          row['payload'] is! Map || row['server_seq'] is! int ||
+          row['txid'] is! int) {
+        throw const FormatException('Invalid startup row');
+      }
+    }
     final n = map['next'];
+    final phase = after?.phase ?? 0;
+    if ((map['has_more'] == true && n == null) ||
+        (n != null && (n is! Map || n['phase'] is! int ||
+            (n['phase'] != phase && n['phase'] != phase + 1) ||
+            (n['phase'] == phase && n['a'] == after?.a && n['b'] == after?.b)))) {
+      throw const FormatException('Invalid startup cursor');
+    }
     return BootstrapWindowPage(
       rows: _toPullRows(map['rows']),
       next: n is Map

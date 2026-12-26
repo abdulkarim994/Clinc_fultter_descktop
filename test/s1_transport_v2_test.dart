@@ -222,6 +222,28 @@ void main() {
   });
 
   group('bootstrapWindow (SupabaseTransport)', () {
+    test('preserves the SQL cancellation code on a failed page', () async {
+      final t = _t(MockClient((r) async =>
+          _json({'code': '57014', 'message': 'cancelled'}, 500)));
+      await expectLater(t.bootstrapWindow(since: '2026-01-01'), throwsA(
+          isA<TransportException>().having((e) => e.code, 'SQL state', '57014')));
+    });
+
+    test('rejects partial or nonadvancing bootstrap pages', () async {
+      for (final data in [
+        {'high_water': 1},
+        {'rows': [], 'high_water': 1, 'has_more': true},
+        {'rows': [null], 'high_water': 1},
+        {'rows': [], 'high_water': 1, 'next': {'phase': 1}},
+        {'rows': [], 'high_water': 2},
+      ]) {
+        final t = _t(MockClient((r) async => _json(data)));
+        await expectLater(t.bootstrapWindow(since: '2026-01-01',
+            after: const BootstrapCursor(phase: 1), highWater: 1),
+            throwsFormatException);
+      }
+    });
+
     test('يحلّل الصفحة والمؤشّر ويمرّر high_water', () async {
       Map? sent;
       final t = _t(MockClient((r) async {

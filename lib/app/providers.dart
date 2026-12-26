@@ -548,6 +548,9 @@ class MembershipState {
 }
 
 class MembershipController extends Notifier<MembershipState> {
+  Future<bool>? _renewing;
+  int? _renewingEpoch;
+  int _generation = 0;
   DateTime? _lastAttemptAt;
   Duration? _permissionGrantedAt;
 
@@ -557,6 +560,9 @@ class MembershipController extends Notifier<MembershipState> {
 
   @override
   MembershipState build() {
+    _generation++;
+    _renewing = null;
+    _lastAttemptAt = null;
     // A restart invalidates the monotonic lease. The persisted membership is
     // metadata only; sensitive sections stay closed until an online renewal.
     _permissionGrantedAt = null;
@@ -612,6 +618,8 @@ class MembershipController extends Notifier<MembershipState> {
 
   /// الخادم قال: أُوقف. يُحفظ ليبقى القفل بعد إعادة التشغيل دون اتصال.
   void markRevoked() {
+    _generation++;
+    _renewing = null;
     try {
       setMetaValue(ref.read(localDbProvider), kMembershipRevokedKey, '1');
     } catch (_) {
@@ -622,7 +630,20 @@ class MembershipController extends Notifier<MembershipState> {
 
   /// تجديد العضوية: عند الدخول ([force]) وبعد كل مزامنةٍ ناجحة (بحدّ 12 ساعة).
   /// يعيد true عند تجديدٍ ناجح. **لا يرمي أبداً.**
-  Future<bool> renewIfDue({bool force = false}) async {
+  Future<bool> renewIfDue({bool force = false}) {
+    // Authentication starts renewal before the login gate mounts. Join the
+    // network request before consulting the attempt cooldown.
+    final pending = _renewing;
+    if (pending != null && _renewingEpoch == currentAccountEpoch) return pending;
+    _renewingEpoch = currentAccountEpoch;
+    final request = _renew(force, _generation);
+    _renewing = request;
+    return request.whenComplete(() {
+      if (identical(_renewing, request)) _renewing = null;
+    });
+  }
+
+  Future<bool> _renew(bool force, int generation) async {
     final t = ref.read(membershipTransportProvider);
     if (t == null) return false;
     if (!force && state.revoked) return false;
@@ -653,17 +674,17 @@ class MembershipController extends Notifier<MembershipState> {
     try {
       m = await t.renewMembership();
     } on MembershipRevokedException {
-      if (epoch != currentAccountEpoch) return false;
+      if (!ref.mounted || generation != _generation || epoch != currentAccountEpoch) return false;
       markRevoked();
       return false;
     } catch (_) {
       // أوفلاين أو خادمٌ بلا الدالة: التخبئةُ تحكم، والعقدُ يُعاد حسابُه.
-      if (epoch != currentAccountEpoch) return false;
+      if (!ref.mounted || generation != _generation || epoch != currentAccountEpoch) return false;
       recompute();
       return false;
     }
     // خروجٌ/تبديلُ حسابٍ أثناء الانتظار: لا نكتب فوق حسابٍ جديد.
-    if (epoch != currentAccountEpoch) return false;
+    if (!ref.mounted || generation != _generation || epoch != currentAccountEpoch) return false;
     if (!m.active) {
       markRevoked();
       return false;

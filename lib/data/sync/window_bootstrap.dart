@@ -18,6 +18,7 @@
 ///   فلا يُعرض شهرٌ قديمٌ كأنه مكتمل (المؤشّرُ الموجب وحده كان يعني «تاريخٌ كامل»).
 library;
 
+import '../cloud/supabase_transport.dart' show TransportException;
 import '../cloud/membership_transport.dart' show MembershipRevokedException;
 import 'context.dart';
 import 'db_sync.dart' show getMetaValue, setMetaValue;
@@ -28,6 +29,7 @@ import 'recovery_reset.dart' show isHotReplayPending;
 import 'space_maintenance.dart' show addEvictedIndexInTx;
 import 'transport.dart'
     show
+        BootstrapWindowPage,
         BootstrapCursor,
         BootstrapWindowTransport,
         BootstrapWindowUnavailable;
@@ -79,19 +81,48 @@ typedef BootstrapProgress = ({
 /// عددُ أشهر النافذة بما فيها الشهرُ الحاليّ.
 int bootstrapMonthsTotal([int months = kFastBootMonths]) => months + 1;
 
-/// المرحلةُ 2 تبدأ من المرحلة 3 (records) وتتخطّى 6 (المواعيد: غطّتها المرحلة 1
-/// كاملةً) وتقف قبل 9 (الديون المفتوحة القديمة: مجموعةٌ جزئيّةٌ مما جلبته المرحلة 1).
+// Retry only a server-cancelled read, at the same cursor and snapshot.
+// A client-side timeout can leave work running and must not spawn duplicates.
+Future<BootstrapWindowPage> _startupPage(
+  SyncContext ctx,
+  BootstrapWindowTransport transport, {
+  required String since,
+  required BootstrapCursor after,
+  required int? highWater,
+  String? apptSince,
+}) async {
+  for (var retry = 0; ; retry++) {
+    if (ctx.isStaleEpoch || !ctx.isOnline()) {
+      throw StateError('Inactive startup context');
+    }
+    try {
+      final page = await transport.bootstrapWindow(
+        since: since,
+        apptSince: apptSince,
+        after: after,
+        highWater: highWater,
+        limit: kBootstrapPageSize >> retry,
+      );
+      if (after.phase == 1 || after.phase == 2) {
+        final expected = after.phase == 1 ? 'settings' : 'employees';
+        if (page.rows.any((row) => row.entity != expected)) {
+          throw const FormatException('Unexpected startup entity');
+        }
+      }
+      return page;
+    } on TransportException catch (e) {
+      if (e.code != '57014' || retry >= 2) rethrow;
+      await Future<void>.delayed(Duration(milliseconds: 250 << retry));
+    }
+  }
+}
 
-/// يشغّل التمهيد السريع على مرحلتين. يعيد عددَ الصفوف المدموجة، أو `null` إن لم
-/// يُنفَّذ/فشل (والمنادي يكمل بالسحب الكامل العاديّ). لا يرمي أبداً.
-///
-/// المرحلة 1: `since` = أولُ الشهر الحاليّ (+ ديونٌ مفتوحةٌ قديمة ومرتبطاتها
-/// كاملةً — العقدُ لا يسمح باستثنائها بثمنٍ زهيد؛ الصحّةُ أولاً). بعدها
-/// [onProgress] بـ `coreReady`. المؤشّرُ **لا يُكتب**.
-/// المرحلة 2: `since` = بدايةُ النافذة؛ المؤشّرُ = `high_water` **النداء الأول**.
+/// Load settings and staff before clinical pages. Commit the high-water
+/// mark only after all phases. Membership revocation stops the entire cycle.
 Future<int?> runWindowBootstrap(
   SyncContext ctx, {
   DateTime? now,
+  bool retryStartup = false,
   void Function(BootstrapProgress p)? onProgress,
 }) async {
   if (ctx.isStaleEpoch) return null;
@@ -109,7 +140,7 @@ Future<int?> runWindowBootstrap(
     }
     final fails =
         int.tryParse('${getMetaValue(ctx.db, fastBootFailKey) ?? ''}') ?? 0;
-    if (fails >= kFastBootMaxFails) return null;
+    if (fails >= kFastBootMaxFails && !retryStartup) return null;
     if (!ctx.isOnline()) return null;
     if (ctx.isStaleEpoch) return null;
 
@@ -152,12 +183,12 @@ Future<int?> runWindowBootstrap(
       if (ctx.isStaleEpoch) throw StateError('bootstrap_window: stale epoch');
       var cur = BootstrapCursor(phase: phase);
       for (var i = 0; i < 100000; i++) {
-        final pg = await bt.bootstrapWindow(
+        final pg = await _startupPage(
+          ctx, bt,
           since: coreSinceStr,
           apptSince: apptSince,
           after: cur,
           highWater: highWater,
-          limit: kBootstrapPageSize,
         );
         if (ctx.isStaleEpoch) throw StateError('bootstrap_window: stale epoch');
         highWater ??= pg.highWater;
@@ -225,6 +256,8 @@ Future<int?> runWindowBootstrap(
     monthsDone = total;
     report(1, core: true, done: true);
     return merged;
+  } on MembershipRevokedException {
+    rethrow;
   } on BootstrapWindowUnavailable {
     if (ctx.isStaleEpoch) return null;
     try {
@@ -264,13 +297,11 @@ Future<bool> recoverStartupAccess(SyncContext ctx) async {
             !seen.add((cursor.a, cursor.b))) {
           return false;
         }
-        final page = await api.bootstrapWindow(
-          since: since, after: cursor, highWater: water, limit: kBootstrapPageSize,
-        ).timeout(const Duration(seconds: 10));
+        final page = await _startupPage(
+          ctx, api, since: since, after: cursor, highWater: water,
+        );
         if (ctx.isStaleEpoch || page.highWater <= 0) return false;
         water ??= page.highWater;
-        final entity = phase == 1 ? 'settings' : 'employees';
-        if (page.rows.any((row) => row.entity != entity)) return false;
         if (page.rows.isNotEmpty) await mergePageInBatches(ctx, page.rows);
         if (ctx.isStaleEpoch) return false;
         final next = page.next;

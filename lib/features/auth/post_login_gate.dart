@@ -1442,7 +1442,7 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
     // unsynchronised clinical writes fenced until this engine proves readiness.
     if (!localReady && ref.read(membershipProvider).membership == null &&
         ref.read(membershipTransportProvider) != null) {
-      await ref.read(membershipProvider.notifier).renewIfDue()
+      await ref.read(membershipProvider.notifier).renewIfDue(force: true)
           .timeout(const Duration(seconds: 8),onTimeout:()=>false);
       if (!currentWelcome()) return;
     }

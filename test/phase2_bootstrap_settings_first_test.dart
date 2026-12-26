@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:dental_clinic_flutter/data/cloud/membership_transport.dart';
+import 'package:dental_clinic_flutter/data/cloud/supabase_transport.dart';
 import 'package:dental_clinic_flutter/data/db/local_db.dart';
 import 'package:dental_clinic_flutter/data/repositories/repositories.dart';
 import 'package:dental_clinic_flutter/data/sync/context.dart';
@@ -50,6 +52,8 @@ class _Server extends FakeSyncServer {
   bool blocked = false;
   bool unavailable = false;
   bool failSettings = false;
+  int settingsCancellations = 0;
+  bool revoked = false;
   bool floorOnPatient = false;
   int pulls = 0;
   final patientEntered = Completer<void>();
@@ -79,6 +83,11 @@ class _Server extends FakeSyncServer {
       apptSince: apptSince,
       limit: limit,
     ));
+    if (revoked) throw const MembershipRevokedException();
+    if (phase == 1 && cursor.a != null && settingsCancellations > 0) {
+      settingsCancellations--;
+      throw TransportException('statement timeout', statusCode: 500, code: '57014');
+    }
     if (unavailable) {
       throw const BootstrapWindowUnavailable('synthetic missing');
     }
@@ -195,6 +204,29 @@ void main() {
     db.close();
     tmp.deleteSync(recursive: true);
     syncFlags.resetForTest();
+  });
+
+  test('startup retries a cancelled page without moving the cursor', () async {
+    setMetaValue(db, fastBootFailKey, '2');
+    expect(await runWindowBootstrap(ctx), isNull);
+    server.settingsCancellations = 2;
+    final result = await SyncEngine(ctx).syncStartup(needsAccess: true);
+    expect(result.ok, isTrue);
+    final attempts = server.requests.where((r) => r.cursor.phase == 1).skip(1);
+    expect(attempts.map((r) => r.limit), [2000, 1000, 500]);
+    expect(attempts.map((r) => r.cursor.a), everyElement('page-key'));
+    expect(attempts.map((r) => r.highWater), everyElement(_highWater));
+    expect(settingsReady(), isTrue);
+    expect(getMetaValue(db, fastBootFailKey), '0');
+  });
+
+  test('revoked access stops startup before any fallback pull', () async {
+    server.revoked = true;
+    final result = await SyncEngine(ctx).syncStartup(needsAccess: true);
+    expect(result.status, 'revoked');
+    expect(server.requests.length, 1);
+    expect(server.pulls, 0);
+    expectNoCompletion();
   });
 
   test('startup with an existing cursor confirms access before normal pull', () async {

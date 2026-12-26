@@ -6,6 +6,8 @@ import 'package:dental_clinic_flutter/app/providers.dart';
 import 'package:dental_clinic_flutter/core/auth/auth_contracts.dart';
 import 'package:dental_clinic_flutter/core/app_version.dart';
 import 'package:dental_clinic_flutter/data/cloud/cloud_config.dart';
+import 'package:dental_clinic_flutter/data/cloud/membership_transport.dart';
+import 'package:dental_clinic_flutter/data/cloud/supabase_transport.dart';
 import 'package:dental_clinic_flutter/data/license/clinic_access.dart';
 import 'package:dental_clinic_flutter/data/license/license_state.dart';
 import 'package:dental_clinic_flutter/core/theme/app_theme.dart';
@@ -29,6 +31,22 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'staff_test_session.dart' show staffAdminSession;
+
+class _DelayedOwner extends FakeMembershipTransport {
+  _DelayedOwner() : super(const Membership(
+    tenantId: 'startup-user', role: 'owner', clinics: [], active: true,
+    leaseDays: 7, lastRenewedAt: null, epoch: 1, isOwner: true,
+  ));
+
+  final pending = Completer<void>();
+
+  @override
+  Future<Membership> renewMembership() async {
+    renewCalls++;
+    await pending.future;
+    return current;
+  }
+}
 
 class _Auth extends AuthController {
   int logouts = 0;
@@ -85,6 +103,7 @@ class _Server extends FakeSyncServer
   int probes = 0;
   int pulls = 0;
   int windows = 0;
+  bool cancelFirstPage = false;
   final phases = <int>[];
   bool probeFails = false;
   bool configured = true;
@@ -139,6 +158,9 @@ class _Server extends FakeSyncServer
   }) async {
     windows++;
     phases.add(after!.phase);
+    if (cancelFirstPage && windows == 1) {
+      throw TransportException('cancelled', statusCode: 500, code: '57014');
+    }
     if (after.phase == 3) await clinical?.future;
     if (after.phase == 0) await core?.future;
     if (after.phase == 6) await archive?.future;
@@ -221,8 +243,10 @@ void main() {
   var cloudMode = false;
   var noProbe = false;
   late List<String> cycles;
+  _DelayedOwner? delayedOwner;
 
   setUp(() {
+    delayedOwner = null;
     syncFlags.resetForTest();
     setAppVersionForTest('1.0.0');
     syncFlags.fastFirstSync = true;
@@ -235,6 +259,7 @@ void main() {
     container = ProviderContainer(
       overrides: [
         staffAdminSession(),
+        membershipTransportProvider.overrideWith((ref) => delayedOwner),
         dbDirProvider.overrideWithValue(dir.path),
         localDbProvider.overrideWithValue(db),
         authProvider.overrideWith(_Auth.new),
@@ -355,6 +380,29 @@ void main() {
       expect(300 + 2800 + 500, 3600);
     },
   );
+
+  testWidgets('cold owner login joins renewal and survives a cancelled settings query',
+      (tester) async {
+    twoClinics();
+    final owner = delayedOwner = _DelayedOwner();
+    server.cancelFirstPage = true;
+    server.core = Completer<void>();
+    final renewal = container.read(membershipProvider.notifier).renewIfDue(force: true);
+    await mount(tester, explicit: true);
+    await tick(tester, 1500);
+    expect(server.phases.take(4), [1, 1, 2, 0]);
+    expect(find.byType(AppShellScreen), findsNothing);
+    owner.pending.complete();
+    await tick(tester, 1200);
+    expect(await renewal, isTrue);
+    expect(owner.renewCalls, 1);
+    expect(find.byType(AppShellScreen), findsOneWidget);
+    expect(container.read(initialDataPendingProvider), isTrue);
+    expect(server.pulls, 0);
+    await release(tester);
+    expect(container.read(initialDataPendingProvider), isFalse);
+    await tester.pumpWidget(const SizedBox());
+  });
 
   testWidgets(
     'explicit local setup starts load before entrance, opens in 800ms without probe',
