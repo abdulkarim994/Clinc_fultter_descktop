@@ -50,6 +50,10 @@ class WireOp {
   };
 }
 
+class IncompleteAcknowledgement implements Exception {
+  const IncompleteAcknowledgement();
+}
+
 class ApplyAck {
   const ApplyAck({
     required this.opId,
@@ -78,8 +82,7 @@ class ApplyAck {
   /// المحرك — وهو صامتٌ تماماً: لا سطرَ في `conflict_log` ولا إشارةَ في
   /// الواجهة.)
   ///
-  /// null = خادمٌ أقدمُ لا يُرسل الحقل ⇒ يُعامل «مطبَّقاً» فيبقى السلوكُ
-  /// القديم حرفياً (توافقٌ للخلف).
+  /// الإقرار القديم بلا هذا الحقل لا يُقبل إلا مع رقم تسلسلي موجب.
   final bool? applied;
 
   /// م215 — ساعةُ الصفِّ على الخادم بعد الدفعة. تُقارن بساعتنا: تطابُقُها

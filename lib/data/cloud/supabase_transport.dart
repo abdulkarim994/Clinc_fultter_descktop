@@ -204,26 +204,39 @@ class SupabaseTransport
     if (isMembershipRevokedPayload(data)) {
       throw const MembershipRevokedException();
     }
-    final results = data is Map
-        ? (data['results'] as List? ?? const [])
-        : const [];
-    return [
-      for (final r in results.whereType<Map>())
-        ApplyAck(
-          opId: '${r['op_id']}',
-          id: '${r['id']}',
-          serverSeq: (r['server_seq'] as num?)?.toInt(),
-          rejected: r['rejected'] == null ? null : '${r['rejected']}',
-          // م215 — العلمان كانا يُرسَلان من `apply_changes` ويُطرحان هنا
-          // طرحاً كاملاً: `applied` (أطُبّقت كتابتُنا أم غلبَتها ساعةُ
-          // الخادم) و`skipped` (عمليةٌ رُئيت سابقاً في `applied_ops`).
-          // كلاهما يعني «لم نكتب الآن»، فيُجمعان في علمٍ واحد يقرؤه الدفع.
-          applied: r['applied'] == null && r['skipped'] == null
-              ? null // خادمٌ أقدم لا يُرسل شيئاً ⇒ السلوكُ القديم
-              : r['applied'] == true,
-          appliedHlc: r['applied_hlc'] == null ? null : '${r['applied_hlc']}',
-        ),
-    ];
+    final results = data is Map ? data['results'] : null;
+    if (results is! List || results.length != ops.length) {
+      throw const IncompleteAcknowledgement();
+    }
+    final expected = {for (final op in ops) op.opId: op};
+    final acks = <ApplyAck>[];
+    for (final r in results) {
+      if (r is! Map) throw const IncompleteAcknowledgement();
+      final op = expected.remove(r['op_id']);
+      final seq = r['server_seq'];
+      final applied = r['applied'];
+      final skipped = r['skipped'];
+      final rejected = r['rejected'];
+      if (op == null || r['id'] != op.row['id'] ||
+          (r.containsKey('entity') && r['entity'] != op.entity) ||
+          (seq != null && (seq is! int || seq <= 0)) ||
+          (r.containsKey('applied') && applied is! bool) ||
+          (r.containsKey('skipped') && skipped is! bool) ||
+          (skipped == true && applied == true) ||
+          (rejected != null && (rejected is! String || rejected.isEmpty ||
+              applied == true || skipped == true))) {
+        throw const IncompleteAcknowledgement();
+      }
+      acks.add(ApplyAck(
+        opId: op.opId,
+        id: r['id'] as String,
+        serverSeq: seq as int?,
+        rejected: rejected as String?,
+        applied: skipped == true ? false : applied as bool?,
+        appliedHlc: r['applied_hlc']?.toString(),
+      ));
+    }
+    return acks;
   }
 
   @override

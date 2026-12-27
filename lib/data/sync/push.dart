@@ -1,8 +1,8 @@
 /// ============================================================================
-///  PUSH — literal port of sync/push.js (dirty rows → apply_changes)
+///  PUSH — versioned dirty rows → apply_changes → local receipts
 /// ============================================================================
 ///
-///  Contract preserved verbatim:
+///  Delivery contract:
 ///   - dirty rows (tombstones included), oldest `_mod` first (causal order)
 ///   - idempotent ops: op_id = `<entity>:<id>:<hlc>` (server dedupe ledger)
 ///   - on ack, clear `_dirty` ONLY if the local `_hlc` still matches
@@ -14,15 +14,18 @@ import 'dart:async';
 import 'dart:convert';
 
 import '../../core/utils/js_compat.dart';
-import '../db/local_db.dart';
 import '../cloud/membership_transport.dart' show MembershipRevokedException;
+import '../cloud/supabase_transport.dart' show TransportException;
+import '../db/local_db.dart';
+import '../db/local_tiers.dart';
 import 'context.dart';
 import 'db_sync.dart';
 import 'entities.dart';
 import 'merge/descriptors.dart' show splitSyncColumns;
 import 'merge/shadow_store.dart' show setShadow;
 import 'transport.dart';
-import '../db/local_tiers.dart';
+
+export 'transport.dart' show IncompleteAcknowledgement;
 
 const batchLimit = 200;
 
@@ -32,6 +35,9 @@ const batchBytesLimit = 512 * 1024;
 
 const maxAttempts = 8;
 const attemptsKey = 'sync.attempts';
+// Preserve the original counter map for older readers. A counter without a
+// matching version cannot be used against a corrected record.
+const _attemptVersionsKey = 'sync.attemptVersions';
 const quarantineKey = 'sync.quarantine';
 
 String _keyOf(String entity, Object? id) => '$entity:$id';
@@ -116,59 +122,119 @@ WireOp buildOp(SyncContext ctx, String entity, Row row) {
   );
 }
 
-/// Ensure a dirty row carries an HLC; stamp + persist one if missing so the
-/// pushed op_id is stable and the clocks agree.
+/// Read the selected identities again under the receipt transaction. Group by
+/// table so a successful batch doesn't need a separate SELECT per operation.
+Map<(String, String), Row> _currentRows(
+  SyncContext ctx,
+  Iterable<(String, String)> keys,
+) {
+  final ids = <String, List<String>>{};
+  for (final (entity, id) in keys) {
+    if (!syncEntities.contains(entity)) {
+      throw ArgumentError('Unknown sync entity');
+    }
+    (ids[entity] ??= []).add(id);
+  }
+  final owner = ctx.db.ownerClause();
+  final selected = <(String, String), Row>{};
+  for (final e in ids.entries) {
+    final placeholders = List.filled(e.value.length, '?').join(',');
+    for (final raw in ctx.db.query(
+      'SELECT * FROM ${e.key} WHERE id IN ($placeholders) ${owner.sql}',
+      [...e.value, ...owner.params],
+    )) {
+      final row = mergeRow(raw)!;
+      if (row['id'] != raw['id']) throw StateError('Invalid sync identity');
+      selected[(e.key, raw['id'] as String)] = row;
+    }
+  }
+  return selected;
+}
+
+Row? _currentRow(SyncContext ctx, String entity, String id) =>
+    _currentRows(ctx, [(entity, id)])[(entity, id)];
+
+Map<(String, String), Row> _loadOperations(SyncContext ctx, List<WireOp> ops) =>
+    _currentRows(ctx, ops.map((op) => (op.entity, op.row['id'] as String)));
+
+/// Old installations can have dirty rows without a clock, including settings
+/// (which have no BaseRepository). Never send an ID we cannot replay on restart.
 String ensureHlc(SyncContext ctx, String entity, Row row) {
   final existing = row['_hlc'];
   if (existing != null && existing != '') return '$existing';
+  final id = row['id'] as String;
   final hlc = ctx.tick();
-  row['_hlc'] = hlc;
-  final repo = repoFor(ctx, entity);
-  if (repo != null) {
-    try {
-      repo.upsert({...row, '_hlc': hlc});
-    } catch (_) {/* best-effort */}
+  if (!syncEntities.contains(entity)) {
+    throw ArgumentError('Unknown sync entity');
   }
+  ctx.db.execute(
+    'UPDATE $entity SET _hlc = ?, '
+    r"data = CASE WHEN json_valid(data) THEN json_remove(data, '$._hlc') ELSE data END "
+    'WHERE id = ?',
+    [hlc, id],
+  );
+  final saved = _currentRow(ctx, entity, id);
+  if (!isDirty(saved) || saved?['_hlc'] != hlc) {
+    throw StateError('Could not persist operation version');
+  }
+  row['_hlc'] = hlc;
   return hlc;
 }
 
-/// Clear `_dirty` (conditionally) and store `server_seq` after an ack.
-void markRowSynced(SyncContext ctx, String entity, String id, int? serverSeq,
-    String pushedHlc) {
-  if (entity == 'settings') {
-    final local = getRowRaw(ctx.db, 'settings', id);
-    if (local == null) return;
-    if ('${local['_hlc']}' != pushedHlc) return; // re-edited; keep dirty
-    ctx.db.execute('UPDATE settings SET _dirty = 0 WHERE id = ?', [id]);
-    return;
-  }
-  final repo = repoFor(ctx, entity);
-  if (repo == null) return;
-  final local = getRowRaw(ctx.db, entity, id);
-  if (local == null) return;
-  final stillSame = '${local['_hlc']}' == pushedHlc;
-  final updated = <String, Object?>{...local, '_dirty': stillSame ? 0 : 1};
-  if (serverSeq != null) updated['server_seq'] = serverSeq;
-  try {
-    repo.upsert(updated);
-    // م84 — تثبيت لقطة الأساس عند تأكيد الدفع: هذا هو **المكان الصحيح** له.
-    //
-    //  القيمة التي دفعناها وأقرّها الخادم صارت الآن الأساس المشترك الحقيقي
-    //  للدمج الثلاثي — الخادم يحملها، وكل جهاز سيراها. وبلا تثبيتها هنا
-    //  تبقى اللقطة عالقةً عند ما قبل تعديلنا (v27 يتخطّى تقدّمها على صدى
-    //  الدفع عمداً، خوفاً من عطلٍ آخر)، فيُقرأ **تراجعُ جهازٍ آخر** إلى تلك
-    //  القيمة القديمة «تغييراً محلياً فقط ⇒ يفوز المحلي»، فيُهمَل التراجع
-    //  ويُعاد دفع قيمتنا فوقه: تباعدٌ دائم على حقلٍ ماليّ. (رُصد بالتشغيل:
-    //  A=100 ثم B=250 ثم A→100 ⇒ يبقى الخادم 250.)
-    //
-    //  ولا يُعيد هذا عطل v27 (لقطةٌ تحمل مفتاحاً لا يملكه البعيد فيُقرأ
-    //  حذفاً): هناك كانت القيمة **غير مدفوعة**، وهنا مدفوعةٌ ومُقرّة —
-    //  فالخادم يحملها فعلاً، وغيابها لاحقاً من دفع جهازٍ آخر حذفٌ حقيقي لا
-    //  زائف. والشرط `stillSame` يمنع تثبيت قيمةٍ عُدّل الصف بعدها.
-    if (stillSame) {
-      setShadow(ctx.db, entity, id, splitSyncColumns(local).domain);
+bool _matches(Row? row, String hlc) => isDirty(row) && row?['_hlc'] == hlc;
+
+void markRowSynced(
+  SyncContext ctx,
+  String entity,
+  String id,
+  int? serverSeq,
+  String pushedHlc,
+) {
+  if (ctx.isStaleEpoch) return;
+  ctx.db.transaction(() {
+    final row = _currentRow(ctx, entity, id);
+    if (_matches(row, pushedHlc)) {
+      _storeReceipt(ctx, entity, id, serverSeq, row!);
     }
-  } catch (_) {/* best-effort */}
+  });
+}
+
+/// The caller holds a write transaction and has compared the pending version.
+/// The row and three-way merge baseline must either both commit or both roll back.
+void _storeReceipt(
+  SyncContext ctx,
+  String entity,
+  String id,
+  int? serverSeq,
+  Row local,
+) {
+  if (serverSeq != null && jsNumOr0(local['server_seq']) > serverSeq) {
+    throw const IncompleteAcknowledgement();
+  }
+  // Some imported rows have a second copy of the sync flags in JSON. They
+  // shadow real columns in mergeRow. Promote just these flags and preserve
+  // timestamps, owner, domain fields and the original edit order.
+  final data = local['data'];
+  final legacy =
+      data is String &&
+      (data.contains('"_dirty"') ||
+          data.contains('"_hlc"') ||
+          data.contains('"server_seq"') ||
+          data.contains(r'\u'));
+  const clean = r""", data = CASE WHEN json_valid(data) THEN
+      json_remove(data, '$._dirty', '$._hlc', '$.server_seq') ELSE data END""";
+  ctx.db.execute(
+    'UPDATE $entity SET _dirty = 0, _hlc = ?, server_seq = ?'
+    '${legacy ? clean : ""} WHERE id = ?',
+    [local['_hlc'], serverSeq ?? local['server_seq'], id],
+  );
+  if (ctx.db.db.updatedRows != 1) {
+    throw StateError('Could not persist sync receipt');
+  }
+  if (entity != 'settings') {
+    LocalDb.onTableMutated(ctx.db, entity);
+    setShadow(ctx.db, entity, id, splitSyncColumns(local).domain, strict: true);
+  }
 }
 
 class PushResult {
@@ -198,42 +264,36 @@ class PushResult {
 }
 
 /// Drain dirty rows to the server once.
-class IncompleteAcknowledgement implements Exception {
-  const IncompleteAcknowledgement();
-}
-
 Future<PushResult> pushOnce(SyncContext ctx, {Duration? requestTimeout}) async {
   // م-خروج آمن — سياقٌ من حقبةِ حسابٍ انتهت (خروج/تبديل) لا يدفع ولا يختم
   // ساعاتٍ على صفوف القاعدة الحاضرة.
   if (ctx.isStaleEpoch) {
     return const PushResult(pushed: 0, failed: 0, attempted: 0, hasMore: false);
   }
-  final quarantined =
-      getMetaJson<List>(ctx.db, quarantineKey, const []).toSet();
+  final quarantined = _quarantine(ctx.db);
 
   // Rank narrow keys across entities, with one lookahead for the next
   // batch. Only selected IDs are expanded, in one query per entity.
-  final keys = _pendingRows(ctx.db, quarantined, countOnly:false);
+  final keys = _pendingRows(ctx.db, quarantined, countOnly: false);
   if (keys.isEmpty) {
     return const PushResult(pushed: 0, failed: 0, attempted: 0, hasMore: false);
   }
   final totalCandidates = keys.length;
-  final ids = <String,List<String>>{};
-  for (final key in keys.take(batchLimit)) {
-    (ids[key['entity'] as String] ??= []).add(key['id'] as String);
-  }
-  final selected = <(String,String),Row>{};
-  for (final e in ids.entries) {
-    final placeholders = List.filled(e.value.length,'?').join(',');
-    for (final row in ctx.db.query(
-        'SELECT * FROM ${e.key} WHERE id IN ($placeholders)',e.value)) {
-      selected[(e.key,row['id'] as String)] = mergeRow(row)!;
-    }
+  final selected = _currentRows(
+    ctx,
+    keys
+        .take(batchLimit)
+        .map((key) => (key['entity'] as String, key['id'] as String)),
+  );
+  if (selected.values.any((row) => !isDirty(row))) {
+    throw StateError('Invalid pending row');
   }
   var candidates = [
     for (final key in keys.take(batchLimit))
-      (entity:key['entity'] as String,
-       row:selected[(key['entity'] as String,key['id'] as String)]!),
+      (
+        entity: key['entity'] as String,
+        row: selected[(key['entity'] as String, key['id'] as String)]!,
+      ),
   ];
   // م215 — الميزانيةُ بالبايتات لا بالعدد وحده. كان القطعُ عند 200 عملية
   // أيّاً كان حجمُها: صفٌّ واحدٌ ثقيل (قِيس على الإنتاج صفُّ إعداداتٍ
@@ -256,128 +316,171 @@ Future<PushResult> pushOnce(SyncContext ctx, {Duration? requestTimeout}) async {
   candidates = picked;
 
   final ops = <WireOp>[];
+  if (candidates.any((c) => (c.row['_hlc'] ?? '') == '')) {
+    ctx.db.transaction(() {
+      for (final c in candidates) {
+        ensureHlc(ctx, c.entity, c.row);
+      }
+    });
+  }
   for (final c in candidates) {
-    ensureHlc(ctx, c.entity, c.row);
     ops.add(buildOp(ctx, c.entity, c.row));
   }
 
-  final attempts = Map<String, Object?>.from(
-      getMetaJson<Map>(ctx.db, attemptsKey, const {}));
-
-  var pushed = 0;
-  var rejectedRo = 0;
-  // م215 — عدّادُ ما لم يطبّقه الخادم (صفُّه أحدث): يبقى قذراً للدورة
-  // التالية بلا حجرٍ ولا رفعِ عدّاد.
-  var notApplied = 0;
+  // Only transport errors can count against a row. Disk failures and invalid
+  // receipts leave all operations replayable, including accepted server writes.
+  final owner = ctx.db.getOwnerUid();
+  bool obsolete() => ctx.isStaleEpoch || ctx.db.getOwnerUid() != owner;
+  final List<ApplyAck> results;
   try {
     final request = ctx.transport.applyChanges(ops);
-    final results = await (requestTimeout == null
-        ? request : request.timeout(requestTimeout));
-    // م-خروج آمن — 🔴 **إقرارٌ متأخر بعد الخروج/التبديل يُسقَط كاملاً.**
-    // بين إرسال الدفعة ووصول الإقرار قد تُمسح بياناتُ الحساب ويدخل غيرُه؛
-    // فكتابةُ `_dirty=0` أو الظلال أو عدّادِ المحاولات هنا تمسّ قاعدةً لم تعد له.
-    // لا فقد: الخادم طبّق العمليات (أو لا)، وما بقي محلياً يبقى متسخاً كما هو.
-    if (ctx.isStaleEpoch) {
-      return PushResult(
-          pushed: 0, failed: 0, attempted: ops.length, hasMore: false);
-    }
-    final byOp = {for (final o in ops) o.opId: o};
-    final seen = <String>{};
-    // Validate the whole response before clearing any local changes.
-    if (results.length != ops.length || results.any((ack) =>
-        !seen.add(ack.opId) || byOp[ack.opId]?.row['id'] != ack.id)) {
-      throw const IncompleteAcknowledgement();
-    }
-    final qSet = getMetaJson<List>(ctx.db, quarantineKey, const [])
-        .cast<Object?>()
-        .toSet();
-    for (final res in results) {
-      final op = byOp[res.opId];
-      if (op == null) continue;
-      // م193 — رفضٌ لكل عملية (عيادة قراءة-فقط): الصف يُحجر فوراً —
-      // يبقى محلياً كاملاً (لا حذف)، يخرج من عدّاد «بانتظار» فلا يسدّ
-      // المزامنة ولا الخروج، ويُعاد من «حالة المزامنة» بعد ترقية الخطة
-      // أو تغيير العيادات النشطة.
-      if (res.rejected != null) {
-        qSet.add(_keyOf(op.entity, res.id));
-        attempts.remove(_keyOf(op.entity, res.id));
-        rejectedRo++;
-        continue;
-      }
-      // م215 — **لا يُمسح `_dirty` على كتابةٍ لم تحدث.** كان المسحُ غيرَ
-      // مشروط: يقرأ `serverSeq` ويتجاهل `applied`/`skipped` إطلاقاً. فإن
-      // غلبت ساعةُ الخادم دفعتَنا (`applied:false`) تبخّر تعديلُ المستخدم
-      // بلا أثرٍ ولا إعادةِ إرسالٍ أبداً — أوسعُ بابِ فقدٍ صامتٍ في
-      // المحرك (تدقيقُ م214). الآن الصفُّ يبقى قذراً فتحسمه دورةُ السحب
-      // التالية **دمجاً حقيقياً** (والدمجُ الحقلي يحفظ حقولَنا التي لم
-      // يلمسها الطرفُ الآخر بدل خسارة الصفِّ كلِّه).
-      //
-      // واستثناءٌ ضروري: `false` يأتي أيضاً من التخطي المتكرر (نفسُ
-      // العملية وصلت مرتين — `skipped`)، وهناك قيمتُنا هي القائمةُ فعلاً
-      // ودليلُه أن الساعةَ العائدة تطابق ساعتَنا. فذاك نجاحٌ لا فقد.
-      final serverHasOurs =
-          res.appliedHlc != null && res.appliedHlc == op.pushedHlc;
-      if (res.applied == false && !serverHasOurs) {
-        // الخادمُ يحمل أحدثَ منا: اتركه قذراً للدورة القادمة، ولا تثبّت
-        // الظلَّ (فيبقى أساسُ الدمج الثلاثي صادقاً)، ولا ترفع عدّادَ
-        // المحاولات — لا عطلَ هنا بل حسمُ ساعةٍ مشروع، فلا حجرَ عبثياً.
-        notApplied++;
-        continue;
-      }
-      markRowSynced(ctx, op.entity, res.id, res.serverSeq, op.pushedHlc);
-      attempts.remove(_keyOf(op.entity, res.id));
-      pushed++;
-    }
-    setMetaJson(ctx.db, attemptsKey, attempts);
-    if (rejectedRo > 0) {
-      setMetaJson(ctx.db, quarantineKey, qSet.toList());
-    }
-    return PushResult(
-      pushed: pushed,
-      failed: 0,
-      attempted: ops.length,
-      hasMore: totalCandidates > candidates.length ||
-          // م215 — صفوفٌ لم تُطبَّق تبقى قذرةً: أعلِن أن ثمّة مزيداً كي
-          // يركل المحركُ دورةً (سحبٌ يحسمها) بدل انتظار المؤقّت.
-          notApplied > 0,
-      rejectedReadonly: rejectedRo,
-      notApplied: notApplied,
-    );
+    results = await (requestTimeout == null
+        ? request
+        : request.timeout(requestTimeout));
   } on TimeoutException {
     rethrow;
   } on IncompleteAcknowledgement {
     rethrow;
   } on MembershipRevokedException {
-    // م-عزل — الخادم أعلن إيقاف العضوية (خطأٌ مطبوع من `_rpc`): لا عدّاد
-    // محاولات ولا حجر — الصفوف تبقى قذرةً كما هي، والمحرّك يلتقط الاستثناء
-    // بنوعه فيوقف نفسه (بدل لفّه بـ`Exception` نصّي يضيع نوعُه).
     rethrow;
   } catch (e) {
-    // م215 — **العطلُ العابر لا يُعاقِب الصفوف.** كان أيُّ استثناءٍ يرفع
-    // عدّادَ كلِّ عمليةٍ في الدفعة: انقطاعُ شبكةٍ أو مهلةٌ أو عطلُ خادمٍ
-    // مؤقت ⇒ ثمانِ دوراتٍ ⇒ حجرُ مئتَي صفٍّ سليم يتوقف إرسالُها كلياً
-    // (وهو ما أصاب المالكَ فعلاً في م211). الحجرُ عقوبةُ **رفضٍ دلالي**
-    // متكرر لا عقوبةُ سوءِ اتصال، والصفوفُ تبقى `_dirty=1` أبداً بلا حذف.
-    final transient = _isTransient(e);
-    final qSet = getMetaJson<List>(ctx.db, quarantineKey, const [])
-        .cast<Object?>()
-        .toSet();
-    // م-خروج آمن — فشلٌ متأخر لحقبةٍ انتهت لا يكتب عدّاداً ولا حجراً.
-    if (!transient && !ctx.isStaleEpoch) {
-      for (final op in ops) {
-        final k = _keyOf(op.entity, op.row['id']);
-        final n = (jsNumOr0(attempts[k])).toInt() + 1;
-        attempts[k] = n;
-        if (n >= maxAttempts) qSet.add(k);
-      }
-      setMetaJson(ctx.db, attemptsKey, attempts);
-      setMetaJson(ctx.db, quarantineKey, qSet.toList());
+    if (!obsolete() && !_isTransient(e)) {
+      _recordFailedBatch(ctx, ops);
     }
-    throw Exception('push failed: $e');
+    rethrow;
   }
+  if (obsolete()) {
+    return PushResult(
+      pushed: 0,
+      failed: 0,
+      attempted: ops.length,
+      hasMore: false,
+    );
+  }
+  final byOp = {for (final op in ops) op.opId: op};
+  final seen = <String>{};
+  if (results.length != ops.length ||
+      results.any((ack) {
+        final op = byOp[ack.opId];
+        if (op == null || !seen.add(ack.opId) || op.row['id'] != ack.id) {
+          return true;
+        }
+        if (ack.rejected != null) return ack.applied == true;
+        // Legacy servers omit applied. Require a real sequence for every success.
+        final accepted = ack.applied != false || ack.appliedHlc == op.pushedHlc;
+        return accepted && (ack.serverSeq ?? 0) <= 0;
+      })) {
+    throw const IncompleteAcknowledgement();
+  }
+
+  return ctx.db.transaction(() {
+    final localRows = _loadOperations(ctx, ops);
+    final attempts = _attempts(ctx.db);
+    final quarantine = _quarantine(ctx.db);
+    final initialAttempts = attempts.length;
+    var pushed = 0;
+    var rejected = 0;
+    var notApplied = 0;
+    var editedAgain = false;
+    for (final res in results) {
+      final op = byOp[res.opId]!;
+      final local = localRows[(op.entity, res.id)];
+      if (!_matches(local, op.pushedHlc)) {
+        // A newer local edit still needs sending. A newer clean replica must
+        // never be dirtied, have its sequence rolled back, or be quarantined.
+        editedAgain = editedAgain || isDirty(local);
+        continue;
+      }
+      final key = _keyOf(op.entity, res.id);
+      if (res.rejected != null) {
+        quarantine.add(key);
+        attempts.remove(key);
+        rejected++;
+        continue;
+      }
+      // A skipped replay is safe only when the server actually holds our HLC.
+      if (res.applied == false && res.appliedHlc != op.pushedHlc) {
+        notApplied++;
+        continue;
+      }
+      _storeReceipt(ctx, op.entity, res.id, res.serverSeq, local!);
+      attempts.remove(key);
+      pushed++;
+    }
+    if (attempts.length != initialAttempts) {
+      final versions = _attemptVersions(ctx.db);
+      versions.removeWhere((key, _) => !attempts.containsKey(key));
+      _saveAttempts(ctx.db, attempts, versions);
+    }
+    if (rejected > 0) {
+      writeMetaValue(ctx.db, quarantineKey, jsonEncode(quarantine.toList()));
+    }
+    return PushResult(
+      pushed: pushed,
+      failed: 0,
+      attempted: ops.length,
+      hasMore:
+          totalCandidates > candidates.length || notApplied > 0 || editedAgain,
+      rejectedReadonly: rejected,
+      notApplied: notApplied,
+    );
+  });
 }
 
-/// م215 — حجمٌ تقريبي لصفٍّ بالبايتات (UTF-8 لتمثيل الحجم الحقيقي على السلك).
+// A read error or malformed queue is not an empty queue. Never replace it with
+// an empty fallback on the next write.
+Object _readQueue(LocalDb db, String key, Object empty) {
+  final row = db.queryFirst('SELECT value FROM sync_meta WHERE key = ?', [key]);
+  if (row == null) return empty;
+  return jsonDecode(row['value'] as String) as Object;
+}
+
+Map<String, Object?> _attempts(LocalDb db) =>
+    _readQueue(db, attemptsKey, <String, Object?>{}) as Map<String, Object?>;
+
+Map<String, Object?> _attemptVersions(LocalDb db) =>
+    _readQueue(db, _attemptVersionsKey, <String, Object?>{})
+        as Map<String, Object?>;
+
+void _saveAttempts(
+  LocalDb db,
+  Map<String, Object?> attempts,
+  Map<String, Object?> versions,
+) {
+  writeMetaValue(db, attemptsKey, jsonEncode(attempts));
+  writeMetaValue(db, _attemptVersionsKey, jsonEncode(versions));
+}
+
+Set<String> _quarantine(LocalDb db) =>
+    (_readQueue(db, quarantineKey, const []) as List).cast<String>().toSet();
+
+void _recordFailedBatch(SyncContext ctx, List<WireOp> ops) {
+  ctx.db.transaction(() {
+    final localRows = _loadOperations(ctx, ops);
+    final attempts = _attempts(ctx.db);
+    final quarantine = _quarantine(ctx.db);
+    final versions = _attemptVersions(ctx.db);
+    final oldSize = quarantine.length;
+    var changed = false;
+    for (final op in ops) {
+      final id = op.row['id'] as String;
+      if (!_matches(localRows[(op.entity, id)], op.pushedHlc)) continue;
+      final key = _keyOf(op.entity, id);
+      final count = versions[key] == op.pushedHlc
+          ? jsNumOr0(attempts[key]).toInt() + 1
+          : 1;
+      versions[key] = op.pushedHlc;
+      attempts[key] = count;
+      changed = true;
+      if (count >= maxAttempts) quarantine.add(key);
+    }
+    if (changed) _saveAttempts(ctx.db, attempts, versions);
+    if (quarantine.length != oldSize) {
+      writeMetaValue(ctx.db, quarantineKey, jsonEncode(quarantine.toList()));
+    }
+  });
+}
+
 int _approxSize(Row row) {
   try {
     return utf8.encode(jsonEncode(row)).length;
@@ -392,6 +495,15 @@ int _approxSize(Row row) {
 /// (يُفحص بالنصّ لا بالنوع: هذا الملفُّ محايدُ المنصّة — لا `dart:io` —
 /// فيعمل على الويب والاختبارات كما على الجهاز.)
 bool _isTransient(Object e) {
+  if (e is FormatException) return true;
+  if (e is TransportException) {
+    final status = e.statusCode ?? 0;
+    if (status >= 500 ||
+        const {401, 403, 408, 425, 429}.contains(status) ||
+        const {'57014', '40001', '40P01', '55P03'}.contains(e.code)) {
+      return true;
+    }
+  }
   final s = e.toString().toLowerCase();
   return s.contains('timeout') ||
       s.contains('timed out') ||
@@ -414,21 +526,25 @@ bool _isTransient(Object e) {
 /// Never merge conflicting rows while deciding whether to discard a cache.
 bool pendingBatchOverlaps(SyncContext ctx, Set<(String, String)> changed) {
   if (changed.isEmpty) return false;
-  final quarantined =
-      getMetaJson<List>(ctx.db, quarantineKey, const []).toSet();
-  return _pendingRows(ctx.db, quarantined, countOnly: false)
-      .take(batchLimit)
-      .any((key) => changed.contains((key['entity'], key['id'])));
+  final quarantined = _quarantine(ctx.db);
+  return _pendingRows(
+    ctx.db,
+    quarantined,
+    countOnly: false,
+  ).take(batchLimit).any((key) => changed.contains((key['entity'], key['id'])));
 }
 
 /// Count of rows waiting to sync (dirty, excluding quarantined).
 int getPendingCount(SyncContext ctx) {
-  final quarantined =
-      getMetaJson<List>(ctx.db, quarantineKey, const []).toSet();
-  return _pendingRows(ctx.db, quarantined, countOnly:true).single['n'] as int;
+  final quarantined = _quarantine(ctx.db);
+  return _pendingRows(ctx.db, quarantined, countOnly: true).single['n'] as int;
 }
 
-List<Row> _pendingRows(LocalDb db, Set<Object?> quarantine, {required bool countOnly}) {
+List<Row> _pendingRows(
+  LocalDb db,
+  Set<Object?> quarantine, {
+  required bool countOnly,
+}) {
   final args = <Object?>[];
   final parts = <String>[];
   for (final table in syncEntities) {
@@ -442,17 +558,23 @@ List<Row> _pendingRows(LocalDb db, Set<Object?> quarantine, {required bool count
     final fields = countOnly ? 'count(*) n' : "'$table' entity,id,_mod";
     parts.add('SELECT $fields FROM $table WHERE $filter');
   }
-  final union=parts.join(' UNION ALL ');
-  return db.query(countOnly ? 'SELECT sum(n) n FROM ($union)' :
-      'SELECT entity,id FROM ($union) ORDER BY _mod, entity, id LIMIT ${batchLimit+1}',args);
+  final union = parts.join(' UNION ALL ');
+  return db.query(
+    countOnly
+        ? 'SELECT sum(n) n FROM ($union)'
+        : 'SELECT entity,id FROM ($union) ORDER BY _mod, entity, id LIMIT ${batchLimit + 1}',
+    args,
+  );
 }
 
 /// Count of rows parked in quarantine (needs manual attention).
-int getQuarantinedCount(SyncContext ctx) =>
-    getMetaJson<List>(ctx.db, quarantineKey, const []).length;
+int getQuarantinedCount(SyncContext ctx) => _quarantine(ctx.db).length;
 
 /// Clear quarantine so parked rows are retried on the next cycle.
 void retryQuarantined(SyncContext ctx) {
-  setMetaJson(ctx.db, quarantineKey, const []);
-  setMetaJson(ctx.db, attemptsKey, const {});
+  if (ctx.isStaleEpoch) return;
+  ctx.db.transaction(() {
+    writeMetaValue(ctx.db, quarantineKey, '[]');
+    _saveAttempts(ctx.db, const {}, const {});
+  });
 }

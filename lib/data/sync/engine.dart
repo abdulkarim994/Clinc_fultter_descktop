@@ -231,16 +231,22 @@ class SyncEngine {
     int? cursor,
     int? syncedTotal,
     BootstrapProgress? boot,
+    bool recordCompletion = false,
   }) {
     var pending = 0;
     var quarantined = 0;
     int? lastSyncTs;
     try {
       pending = getPendingCount(ctx);
-    } catch (_) {/* ignore */}
-    try {
       quarantined = getQuarantinedCount(ctx);
-    } catch (_) {/* ignore */}
+      // Only a fully drained cycle can advance the displayed completion time.
+      if (recordCompletion && pending == 0 && quarantined == 0) {
+        writeMetaValue(ctx.db, lastSyncKey, '${DateTime.now().millisecondsSinceEpoch}');
+      }
+    } catch (_) {
+      // Missing queue state must never be presented as successful delivery.
+      if (phase == 'complete') phase = 'error';
+    }
     try {
       final v = num.tryParse('${getMetaValue(ctx.db, lastSyncKey) ?? ''}');
       lastSyncTs = (v != null && v > 0) ? v.toInt() : null;
@@ -283,7 +289,12 @@ class SyncEngine {
       }
       // Multiple forced callers waiting for the same cycle share one follow-up.
       final next = _runningFuture;
-      if (next != null) return next;
+      if (next != null) {
+        // A manual refresh may have won the race for the next slot. It does
+        // not retry quarantined edits, so keep the explicit retry queued.
+        if (reason == 'retry') return runCycle(reason, force: true);
+        return next;
+      }
     }
     if (_pausedByLifecycle && !force && reason != 'manual') {
       return const CycleResult(
@@ -331,6 +342,7 @@ class SyncEngine {
     var merged = 0;
     var ok = true;
     var drainMore = false;
+    var recordCompletion = false;
     var revoked = false;
     try {
       // م18/2 — عزل «أول مزامنة على جهاز فارغ»: جهاز لم يسحب قط (لا مؤشر
@@ -439,6 +451,16 @@ class SyncEngine {
       } catch (_) {
         /* تمهيدٌ فاشلٌ = سحبٌ عاديٌّ كما كان */
       }
+      // Reset failed work only once the previous cycle has committed and
+      // the retry has successfully pulled. A failed pull leaves it untouched.
+      if (reason == 'retry') {
+        if (ctx.isStaleEpoch || genAtStart != _engineGeneration) return _stoppedCycle;
+        if (!ctx.isOnline()) {
+          ok = false;
+          return const CycleResult(ok: false, status: 'offline', pushed: 0, merged: 0);
+        }
+        retryQuarantined(ctx);
+      }
       final pr =
           await pushOnce(ctx, requestTimeout: const Duration(milliseconds: cycleTimeoutMs));
       if (ctx.isStaleEpoch) return _stoppedCycle;
@@ -475,8 +497,9 @@ class SyncEngine {
       // The gate may have joined after this cycle already began pulling.
       if (_accessRequested) await _ensureStartupAccess(reason);
       if (ctx.isStaleEpoch) return _stoppedCycle;
-      setMetaValue(
-          ctx.db, lastSyncKey, '${DateTime.now().millisecondsSinceEpoch}');
+      recordCompletion = genAtStart == _engineGeneration &&
+          !pl.hasMore && !pr.hasMore && pr.failed == 0 &&
+          pr.rejectedReadonly == 0 && pr.notApplied == 0;
     } on MembershipRevokedException {
       if (ctx.isStaleEpoch) return _stoppedCycle;
       // م-عزل — الخادم يقول إن هذا الحساب أُوقف: لا تراجعٌ أُسّي ولا إعادة
@@ -502,6 +525,7 @@ class SyncEngine {
       if (!ctx.isStaleEpoch) {
         _emitStatus(_buildCounts(
           // Logout checks must not launch post-pull retention/archive jobs.
+          recordCompletion: ok && recordCompletion,
           phase: ok ? (reason == 'logout' ? 'stopped' : 'complete')
               : (revoked ? 'revoked' : 'error'),
           reason: reason,
@@ -931,7 +955,6 @@ class SyncEngine {
     if (!ctx.isOnline()) {
       return const CycleResult(ok:false,status:'offline',pushed:0,merged:0);
     }
-    retryQuarantined(ctx);
     return runCycle('retry', force: true);
   }
 

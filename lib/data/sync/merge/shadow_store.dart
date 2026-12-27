@@ -31,9 +31,11 @@ Map<String, Object?>? getShadow(LocalDb db, String entity, String? id) {
 }
 
 /// Write/replace the baseline domain snapshot for a row.
-void setShadow(LocalDb db, String entity, String id, Object? domain) {
+void setShadow(LocalDb db, String entity, String id, Object? domain,
+    {bool strict = false}) {
   if (entity.isEmpty || id.isEmpty || domain == null) return;
-  setMetaValue(db, _keyFor(entity, id), jsonEncode(domain));
+  final write = strict ? writeMetaValue : setMetaValue;
+  write(db, _keyFor(entity, id), jsonEncode(domain));
 }
 
 /// Clear the baseline (row deleted / tombstoned) to keep the store bounded.

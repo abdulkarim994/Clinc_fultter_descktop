@@ -255,7 +255,7 @@ void main() {
       try {
         final req = await client.getUrl(Uri.parse(url));
         final res = await req.close();
-        return utf8.decodeStream(res);
+        return await utf8.decodeStream(res);
       } finally {
         client.close();
       }

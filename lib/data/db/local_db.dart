@@ -141,15 +141,18 @@ class LocalDb {
     } else {
       db.execute('SAVEPOINT $sp');
     }
+    final priorKick = _kickPending;
     _txDepth++;
     try {
       final result = body();
-      _txDepth--;
       if (outer) {
         db.execute('COMMIT');
       } else {
         db.execute('RELEASE $sp');
       }
+      // COMMIT itself can fail (deferred constraints or full storage).
+      // Leave the transaction exactly once, after COMMIT or in the catch.
+      _txDepth--;
       if (outer && _kickPending) {
         _kickPending = false;
         try {
@@ -161,10 +164,10 @@ class LocalDb {
       return result;
     } catch (e) {
       _txDepth--;
+      _kickPending = priorKick;
       if (outer) {
-        db.execute('ROLLBACK');
-        _kickPending = false;
-      } else {
+        if (!db.autocommit) db.execute('ROLLBACK');
+      } else if (!db.autocommit) {
         db.execute('ROLLBACK TO $sp');
         db.execute('RELEASE $sp');
       }

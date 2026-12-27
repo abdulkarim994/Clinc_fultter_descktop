@@ -131,14 +131,20 @@ Object? getMetaValue(LocalDb db, String key) {
   }
 }
 
+/// Use inside transactions where losing metadata would change sync semantics.
+void writeMetaValue(LocalDb db, String key, Object? value, [String userId = '']) {
+  db.execute(
+    'INSERT OR REPLACE INTO sync_meta(key, value, user_id, updated_at) '
+    "VALUES (?, ?, ?, datetime('now'))",
+    [key, value is String ? value : value?.toString(), userId],
+  );
+  if (db.db.updatedRows != 1) throw StateError('Sync metadata write ignored');
+}
+
 void setMetaValue(LocalDb db, String key, Object? value,
     [String userId = '']) {
   try {
-    db.execute(
-      'INSERT OR REPLACE INTO sync_meta(key, value, user_id, updated_at) '
-      "VALUES (?, ?, ?, datetime('now'))",
-      [key, value is String ? value : value?.toString(), userId],
-    );
+    writeMetaValue(db, key, value, userId);
   } catch (_) {/* best-effort */}
 }
 
