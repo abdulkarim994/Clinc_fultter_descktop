@@ -74,6 +74,7 @@ import '../data/sync/error_push.dart'
 import '../data/sync/context.dart';
 import '../data/sync/engine.dart';
 import '../data/sync/local_window.dart' show LocalWindowEvictor;
+import '../data/sync/patient_retention.dart' show retainedPreviousMonths;
 import '../features/finance/money_snapshots.dart'
     show MoneySnapshotPortAdapter, moneyDoctorPctOf;
 import '../data/sync/retention.dart';
@@ -1202,9 +1203,10 @@ final syncEngineProvider = Provider<SyncEngine>((ref) {
   var inWindowCallback = false;
   final windowEvictor = LocalWindowEvictor(
     ref.read(reposProvider),
+    windowMonths: retainedPreviousMonths,
     snapshots: MoneySnapshotPortAdapter.factoryFor(ref.read(reposProvider)),
     config: () => ref.read(reposProvider).settings.assembledConfig(),
-    lastSyncOk: () => engine.getEngineStatus().phase != 'error',
+    lastSyncOk: () => !engine.ctx.isStaleEpoch && engine.getEngineStatus().phase != 'error',
     pendingPush: () => engine.getEngineStatus().pending,
     fullHistory: () => (engine.getEngineStatus().cursor ?? 0) > 0,
     isIdle: () =>
@@ -1230,12 +1232,12 @@ final syncEngineProvider = Provider<SyncEngine>((ref) {
   engine.onCycleComplete = () async {
     final nowWin = DateTime.now().millisecondsSinceEpoch;
     if (nowWin - lastWindowRunMs >= 10 * 60 * 1000) {
-      lastWindowRunMs = nowWin;
       // المحرّكُ ينتظر هذا الخطّاف ⇒ لا كتابةَ مزامنةٍ متزامنة مع الإخلاء
       // (معاملاتُه متزامنة)؛ فهو «خاملٌ» فعلياً طوال النداء.
       inWindowCallback = true;
       try {
-        await windowEvictor.onIdle();
+        final report = await windowEvictor.onIdle();
+        if (report.stopped != 'boot') lastWindowRunMs = nowWin;
       } catch (_) {
         /* أفضلُ جهد — لا حذفَ عند الشك */
       } finally {
@@ -1279,6 +1281,8 @@ final syncEngineProvider = Provider<SyncEngine>((ref) {
       applyConfigPulse((p) => ref.read(p.notifier).state++);
     }
     pulses.add(info.entities);
+    // A selected-file read must never start a whole-registry write.
+    if (info.reason == 'cold-search' || info.reason == 'cold-history') return;
     // م56 — مصالحة ترقيم الدور بعد دورة دمجت صفوفاً (توأم initQueueSync
     // في الأصل): جهازان أضافا/رتّبا معاً يتقاربان على نفس الأرقام بلا
     // تأرجح. idempotent فلا كتابة بعد التقارب. أفضل جهد — لا يفشل الإسقاط.

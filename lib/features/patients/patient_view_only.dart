@@ -297,11 +297,6 @@ class _PatientViewOnlyState extends ConsumerState<PatientViewOnly> {
                   ),
                 control(page, selected),
               ],
-              OutlinedButton.icon(
-                onPressed: ref.watch(initialDataPendingProvider) ? null : () => Navigator.pop(context, true),
-                icon: const Icon(Icons.edit_outlined),
-                label: const Text('فتح الملف الكامل للتعديل'),
-              ),
             ],
           ],
         ),

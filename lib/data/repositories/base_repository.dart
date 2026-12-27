@@ -12,6 +12,7 @@
 library;
 
 import 'intent_row_merge.dart';
+import '../sync/patient_retention.dart' show retainPatientEdit;
 import '../db/local_db.dart';
 import '../license/clinic_access.dart';
 import '../sync/merge/row_fmeta.dart' show stampRowFields;
@@ -907,7 +908,15 @@ class BaseRepository {
           : t(stamped['name']);
       if (link.isNotEmpty) stamped['patient_id'] = link;
     }
-    upsert(stamped);
+    if (db.getOwnerUid() != null &&
+        (tableName == 'patients' || t(stamped['patient_id']).isNotEmpty)) {
+      db.transaction(() {
+        upsert(stamped);
+        retainPatientEdit(db, tableName, stamped);
+      });
+    } else {
+      upsert(stamped);
+    }
     db.kickSync();
   }
 

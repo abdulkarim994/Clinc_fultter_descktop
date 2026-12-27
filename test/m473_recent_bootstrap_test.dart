@@ -195,7 +195,7 @@ void main() {
       // الأحدثُ أوّلاً: أوّلُ شهرٍ في الخطّة هو الحالي.
       expect(plan.first.$2, '2026-10');
       final months = plan.map((e) => e.$2).toSet();
-      expect(months, containsAll(['2026-10', '2026-09', '2026-08']));
+      expect(months, containsAll(['2026-10', '2026-09']));
       // القادمُ للمواعيد فقط.
       final apptMonths =
           plan.where((e) => e.$1 == 'appointments').map((e) => e.$2).toSet();
@@ -203,12 +203,14 @@ void main() {
           containsAll(['2026-09', '2026-10', '2026-11', '2026-12', '2027-01']));
       final recMonths =
           plan.where((e) => e.$1 == 'records').map((e) => e.$2).toSet();
+      expect(recMonths, {'2026-10', '2026-09'});
       expect(recMonths.contains('2026-11'), isFalse,
           reason: 'السجلاتُ بلا أشهرٍ قادمة');
-      // التفافُ السنة: يناير يطلب ديسمبر/نوفمبر الماضيين.
+      // التفافُ السنة: يناير يطلب ديسمبر الماضي.
       final jan = recentBootstrapPlan(now: DateTime(2026, 1, 5));
       final janMonths = jan.map((e) => e.$2).toSet();
-      expect(janMonths, containsAll(['2026-01', '2025-12', '2025-11']));
+      expect(janMonths, containsAll(['2026-01', '2025-12']));
+      expect(janMonths, isNot(contains('2025-11')));
     });
 
     test('المحرّكُ ينادي التمهيدَ بعد السحب (بنيويّ)', () {
@@ -217,7 +219,7 @@ void main() {
       expect(live.contains('runRecentBootstrap(ctx)'), isTrue);
       final iBoot = live.indexOf('runRecentBootstrap(ctx)');
       final iPull = live.indexOf('pullOnce(ctx,');
-      final iPush = live.indexOf('pushOnce(ctx)');
+      final iPush = live.indexOf('pushOnce(ctx,', iPull);
       expect(iPull, lessThan(iBoot),
           reason: 'التمهيدُ قبل السحب يؤخّر الإعداداتِ وفتحَ البوابة');
       expect(iBoot, lessThan(iPush),

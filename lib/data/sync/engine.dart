@@ -20,6 +20,7 @@ import '../db/local_db.dart' show Row;
 import '../cloud/membership_transport.dart' show MembershipRevokedException;
 import 'context.dart';
 import 'db_sync.dart';
+import 'patient_retention.dart' show HistoryCopies;
 import 'feature_flags.dart';
 import 'window_bootstrap.dart';
 import 'pull.dart';
@@ -728,7 +729,7 @@ class SyncEngine {
     required bool Function() isCurrent,
   }) async {
     final transport = ctx.transport;
-    if (id.trim().isEmpty || name.trim().length < 2 ||
+    if (id.trim().isEmpty || name.trim().isEmpty ||
         !isColdNameSearchEnabled() || ctx.isStaleEpoch || !isCurrent() ||
         !ctx.isOnline() || transport is! ColdPatientReadTransport) {
       return;
@@ -831,7 +832,10 @@ class SyncEngine {
       var capped = false;
       Future<void> accept(List<PullRow> rows) async {
         if (ctx.isStaleEpoch) throw StateError('Expired history read');
-        if (rows.isNotEmpty) merged += await mergePageInBatches(ctx, rows);
+        if (rows.isEmpty) return;
+        final copies = HistoryCopies.capture(ctx.db, rows);
+        merged += await mergePageInBatches(ctx, rows);
+        if (!ctx.isStaleEpoch) copies?.mark(ctx.db);
       }
       try {
         if (t case final BatchedHistoryTransport paged) {

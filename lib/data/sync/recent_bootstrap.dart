@@ -44,6 +44,7 @@ library;
 import 'dart:async' show TimeoutException;
 
 import 'context.dart' show SyncContext;
+import 'patient_retention.dart' show retainedPreviousMonths;
 import 'db_sync.dart' show getMetaValue, setMetaValue;
 import 'feature_flags.dart' show isTailBootEnabled;
 import 'pull.dart' show cursorKey, kSyncMergeBatchSize, mergePageInBatches;
@@ -122,7 +123,7 @@ List<String> recentBootstrapMonths(
 List<(String entity, String month)> recentBootstrapPlan({DateTime? now}) {
   final t = now ?? DateTime.now();
   final plan = <(String entity, String month)>[];
-  final hist = recentBootstrapMonths(t, back: 2);
+  final hist = recentBootstrapMonths(t, back: retainedPreviousMonths);
   for (final e in recentHistoryEntities) {
     for (final m in hist) {
       plan.add((e, m));

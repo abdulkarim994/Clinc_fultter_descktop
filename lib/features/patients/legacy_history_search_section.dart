@@ -15,7 +15,8 @@ import 'patient_search_scope.dart';
 class LegacyHistorySearchSection extends ConsumerStatefulWidget {
   const LegacyHistorySearchSection({super.key, required this.query, this.clinic,
     required this.intentGeneration, required this.isIntentCurrent,
-    this.canonicalNames = const {},this.exactName=false});
+    this.empty, this.canonicalNames = const {},this.exactName=false});
+  final Widget? empty;
   final bool exactName;
   final String query;
   final String? clinic;
@@ -35,7 +36,37 @@ class _LegacyHistorySearchSectionState extends ConsumerState<LegacyHistorySearch
   Object? _revision;
   int? _pageGeneration;
   bool _more = false;
-  String? _expanded;
+  String? _settled;
+  Timer? _debounce;
+
+  @override
+  void initState() {
+    super.initState();
+    _scheduleSearch();
+  }
+
+  @override
+  void didUpdateWidget(LegacyHistorySearchSection oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.query != oldWidget.query || widget.clinic != oldWidget.clinic ||
+        widget.exactName != oldWidget.exactName) {
+      _scheduleSearch();
+    }
+  }
+
+  void _scheduleSearch() {
+    _debounce?.cancel();
+    final query = widget.query;
+    _settled = null;
+    if (widget.exactName || ref.read(syncContextProvider).transport is! SupabaseTransport) {
+      _settled = query;
+      return;
+    }
+    _debounce = Timer(const Duration(milliseconds: 280), () {
+      if (mounted && query == widget.query) setState(() => _settled = query);
+    });
+  }
+
   Timer? _lease;
 
   void _page(LegacyHistorySearchRepository repo, PatientSearchScopeSnapshot scope, {bool more = false}) {
@@ -77,6 +108,7 @@ class _LegacyHistorySearchSectionState extends ConsumerState<LegacyHistorySearch
 
   @override
   void dispose() {
+    _debounce?.cancel();
     _lease?.cancel();
     super.dispose();
   }
@@ -95,15 +127,12 @@ class _LegacyHistorySearchSectionState extends ConsumerState<LegacyHistorySearch
       _cards.clear();
       _scope = null;
       _lease?.cancel();
-      return const SizedBox.shrink();
+      return widget.empty ?? const SizedBox.shrink();
     }
-    if(!widget.exactName && ref.watch(syncContextProvider).transport is SupabaseTransport && _expanded!=query){
-      return TextButton.icon(onPressed:()=>setState(()=>_expanded=query),icon:const Icon(Icons.history),
-        label:const Text('البحث أيضاً في الزيارات المحلية غير المرتبطة بملف'));
-    }
+    if (_settled != query) return const SizedBox.shrink();
     final repo = LegacyHistorySearchRepository(ref.read(reposProvider));
     if (_pageGeneration != generation || _scope != scope || _revision != repo.revision) _page(repo, scope);
-    if (_cards.isEmpty) return widget.exactName ? const Text('لا توجد زيارات محلية مطابقة. ابحث برقم الملف أو الهاتف.') : const SizedBox.shrink();
+    if (_cards.isEmpty) return widget.exactName ? const Text('لا توجد زيارات محلية مطابقة. ابحث برقم الملف أو الهاتف.') : widget.empty ?? const SizedBox.shrink();
     final counts = <String, int>{};
     for (final card in _cards) {
       counts.update(card.name, (n) => n + 1, ifAbsent: () => 1);

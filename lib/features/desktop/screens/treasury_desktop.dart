@@ -304,7 +304,7 @@ class _DesktopTreasuryScreenState
         detail = _detail(s, tb, cur, effSel);
       } else {
         final key = (month: month, section: effSel);
-        final request = ref.watch(treasuryDetailProvider(key));
+        final request = treasuryDetail(ref, key);
         if (request.isLoading || request.hasError) {
           detail = treasuryDetailPending(ref, key, request.hasError);
         } else {

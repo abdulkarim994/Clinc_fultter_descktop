@@ -1,4 +1,4 @@
-/// H5 — **المُخلي التلقائي للنافذة المحلية** (آخر 6 أشهر).
+/// H5 — **المُخلي التلقائي للنافذة المحلية**.
 ///
 /// يُخلي شهراً شهراً (سجلات · تركيبات · مصروفات) الأشهرَ الأقدمَ من النافذة،
 /// بعد أن تُبنى **لقطةُ مال صالحة** لذلك الشهر داخل المعاملة نفسها. القاعدة
@@ -25,6 +25,7 @@ import '../../core/utils/js_compat.dart' show jsNumOr0, jsTruthy;
 import '../db/local_db.dart';
 import '../repositories/repositories.dart' show Repositories;
 import 'db_sync.dart' show getMetaValue, setMetaValue;
+import 'patient_retention.dart';
 import 'merge/recompute.dart' show recomputeDebts;
 import 'space_maintenance.dart'
     show EvictedMonth, addEvictedIndexInTx, evictedIndex;
@@ -311,6 +312,7 @@ class LocalWindowEvictor {
     final rep = LocalWindowReport('');
     _prune(rep);
     final start = windowStart();
+    final edits = editedPatients(db, start);
     final months = _candidateMonths(start);
     for (final m in months) {
       await Future<void>.delayed(Duration.zero);
@@ -320,7 +322,7 @@ class LocalWindowEvictor {
         break;
       }
       try {
-        final n = _evictMonth(m, start, rep);
+        final n = _evictMonth(m, start, rep, edits);
         if (n > 0) {
           rep.months.add(m);
           try {
@@ -411,7 +413,7 @@ class LocalWindowEvictor {
   /// معرّفاتُ صفوفٍ **قابلةٌ للحذف** في (جدول، شهر) — تُحسب داخل المعاملة.
   List<String> _plan(String table, String month, String windowStart,
       ({Set<String> openDebtIds, Set<String> linked, Set<String> allDebtIds}) ds,
-      Set<String> queued) {
+      Set<String> queued, Set<String> edits, Set<String>? eligible) {
     final oc = db.ownerClause();
     final out = <String>[];
     final rows = db.query(
@@ -421,6 +423,7 @@ class LocalWindowEvictor {
         [month, ...oc.params]);
     for (final raw in rows) {
       final id = '${raw['id']}';
+      if (eligible != null && !eligible.contains(id)) continue;
       if (queued.contains(id)) continue;
       if (ds.linked.contains(id)) continue;
       Map<String, Object?> r;
@@ -429,7 +432,10 @@ class LocalWindowEvictor {
       } catch (_) {
         continue; // كتلة فاسدة ⇒ تبقى
       }
-      if (_truthy(r['_dirty'])) continue;
+      if (_truthy(r['_dirty']) ||
+          edits.contains(r['patient_id']) || edits.contains(raw['patient_id'])) {
+        continue;
+      }
       if (table == 'expenses') {
         // سحوباتُ الرواتب (salaryWithdrawnThrough تجمع كلَّ التاريخ) وأيُّ
         // مصروفٍ مرتبطٍ بموظف: لا إخلاء أبداً.
@@ -509,7 +515,8 @@ class LocalWindowEvictor {
   }
 
   /// يُخلي شهراً **في معاملة واحدة**. يعيد عددَ المحذوف.
-  int _evictMonth(String month, String windowStart, LocalWindowReport rep) {
+  int _evictMonth(String month, String windowStart, LocalWindowReport rep,
+      Set<String> edits) {
     final svc = _port();
     final already = {
       for (final e in _evictedNow()) '${e.entity}|${e.month}'
@@ -520,23 +527,37 @@ class LocalWindowEvictor {
     db.transaction(() {
       // (1) لقطةٌ صالحة بصفوفٍ **كاملةِ الحضور**: شهرٌ مفهرسٌ كمُخلى جزئياً لا
       // يُبنى منه (صفوفه ناقصة) — يُجلب أولاً.
-      final partial = kWindowEntities.any((e) => already.contains('$e|$month'));
-      if (partial) return;
+      final floor = '${getMetaValue(db, 'sync.window.floor.v1') ?? ''}';
+      // A bounded evicted index cannot enumerate every year of history.
+      final belowFloor = floor.isNotEmpty && month.compareTo(floor) < 0;
+      final partial = belowFloor || kWindowEntities.any((e) => already.contains('$e|$month'));
+
       final pinned = kWindowEntities.any((e) {
         final x = pins['$e|$month'];
         return x != null && x > nowMs;
       });
       if (pinned) return;
-      final pct = _pct();
-      if (!svc.hasValid(month, pct)) {
-        svc.build(month, pct);
-        rep.snapshotsBuilt++;
+      final eligible = <String, Set<String>>{};
+      if (partial) {
+        for (final t in kWindowEntities) {
+          eligible[t] = belowFloor || already.contains('$t|$month')
+              ? expiredCopies(db, t, month, _now())
+              : const <String>{};
+        }
+        if (eligible.values.every((ids) => ids.isEmpty)) return;
+      } else {
+        final pct = _pct();
+        if (!svc.hasValid(month, pct)) {
+          svc.build(month, pct);
+          rep.snapshotsBuilt++;
+        }
+        if (!svc.hasValid(month, pct)) throw _Abort('error');
       }
-      if (!svc.hasValid(month, pct)) throw _Abort('error');
       final ds = _debtSets();
       final del = <String, List<String>>{};
       for (final t in kWindowEntities) {
-        del[t] = _plan(t, month, windowStart, ds, _queued(t));
+        del[t] = eligible[t]?.isEmpty == true ? [] :
+            _plan(t, month, windowStart, ds, _queued(t), edits, eligible[t]);
       }
       if (del.values.every((l) => l.isEmpty)) return;
       // (4) المحفّزات موقوفةٌ داخل المعاملة وحدَها.
@@ -566,6 +587,7 @@ class LocalWindowEvictor {
                 "DELETE FROM sync_meta WHERE key IN "
                 "(${List.filled(part.length, '?').join(',')})",
                 [for (final id in part) 'shadow:$t:$id']);
+            forgetCopies(db, t, part);
             total += n;
             rep.deleted[t] = (rep.deleted[t] ?? 0) + n;
           }

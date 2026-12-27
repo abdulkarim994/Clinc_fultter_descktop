@@ -3,6 +3,7 @@ import '../../data/sync/money_coverage.dart' show moneyCoverage;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/providers.dart';
+import '../../data/cloud/money_close_transport.dart' show MoneyCloseException;
 import '../../core/money.dart' show fromCents;
 import '../../widgets/app_skeleton.dart';
 import '../staff/staff_session.dart' show currentStaffProvider, staffIsAdmin;
@@ -54,61 +55,128 @@ class TreasuryOverview {
   }
 }
 
+// Session state is owned by the visible month, not by a refresh request.
+// Changing the actor, staff session, permission epoch or month starts empty.
+final treasurySessionProvider = Provider.autoDispose
+    .family<TreasurySession, String>((ref, month) {
+      final uid = ref.watch(
+        authProvider.select(
+          (state) => state is SignedIn ? state.user.uid : null,
+        ),
+      );
+      final db = ref.watch(localDbProvider);
+      ref.watch(accountEpochProvider);
+      final staff = ref.watch(currentStaffProvider);
+      final scope = ref.watch(
+        membershipProvider.select(
+          (s) => (
+            tenant: s.membership?.tenantId,
+            epoch: s.membership?.epoch,
+            permissions: s.membership?.permissionEpoch,
+            owner: s.isOwner,
+            active:
+                s.membership?.active == true &&
+                !s.locked &&
+                !s.revoked &&
+                !s.permissionLeaseExpired,
+          ),
+        ),
+      );
+      final enabled = ref.watch(
+        moneyCloseTransportProvider.select((client) => client != null),
+      );
+      if (uid == null ||
+          !scope.active ||
+          !scope.owner ||
+          scope.tenant != uid ||
+          db.getOwnerUid() != uid ||
+          (staff != null && !staffIsAdmin(staff)) ||
+          !enabled) {
+        return TreasurySession(null);
+      }
+      return TreasurySession(uid);
+    });
+
+class TreasurySession {
+  TreasurySession(this.uid);
+  final String? uid;
+  TreasuryOverview? overview;
+  final details = <String, Object>{};
+  final revisions = <String, int>{};
+
+  void forget() {
+    overview = null;
+    details.clear();
+    revisions.clear();
+  }
+
+  bool canKeep(Object error) {
+    if (error is MoneyCloseException &&
+        (error.transient ||
+            error.code == 'read timeout' ||
+            (error.statusCode ?? 0) >= 500)) {
+      return true;
+    }
+    forget();
+    return false;
+  }
+}
+
 final treasuryMonthProvider = FutureProvider.autoDispose
     .family<TreasuryOverview, String>((ref, month) async {
-      final client = ref.watch(moneyCloseTransportProvider)!;
-      final account = ref.watch(authProvider);
-      final member = ref.watch(membershipProvider);
-      final staff = ref.watch(currentStaffProvider);
-      ref.watch(accountEpochProvider);
-      if (account is! SignedIn ||
-          ref.watch(localDbProvider).getOwnerUid() != account.user.uid ||
-          !member.isOwner ||
-          member.locked ||
-          member.permissionLeaseExpired ||
-          member.membership?.active != true ||
-          (staff != null && !staffIsAdmin(staff))) {
-        throw StateError('Treasury scope unavailable');
-      }
+      final session = ref.watch(treasurySessionProvider(month));
+      final uid = session.uid;
+      if (uid == null) throw const _MissingMonth();
       ref.watch(financeRevProvider);
-      final result = TreasuryOverview.parse(
-        await client.treasury(month),
-        account.user.uid,
-        month,
-      );
-      return result;
+      final client = ref.watch(moneyCloseTransportProvider)!;
+      if (!ref.watch(onlineProvider)) {
+        return session.overview ?? (throw const _MissingMonth());
+      }
+      try {
+        final result = TreasuryOverview.parse(
+          await client.treasury(month),
+          uid,
+          month,
+        );
+        if (ref.mounted) session.overview = result;
+        return result;
+      } catch (e) {
+        if (ref.mounted && session.canKeep(e) && session.overview != null) {
+          return session.overview!;
+        }
+        rethrow;
+      }
     }, retry: (_, _) => null);
 
-/// Only owners may use the account-wide RPC. The detail pane separately
-/// acquires the selected month when opened.
 AsyncValue<TreasuryOverview>? treasuryOverview(WidgetRef ref, String month) {
-  final member = ref.watch(membershipProvider);
-  final staff = ref.watch(currentStaffProvider);
   final now = DateTime.now();
   final current = '${now.year}-${now.month.toString().padLeft(2, "0")}';
   final pending = ref.watch(initialDataPendingProvider);
   if (month.compareTo(current) >= 0 && !pending) return null;
   if (ref.watch(moneyCloseTransportProvider) == null) return null;
-  final ctx = ref.watch(syncContextProvider);
-  if (!member.isOwner ||
-      member.locked ||
-      member.revoked ||
-      member.permissionLeaseExpired ||
-      (staff != null && !staffIsAdmin(staff)) ||
-      !ref.watch(onlineProvider) ||
-      !ctx.isOnline()) {
-    // Never show a partial old month as a verified zero or import it to
-    // fill gaps. Local-only accounts still use their existing ledger.
+  final session = ref.watch(treasurySessionProvider(month));
+  final online = ref.watch(onlineProvider);
+  if (session.uid == null || !online) {
+    if (session.uid != null && session.overview != null) {
+      return AsyncData(session.overview!);
+    }
+    final member = ref.watch(membershipProvider);
     if (!pending &&
-        moneyCoverage(ctx, ref.watch(apptRangeFetcherProvider), (
-          first: month,
-          last: month,
-        )).covered) {
+        member.membership?.active == true &&
+        !member.locked &&
+        !member.revoked &&
+        !member.permissionLeaseExpired &&
+        moneyCoverage(
+          ref.watch(syncContextProvider),
+          ref.watch(apptRangeFetcherProvider),
+          (first: month, last: month),
+        ).covered) {
       return null;
     }
     return AsyncError(const _MissingMonth(), StackTrace.current);
   }
-  return ref.watch(treasuryMonthProvider(month));
+  final request = ref.watch(treasuryMonthProvider(month));
+  return session.overview == null ? request : AsyncData(session.overview!);
 }
 
 class _MissingMonth {

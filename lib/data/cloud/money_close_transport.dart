@@ -239,7 +239,7 @@ class MoneyCloseTransport {
       });
 
   Future<Object?> treasury(String month) =>
-      _rpc('treasury_month_summary', {'p_month': month});
+      _rpc('treasury_month_summary', {'p_month': month}, read: true);
 
   Future<List<ClosedMonthRow>> readMonth(String month) async {
     try {

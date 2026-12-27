@@ -18,7 +18,7 @@ library;
 
 import 'dart:async';
 import '../../patients/clinic_directory.dart';
-import '../../patients/legacy_history_search_section.dart' show showLegacyVisits;
+import '../../patients/legacy_history_search_section.dart' show LegacyHistorySearchSection, showLegacyVisits;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart'
@@ -187,6 +187,14 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
     _session.refreshScope();
   }
 
+  void _clearSearch() {
+    _searchDebounce?.cancel();
+    _searchFocus.unfocus();
+    _searchCtl.clear();
+    _query = '';
+    _session.setQuery('');
+  }
+
   void _onSearchChanged() {
     // Immediately retire legacy keyboard indices, even before the rich-query
     // debounce. Refining the master never clears an already opened detail.
@@ -327,6 +335,10 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
       localOnly: () => _richLocalOnly,
       filterKey: () => _searchFilterKey,
     );
+    ref.listenManual(desktopTabProvider, (prev, next) {
+      if (!mounted || prev != 'clinics' || next == 'clinics') return;
+      _changeSearchView(_clearSearch);
+    });
     _listCtl.addListener(_onListScroll);
   }
 
@@ -968,14 +980,14 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
     final month = ref.watch(selectedMonthProvider);
     final cur = ref.watch(currencyProvider);
     final canonicalSearch = _canonicalSearch;
-    final directory = _clinicFilter != null && !_richLocalOnly &&
-        !_selectMode && _searchCtl.text.trim().isEmpty &&
-        ref.watch(patientsPageEnabledProvider)
+    final loadedDirectory = _clinicFilter != null && ref.watch(patientsPageEnabledProvider)
         ? watchClinicDirectory(ref, _clinicFilter!) : null;
+    final directory = !_richLocalOnly && !_selectMode && _searchCtl.text.trim().isEmpty
+        ? loadedDirectory : null;
     // Do not even read the legacy aggregate providers behind the thin list.
     // Apart from cost, their row indices are not canonical patient identities.
     final rows = canonicalSearch ? const <ClinicPatientRow>[] : _buildRows(ref);
-    if (canonicalSearch || directory != null) {
+    if (canonicalSearch || directory?.online == true) {
       _totalNames = null;
       _hasMore = false;
     }
@@ -1138,8 +1150,6 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
             serverSection: !canonicalSearch
                 ? null
                 : UnifiedSearchServerSection(
-                    // Filter/clinic intent is scoped separately from text;
-                    // shared UI also fences the awaited opener by session token.
                     key: ValueKey(('desktop-search', _searchFilterKey)),
                     session: _session,
                     showAllHits: true,
@@ -1147,11 +1157,20 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
                     emptyText: 'لا نتائج مطابقة',
                     onOpenSelected: (h, clinicName) =>
                         _openServerHit(h.id, h.name, clinicName),
+                    historyBuilder: (empty) => LegacyHistorySearchSection(
+                      empty: empty,
+                      query: _searchCtl.text,
+                      clinic: _clinicFilter,
+                      intentGeneration: _session.token,
+                      isIntentCurrent: (generation) => mounted && _session.token == generation,
+                      canonicalNames: {for (final hit in _session.hits) hit.name},
+                    ),
                   ),
             listController: _listCtl,
             moreToLoad: _hasMore,
             totalNames: _totalNames,
             selectedAgg: _selectedAgg,
+            selectedPatientId: _selectedPatientId,
             keyboardIndex: _keyboardIndex,
             selectMode: _selectMode,
             selectedKeys: _selected,
@@ -1265,6 +1284,7 @@ class _MasterPanel extends StatelessWidget {
     required this.moreToLoad,
     required this.totalNames,
     required this.selectedAgg,
+    required this.selectedPatientId,
     required this.keyboardIndex,
     required this.selectMode,
     required this.selectedKeys,
@@ -1316,6 +1336,7 @@ class _MasterPanel extends StatelessWidget {
   final bool showArchived;
   final List<ClinicPatientRow> rows;
   final PatientSearchSession session;
+  final String selectedPatientId;
   final bool canonicalSearch;
   final String? richLocalOnlyLabel;
   final Object Function(ClinicPatientRow) identityKeyOf;
@@ -1670,6 +1691,15 @@ class _MasterPanel extends StatelessWidget {
                     session: session,
                     directory: page,
                     directoryScroll: listController,
+                    directoryCard: (h, open) => SizedBox(
+                      height: _kItemHeight,
+                      child: _PatientTile(
+                        row: h.displayRow, fileCode: h.fileCode, currency: currency,
+                        subtitle: h.directorySubtitle, isSelected: h.id == selectedPatientId,
+                        isKeyboardFocused: false, selectMode: false, isChecked: false,
+                        onTap: open, onLongPress: null,
+                      ),
+                    ),
                     onOpenSelected: (hit, clinic) => openDirectoryHit(hit.id, hit.name, clinic),
                     nativeCards: {
                       for (var i=0; i<rows.length; i++)
@@ -2733,6 +2763,7 @@ class _EmptyList extends StatelessWidget {
 
 class _PatientTile extends StatefulWidget {
   const _PatientTile({
+    this.subtitle,
     required this.row,
     required this.fileCode,
     required this.currency,
@@ -2751,7 +2782,8 @@ class _PatientTile extends StatefulWidget {
   final bool isKeyboardFocused;
   final bool selectMode;
   final bool isChecked;
-  final VoidCallback onTap;
+  final String? subtitle;
+  final VoidCallback? onTap;
   final VoidCallback? onLongPress;
 
   @override
@@ -2875,7 +2907,7 @@ class _PatientTileState extends State<_PatientTile> {
                       ),
                       const SizedBox(height: 3),
                       Text(
-                        '${widget.fileCode.isEmpty ? '' : 'ملف ${widget.fileCode} • '}${agg.visitCount} زيارة • آخر: $lastDate',
+                        widget.subtitle ?? '${widget.fileCode.isEmpty ? '' : 'ملف ${widget.fileCode} • '}${agg.visitCount} زيارة • آخر: $lastDate',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
@@ -2903,7 +2935,7 @@ class _PatientTileState extends State<_PatientTile> {
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
                     Text(
-                      formatNumber(agg.total),
+                      widget.subtitle == null ? formatNumber(agg.total) : '—',
                       style: TextStyle(
                         fontSize: 13,
                         fontWeight: FontWeight.w800,

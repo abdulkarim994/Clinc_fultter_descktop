@@ -210,7 +210,7 @@ void main() {
       final iTail = live.indexOf('runTailBootstrap(ctx)');
       final iPull = live.indexOf('pullOnce(ctx,');
       final iMonth = live.indexOf('runRecentBootstrap(ctx)');
-      final iPush = live.indexOf('await pushOnce(ctx, requestTimeout:');
+      final iPush = live.indexOf('await pushOnce(ctx, requestTimeout:', iPull);
       for (final index in [iPull, iTail, iMonth, iPush]) {
         expect(index, isNonNegative);
       }

@@ -15,6 +15,7 @@ import 'dart:async';
 import 'dart:collection' show LinkedHashMap;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/legacy.dart';
 
@@ -850,7 +851,21 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
     });
     _session = createAppPatientSearchSession(ref, filterKey: () => phoneMode);
     // بحثٌ مبذورٌ من الخارج (goPatient) قبل فتح التبويب.
+    ref.listenManual(activeTabProvider, (prev, next) {
+      if (mounted && prev == 'clinics' && next != 'clinics') _clearSearch();
+    });
     if (_appliedQuery.trim().isNotEmpty) _session.setQuery(_appliedQuery);
+  }
+
+  void _clearSearch() {
+    _searchDebounce?.cancel();
+    _legacyIntentGeneration++;
+    searchFocus.unfocus();
+    searchCtl.clear();
+    _appliedQuery = '';
+    _session.setQuery('');
+    ref.read(patientSearchProvider.notifier).state = '';
+    setState(() {});
   }
 
   @override
@@ -883,7 +898,7 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
       }
       // الجلسةُ تُبلَّغ بعد الإطار: إشعارُ مستمعيها داخل البناء ممنوع.
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _session.setQuery(query);
+        if (mounted && searchCtl.text == query) _session.setQuery(query);
       });
     }
 
@@ -1114,10 +1129,8 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
             session: _session,
             legacyCardKeyPrefix: 'patient-card-',
             showAllHits: true,
-          ),
-          ListenableBuilder(
-            listenable: _session,
-            builder: (context, _) => LegacyHistorySearchSection(
+            historyBuilder: (empty) => LegacyHistorySearchSection(
+              empty: empty,
               query: searchCtl.text,
               intentGeneration: _legacyIntentGeneration,
               isIntentCurrent: _isLegacyIntentCurrent,
@@ -1203,7 +1216,10 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         key: Key('clinic-card-${c.name}'),
-        onTap: () => ref.read(openClinicProvider.notifier).state = c.name,
+        onTap: () {
+          _clearSearch();
+          ref.read(openClinicProvider.notifier).state = c.name;
+        },
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
           child: Row(
@@ -1469,7 +1485,21 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
       filterKey: () =>
           (phoneMode, sortBy, _localSortSelected, debtOnly, showArchived),
     );
+    ref.listenManual(activeTabProvider, (prev, next) {
+      if (!mounted || prev != 'clinics' || next == 'clinics') return;
+      setState(_clearClinicQuery);
+      ref.read(patientSearchProvider.notifier).state = '';
+    });
     _listCtl.addListener(_onListScroll);
+  }
+
+  void _clearClinicQuery() {
+    _searchDebounce?.cancel();
+    _legacyIntentGeneration++;
+    searchCtl.clear();
+    _query = '';
+    _pageOffset = 0;
+    _session.setQuery('');
   }
 
   @override
@@ -1556,9 +1586,11 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
         !debtOnly &&
         !showArchived;
     // م315 — والصفحةُ تنمو بالتمرير: بلا هذا كان الترقيمُ **يُخفي مرضى**.
+    final loadedDirectory = ref.watch(patientsPageEnabledProvider)
+        ? watchClinicDirectory(ref, widget.clinicName) : null;
     final directory = canPage && !selectMode && !_richSearchMode &&
         searchCtl.text.trim().isEmpty
-        ? watchClinicDirectory(ref, widget.clinicName) : null;
+        ? loadedDirectory : null;
     var moreToLoad = false;
     List<ClinicPatientRow> rows;
     if (identitySearch) {
@@ -1599,7 +1631,7 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
       rows = ref.watch(clinicRowsProvider(widget.clinicName));
       _totalNames = null;
     }
-    _hasMore = moreToLoad && directory == null;
+    _hasMore = moreToLoad && directory?.online != true;
     // 🔴 وإن كانت الصفحةُ **أقصرَ من الشاشة** (نافذةٌ عريضةٌ على الكمبيوتر)
     // فلا تمريرَ يقع ⇒ لا مستمعَ يُنادى ⇒ يقف العدُّ عند العشرين إلى الأبد.
     // فتُوسَّع بعد أوّلِ إطارٍ حتى تملأ الشاشةَ ويصير التمريرُ ممكناً.
@@ -1886,10 +1918,8 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
                       session: _session,
                       legacyCardKeyPrefix: 'patient-card-',
                       showAllHits: true,
-                    ),
-                    ListenableBuilder(
-                      listenable: _session,
-                      builder: (context, _) => LegacyHistorySearchSection(
+                      historyBuilder: (empty) => LegacyHistorySearchSection(
+                        empty: empty,
                         query: searchCtl.text,
                         clinic: widget.clinicName,
                         intentGeneration: _legacyIntentGeneration,
@@ -1905,6 +1935,8 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
                   session: _session,
                   directory: directory,
                   directoryScroll: _listCtl,
+                  directoryCard: (h, open) => _patientRow(h.displayRow, cur, n,
+                      subtitle: h.directorySubtitle, open: open, fileCode: h.fileCode),
                   nativeCards: {
                     for (final row in filtered)
                       ?directoryIds![row]: (_) => _patientRow(row, cur, n),
@@ -1957,8 +1989,12 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
   Widget _patientRow(
     ClinicPatientRow p,
     String cur,
-    String Function(Object?) n,
-  ) {
+    String Function(Object?) n, {
+    String? subtitle,
+    String fileCode = '',
+    VoidCallback? open,
+  }) {
+    final remote = subtitle != null;
     final name = p.agg.name;
     final isSel = selected.contains(_pkey(p));
     return Card(
@@ -1976,8 +2012,8 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
         borderRadius: BorderRadius.circular(14),
         // م75 — الضغط المطوّل يدخل وضع التحديد؛ وفي وضع التحديد النقر
         // يبدّل الاختيار بدل فتح الملف.
-        onLongPress: selectMode ? null : () => _enterSelect(p),
-        onTap: selectMode
+        onLongPress: remote || selectMode ? null : () => _enterSelect(p),
+        onTap: remote ? open : selectMode
             ? () => _toggleSelect(p)
             : () => _openProfile(
                 name,
@@ -2061,7 +2097,7 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
                     ),
                     Text(
                       // م90 — سطر الهاتف الصغير يفرّق السميّين بصرياً.
-                      '${p.agg.identity.isEmpty ? '' : '${p.agg.phone.isEmpty ? 'بلا رقم' : p.agg.phone} • '}'
+                      subtitle ?? '${p.agg.identity.isEmpty ? '' : '${p.agg.phone.isEmpty ? 'بلا رقم' : p.agg.phone} • '}'
                       '${p.agg.visitCount} زيارة • آخر: ${p.agg.lastDate.isEmpty ? '—' : p.agg.lastDate}',
                       style: TextStyle(
                         fontSize: 11,
@@ -2075,7 +2111,7 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
                   Text(
-                    n(p.agg.total),
+                    remote ? '—' : n(p.agg.total),
                     style: TextStyle(
                       fontSize: 12.5,
                       fontWeight: FontWeight.w800,
@@ -2092,7 +2128,24 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
                 ],
               ),
               // م75 — في وضع التحديد نُخفي ⋮ (الأفعال تصير جماعية من الشريط).
-              if (!selectMode)
+              if (remote)
+                PopupMenuButton<String>(
+                  enabled: open != null,
+                  icon: Icon(Icons.more_vert_rounded, size: 17, color: GlassColors.of(context).mut2),
+                  onSelected: (action) {
+                    if (action == 'copy') {
+                      unawaited(Clipboard.setData(ClipboardData(text: fileCode)));
+                    } else {
+                      open?.call();
+                    }
+                  },
+                  itemBuilder: (_) => [
+                    const PopupMenuItem(value: 'open', child: Text('فتح الملف')),
+                    if (fileCode.isNotEmpty)
+                      const PopupMenuItem(value: 'copy', child: Text('نسخ رقم الملف')),
+                  ],
+                )
+              else if (!selectMode)
                 IconButton(
                   key: Key('patient-more-$name'),
                   visualDensity: VisualDensity.compact,

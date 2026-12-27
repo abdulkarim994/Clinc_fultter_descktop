@@ -4,7 +4,7 @@
 library;
 
 import 'package:dental_clinic_flutter/data/sync/db_sync.dart'
-    show getMetaValue;
+    show getMetaValue, setMetaValue;
 import 'package:dental_clinic_flutter/data/sync/feature_flags.dart';
 import 'package:dental_clinic_flutter/data/sync/pull.dart' show cursorKey;
 import 'package:dental_clinic_flutter/data/sync/transport.dart';
@@ -17,6 +17,7 @@ String _ymd(DateTime d) =>
     '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
 
 final _now = DateTime.now();
+final _prev = _ymd(DateTime(_now.year, _now.month - 1, 1));
 final _cur = _ymd(DateTime(_now.year, _now.month, 1));
 final _m3 = _ymd(DateTime(_now.year, _now.month - 3, 10));
 final _m6 = _ymd(DateTime(_now.year, _now.month - 6, 10));
@@ -38,6 +39,7 @@ Map<String, Object?> _rec(String id, String date, num amount) => {
 void _seed(SyncDevice a) {
   final r = a.repos;
   r.patients.upsertLocal({'id': 'pt1', 'name': 'سالم'});
+  r.records.upsertLocal(_rec('r_prev', _prev, 5));
   r.records.upsertLocal(_rec('r_cur', _cur, 10));
   r.records.upsertLocal(_rec('r_m3', _m3, 20));
   r.records.upsertLocal(_rec('r_m6', _m6, 30));
@@ -66,7 +68,7 @@ Future<FakeServerBundle> _bundle() async {
 }
 
 void main() {
-  test('النواةُ جاهزةٌ بعد المرحلة 1: الشهرُ الحاليُّ فقط، بلا مؤشّر', () async {
+  test('النواةُ جاهزةٌ بعد المرحلة 1: الشهر الحالي والسابق، بلا مؤشّر', () async {
     final b = await _bundle();
     addTearDown(b.dispose);
     final c = b.b;
@@ -83,6 +85,7 @@ void main() {
     expect(n, isNotNull);
     expect(atCore, isNotNull);
     expect(atCore, contains('records:r_cur'));
+    expect(atCore, contains('records:r_prev'));
     expect(atCore, contains('patients:pt1'));
     // بلاغ 2026-10-23: المواعيدُ والديونُ المفتوحةُ القديمةُ بعد النواة (في الخلفية).
     expect(atCore, isNot(contains('appointments:a_future')));
@@ -105,13 +108,27 @@ void main() {
     expect(prog.first.stage, 1);
     expect(prog.last.done, isTrue);
     expect(prog.last.monthsDone, prog.last.monthsTotal);
-    expect(prog.where((p) => p.coreReady).first.monthsDone, 1);
+    expect(prog.where((p) => p.coreReady).first.monthsDone, 2);
     // المرحلةُ 2 = الخلفيةُ بعد النواة (مواعيد + ديون).
     expect(prog.where((p) => p.stage == 2).every((p) => p.coreReady), isTrue);
-    // كلُّ النداءات since = أولُ الشهر الحاليّ.
-    expect(b.server.bootstrapCalls.every((x) => x.since == _cur), isTrue);
-    expect(getMetaValue(c.db, windowFloorKey),
-        '${_now.year.toString().padLeft(4, '0')}-${_now.month.toString().padLeft(2, '0')}');
+    expect(b.server.bootstrapCalls.every((x) => x.since == _prev), isTrue);
+    expect(getMetaValue(c.db, windowFloorKey), _prev.substring(0, 7));
+  });
+
+  test('one-time upgrade retains cursor and local pending edits', () async {
+    final b = await _bundle();
+    addTearDown(b.dispose);
+    final c = b.b;
+    setMetaValue(c.db, cursorKey, '1');
+    setMetaValue(c.db, windowFloorKey, _cur.substring(0, 7));
+    c.repos.records.upsertLocal(_rec('pending', _prev, 75));
+    expect(await runWindowBootstrap(c.ctx, now: _now), isNotNull);
+    expect(_ids(c), containsAll(['records:r_prev', 'records:pending']));
+    expect(getMetaValue(c.db, cursorKey), '1');
+    expect(getMetaValue(c.db, windowFloorKey), _prev.substring(0, 7));
+    final calls = b.server.bootstrapCalls.length;
+    expect(await runWindowBootstrap(c.ctx, now: _now), isNull);
+    expect(b.server.bootstrapCalls.length, calls);
   });
 
   test('صفٌّ كُتب على الخادم أثناء المرحلة 2 يصل بالسحب العادي (بلا فجوة)', () async {

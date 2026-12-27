@@ -1,7 +1,7 @@
 /// S6 — **المزامنةُ الأولى السريعة** لجهازٍ جديد (`bootstrap_window`).
 ///
-/// جهازٌ لم يسحب قط (لا مؤشّر) يطلب من الخادم **النافذة** فقط: آخر 6 أشهر
-/// + الديون المفتوحة ومرتبطاتها + المواعيد (من اليوم−31 والمستقبل) + سجلّ
+/// جهازٌ لم يسحب قط (لا مؤشّر) يطلب من الخادم **النافذة** فقط: الشهر الحالي والسابق
+/// + الديون المفتوحة ومرتبطاتها + المواعيد (من بداية الشهر السابق والمستقبل) + سجلّ
 /// المرضى/الإعدادات/الموظفين، ثم يضبط مؤشّرَ السحب على `high_water` فيكمل
 /// السحبُ العاديُّ من «الآن».
 ///
@@ -21,8 +21,10 @@ library;
 import '../cloud/supabase_transport.dart' show TransportException;
 import '../cloud/membership_transport.dart' show MembershipRevokedException;
 import 'context.dart';
+import 'patient_retention.dart' show retainedPreviousMonths;
 import 'db_sync.dart' show getMetaValue, setMetaValue;
 import 'feature_flags.dart' show isFastFirstSyncEnabled;
+import 'local_window.dart' show clearWindowEvicted;
 import 'money_coverage.dart' show kMoneyEntities;
 import 'pull.dart' show cursorKey, mergePageInBatches;
 import 'recovery_reset.dart' show isHotReplayPending;
@@ -49,7 +51,7 @@ const fastBootFailKey = 'sync.fast_boot.fails';
 const int kWindowIndexMonths = 36;
 
 const int kFastBootMaxFails = 2;
-const int kFastBootMonths = 6;
+const int kFastBootMonths = retainedPreviousMonths;
 
 final Expando<bool> _unsupported = Expando<bool>('fastBootUnsupported');
 
@@ -68,7 +70,7 @@ const int kBootstrapPageSize = 2000;
 const int kBackgroundBootstrapPageSize = 400;
 
 /// R4 — تقدّمُ التمهيد (للواجهة عبر حالة المحرّك).
-/// [stage] 1 = الشهرُ الحاليّ + الديون/المواعيد/السجلّات، 2 = بقيّةُ الأشهر
+/// [stage] 1 = سجلات الشهر الحالي والسابق، 2 = المواعيد وارتباطات الديون
 /// في الخلفية. [coreReady] صحيحٌ بعد دمج المرحلة 1 (الشاشاتُ تُعرض).
 /// [done] صحيحٌ بعد المرحلة 2 وكتابةِ المؤشّر.
 typedef BootstrapProgress = ({
@@ -138,10 +140,16 @@ Future<int?> runWindowBootstrap(
     final t = ctx.transport;
     if (t is! BootstrapWindowTransport) return null;
     if (_unsupported[t] == true) return null;
-    if (getMetaValue(ctx.db, cursorKey) != null &&
-        '${getMetaValue(ctx.db, cursorKey)}'.isNotEmpty &&
-        '${getMetaValue(ctx.db, cursorKey)}' != '0') {
-      return null; // سحبٌ سابق — ليس جهازاً جديداً
+    final n = now ?? DateTime.now();
+    final start = windowSince(n);
+    final floor = _ym(start);
+    final cursor = '${getMetaValue(ctx.db, cursorKey) ?? ''}';
+    final upgrade = cursor.isNotEmpty && cursor != '0';
+    // The previous release installed a current-month-only window. Widen
+    // that exact floor once without ever advancing an existing delta cursor.
+    if (upgrade && (getMetaValue(ctx.db, windowFloorKey) != _ym(n) ||
+        (int.tryParse(cursor) ?? 0) <= 0)) {
+      return null;
     }
     final fails =
         int.tryParse('${getMetaValue(ctx.db, fastBootFailKey) ?? ''}') ?? 0;
@@ -149,11 +157,9 @@ Future<int?> runWindowBootstrap(
     if (!ctx.isOnline()) return null;
     if (ctx.isStaleEpoch) return null;
 
-    final n = now ?? DateTime.now();
-    final apptSince = _ymd(n.subtract(const Duration(days: 31)));
-    final coreSinceStr = _ymd(DateTime(n.year, n.month, 1));
-    const total = 1; // T1: الشهرُ الحاليّ فقط
-
+    final coreSinceStr = _ymd(start);
+    final apptSince = coreSinceStr;
+    final total = bootstrapMonthsTotal();
     var merged = 0;
     var pages = 0;
     var monthsDone = 0;
@@ -178,7 +184,7 @@ Future<int?> runWindowBootstrap(
     final bt = t as BootstrapWindowTransport;
 
     // ── بلاغ 2026-10-23 23:20 — مرحلتان على **الأطوار** نفسها:
-    // (أ) النواة: المرضى/الإعدادات/الموظفون + سجلاتُ الشهر الحالي وتركيباته
+    // (أ) النواة: المرضى/الإعدادات/الموظفون + سجلات الشهرين وتركيباتهما
     //     ومصروفاته وديونُه المؤرَّخةُ فيه + الطابور ⇒ تُعلَن الجاهزيّة فتظهر
     //     الشاشات.
     // (ب) في الخلفية (الدورةُ نفسُها، والواجهةُ تعمل): المواعيد، ثم الديونُ
@@ -214,7 +220,7 @@ Future<int?> runWindowBootstrap(
       }
     }
 
-    ctx.startupAccessReady = false;
+    if (!upgrade) ctx.startupAccessReady = false;
     report(1);
     // A scoped session opens on the calendar. Load appointments and queue
     // before enabling edits. Permissions are only a request optimization.
@@ -228,6 +234,7 @@ Future<int?> runWindowBootstrap(
             if (scope.finance) ...[5, 7],
           ];
     for (final ph in phases) {
+      if (upgrade && !retryStartup && (ph == 1 || ph == 2)) continue;
       await runPhase(ph);
       if (ph == (scope == null ? 2 : 1)) {
         ctx.startupAccessReady = true;
@@ -239,30 +246,42 @@ Future<int?> runWindowBootstrap(
       throw StateError('bootstrap_window: no high_water');
     }
     coreDone = true;
-    monthsDone = 1;
+    monthsDone = total;
     report(1, core: true); // ⇐ الشاشاتُ تظهر هنا
 
     if (scope == null) await runPhase(6);
-    if (scope == null || scope.finance) {
-      await runPhase(9, chain: true); // Includes undated rows and X-rays.
-    } else {
-      await runPhase(12); // Undated rows, without debt history or X-rays.
+    if (!upgrade) {
+      if (scope == null || scope.finance) {
+        await runPhase(9, chain: true); // Includes undated rows and X-rays.
+      } else {
+        await runPhase(12);
+      }
     }
     if (ctx.isStaleEpoch) return null;
     final hw = highWater;
     if (hw == null || hw <= 0) throw StateError('bootstrap_window: no high_water');
-    // T1 — لا مرحلة 2: الأشهرُ الأقدم تُجلب عند الطلب شهراً شهراً.
+    // الأشهر الأقدم تُجلب عند الطلب.
     // الأشهرُ البعيدة + العتبة + المؤشّر — معاً في معاملةٍ واحدة.
-    final floor = _ym(DateTime(n.year, n.month, 1));
+    if (upgrade && '${getMetaValue(ctx.db, cursorKey)}' != cursor) return null;
     final months = <String>[];
-    for (var k = 1; k <= kWindowIndexMonths; k++) {
+    for (var k = total; !upgrade && k < kWindowIndexMonths + total; k++) {
       months.add(_ym(DateTime(n.year, n.month - k, 1)));
     }
     ctx.db.transaction(() {
-      addEvictedIndexInTx(ctx.db, [
-        for (final e in kMoneyEntities)
-          for (final m in months) (entity: e, month: m),
-      ]);
+      if (upgrade) {
+        for (final entity in kMoneyEntities) {
+          if (scope != null && !scope.finance &&
+              (!scope.patientsRecords || !const {'records','prosthetics'}.contains(entity))) {
+            continue;
+          }
+          clearWindowEvicted(ctx.db, entity, [floor]);
+        }
+      } else {
+        addEvictedIndexInTx(ctx.db, [
+          for (final e in kMoneyEntities)
+            for (final m in months) (entity: e, month: m),
+        ]);
+      }
       setMetaValue(ctx.db, windowFloorKey, floor);
       final ff = fileFloor;
       if (ff != null) {
@@ -270,7 +289,7 @@ Future<int?> runWindowBootstrap(
         if (ff > old) setMetaValue(ctx.db, fileCodeFloorKey, '$ff');
       }
       setMetaValue(ctx.db, fastBootFailKey, '0');
-      setMetaValue(ctx.db, cursorKey, '$hw'); // الأخير: «كلُّ ما دونه مطبَّق»
+      if (!upgrade) setMetaValue(ctx.db, cursorKey, '$hw'); // الأخير: «كلُّ ما دونه مطبَّق»
     });
     monthsDone = total;
     report(1, core: true, done: true);

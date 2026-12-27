@@ -4,7 +4,7 @@
 /// دوالّ الشاشات — انظر money_snapshots.dart) أو من الحساب الحيّ نفسِه.
 ///
 /// القاعدة لكلِّ شهرٍ في السنة ([MoneySnapshotService.serveMonth]):
-///   • ضمن آخر 6 أشهر ⇒ حيٌّ كما هو اليوم.
+///   • ضمن الشهر الحالي والسابق ⇒ حيٌّ كما هو اليوم.
 ///   • أقدمُ + لقطةٌ صالحة ⇒ اللقطة (+ مطابقةٌ ظليةٌ عند التطوير/الاختبار).
 ///   • أقدمُ + بلا لقطةٍ + الصفوفُ محلية ⇒ حيٌّ **وبناءُ اللقطة لاحقاً**
 ///     (طابورٌ: شهرانِ كحدٍّ أقصى لكلِّ دورةِ مؤقِّت — لا حجبَ للواجهة).
@@ -29,6 +29,7 @@ import 'money_coverage_registry.dart' show trackMoneyRange;
 import '../../core/error_log.dart' show recordError;
 import '../../data/db/local_db.dart' show LocalDb, parseRowDataInPlace;
 import '../../data/sync/context.dart' show SyncContext;
+import '../../data/sync/patient_retention.dart' show retainedPreviousMonths;
 import '../../data/sync/money_coverage.dart' show moneyCoverage;
 import '../../data/sync/space_maintenance.dart' show evictedIndex;
 import '../appointments/appointments_range.dart' show apptRangeFetcherProvider;
@@ -137,6 +138,7 @@ final moneySnapshotServiceProvider = Provider<MoneySnapshotService>((ref) {
   final repos = ref.watch(reposProvider);
   final svc = MoneySnapshotService(
     repos,
+    windowMonths: retainedPreviousMonths,
     enabled: () => ref.read(moneySnapshotsFlagProvider),
     rowsPresent: (m) => _rowsLocal(ref, m),
     shadowSampleRate: ref.read(moneyShadowRateProvider),

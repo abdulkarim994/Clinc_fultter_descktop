@@ -3,6 +3,8 @@
 library;
 
 import 'dart:io';
+import 'package:dental_clinic_flutter/features/finance/treasury_tables.dart'
+    show TreasuryViewSwitcher;
 import 'dart:typed_data' show ByteData;
 
 import 'package:dental_clinic_flutter/app/providers.dart';
@@ -184,9 +186,14 @@ void main() {
       await t.pumpAndSettle();
       await shot(t, 'm154_desktop_pros_detail');
       // الإجمالي
-      await t.tap(find.text('الإجمالي'));
+      await t.tap(find.descendant(
+        of: find.byType(TreasuryViewSwitcher),
+        matching: find.text('الإجمالي'),
+      ));
       await t.pumpAndSettle();
       await shot(t, 'm154_desktop_totals');
+      // Let the existing desktop preference write finish before disposal.
+      await t.pump(const Duration(milliseconds: 400));
     }, skip: !_goldens);
 
     testWidgets('خزينة الهاتف — التفصيل والإجمالي وتفصيل عيادة', (t) async {
@@ -204,7 +211,10 @@ void main() {
       ));
       await t.pump(const Duration(milliseconds: 300));
       await shot(t, 'm154_mobile_detail_list');
-      await t.tap(find.text('الإجمالي'));
+      await t.tap(find.descendant(
+        of: find.byType(TreasuryViewSwitcher),
+        matching: find.text('الإجمالي'),
+      ));
       await t.pump(const Duration(milliseconds: 300));
       await shot(t, 'm154_mobile_totals');
       await t.tap(find.text('التفصيل'));

@@ -6,7 +6,7 @@ import 'dart:async';
 import 'package:flutter/rendering.dart' show ScrollDirection;
 import '../../data/cloud/supabase_transport.dart' show SupabaseTransport;
 import '../staff/staff_session.dart' show currentStaffProvider, staffIsAdmin;
-import 'patient_view_only.dart';
+
 import 'clinic_directory.dart';
 import 'patient_profile_target.dart' show PatientProfileRoute;
 
@@ -60,8 +60,12 @@ class UnifiedSearchServerSection extends ConsumerStatefulWidget {
     this.directory,
     this.directoryScroll,
     this.nativeCards = const {},
+    this.directoryCard,
+    this.historyBuilder,
   });
 
+  final DirectoryCardBuilder? directoryCard;
+  final Widget Function(Widget? empty)? historyBuilder;
   final ClinicDirectory? directory;
   final ScrollController? directoryScroll;
   final Map<String, WidgetBuilder> nativeCards;
@@ -189,7 +193,8 @@ class _UnifiedSearchServerSectionState
 
     final repos = ref.read(reposProvider);
     final contextAtStart = ref.read(syncContextProvider);
-    if (!h.registered) {
+    final registered = repos.patients.getById(h.id);
+    if (!h.registered && registered == null) {
       final transport = contextAtStart.transport;
       if (transport is! SupabaseTransport || h.clinicId.isEmpty) return;
       await Navigator.of(context).push<void>(
@@ -204,8 +209,7 @@ class _UnifiedSearchServerSectionState
       );
       return;
     }
-    final needsColdSearch = repos.patients.getById(h.id) == null ||
-        (widget.directory != null && !widget.nativeCards.containsKey(h.id));
+    final needsColdSearch = registered == null;
     _openingScope = scope;
     _openingClinic = h.clinicId.trim();
     // Lock before awaiting, including the already-local registry fast path.
@@ -221,21 +225,6 @@ class _UnifiedSearchServerSectionState
       final actor = ref.read(authProvider);
       if (actor is! SignedIn || actor.user.uid != repos.db.getOwnerUid()) {
         if (mounted) setState(_expireOpen);
-        return;
-      }
-      final edit = await Navigator.of(context).push<bool>(
-        PatientProfileRoute<bool>(
-          PatientViewOnly(
-            patientId: h.id,
-            clinic: h.clinicId.trim(),
-            owner: actor.user.uid,
-            source: contextAtStart,
-            transport: remote,
-          ),
-        ),
-      );
-      if (!isCurrent() || edit != true || contextAtStart.isStaleEpoch) {
-        if (mounted && intent == _openIntent) setState(_expireOpen);
         return;
       }
     }
@@ -297,7 +286,7 @@ class _UnifiedSearchServerSectionState
   Widget build(BuildContext context) {
     if (widget.directory case final directory?) {
       return directoryBody(ref, directory, widget.directoryScroll!,
-          widget.nativeCards, (h) => _open(h, directory.clinic), _opening);
+          widget.nativeCards, (h) => _open(h, directory.clinic), _opening, widget.directoryCard!);
     }
     final clinics = ref.watch(clinicsProvider);
     return ListenableBuilder(
@@ -350,6 +339,14 @@ class _UnifiedSearchServerSectionState
         !s.loadingFirstPage &&
         s.failure == null &&
         !s.hasMore;
+
+    final empty = showEmpty ? Padding(
+      padding: const EdgeInsets.all(18),
+      child: Center(child: Text(widget.emptyText,
+        key: const Key('search-no-results'),
+        style: TextStyle(fontSize: 12.5, color: muted),
+      )),
+    ) : null;
 
     return Column(
       key: const Key('unified-search-section'),
@@ -496,17 +493,7 @@ class _UnifiedSearchServerSectionState
               child: const Text('عرض المزيد'),
             ),
           ),
-        if (showEmpty)
-          Padding(
-            padding: const EdgeInsets.all(18),
-            child: Center(
-              child: Text(
-                widget.emptyText,
-                key: const Key('search-no-results'),
-                style: TextStyle(fontSize: 12.5, color: muted),
-              ),
-            ),
-          ),
+        ?(widget.historyBuilder?.call(empty) ?? empty),
       ],
     );
   }

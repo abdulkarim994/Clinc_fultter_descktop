@@ -6,7 +6,7 @@ import '../../data/cloud/money_close_transport.dart';
 import '../../data/db/local_db.dart' show parseRowDataInPlace;
 import '../../widgets/app_skeleton.dart';
 import '../patients/patients_tab.dart' show patientsRevProvider;
-import '../staff/staff_session.dart' show currentStaffProvider, staffIsAdmin;
+import 'treasury_overview.dart' show treasurySessionProvider;
 import 'finance_screen.dart' show financeRevProvider;
 import 'money_tables.dart' show MoneyTables, monthRange;
 
@@ -152,34 +152,47 @@ Future<TreasuryDetail> readTreasuryDetail(
 }
 
 final treasuryDetailProvider = FutureProvider.autoDispose
-    .family<TreasuryDetail, TreasuryKey>((ref, key) {
-      final client = ref.watch(moneyCloseTransportProvider);
-      final account = ref.watch(authProvider);
-      final member = ref.watch(membershipProvider);
-      final staff = ref.watch(currentStaffProvider);
-      ref.watch(accountEpochProvider);
-      ref.watch(financeRevProvider);
-      if (client == null ||
-          account is! SignedIn ||
-          ref.watch(localDbProvider).getOwnerUid() != account.user.uid ||
-          !member.isOwner ||
-          member.locked ||
-          member.revoked ||
-          member.permissionLeaseExpired ||
-          member.membership?.active != true ||
-          (staff != null && !staffIsAdmin(staff))) {
-        throw StateError('Treasury access unavailable');
+    .family<TreasuryDetail, TreasuryKey>((ref, key) async {
+      final session = ref.watch(treasurySessionProvider(key.month));
+      final uid = session.uid;
+      if (uid == null) throw StateError('Treasury access unavailable');
+      final revision = ref.watch(financeRevProvider);
+      final previous = session.details[key.section] as TreasuryDetail?;
+      if (!ref.watch(onlineProvider)) {
+        return previous ?? (throw const MoneyCloseException('offline'));
+      }
+      if (previous != null && session.revisions[key.section] == revision) {
+        return previous;
       }
       var active = true;
       ref.onCancel(() => active = false);
       ref.onResume(() => active = true);
-      return readTreasuryDetail(
-        client,
-        account.user.uid,
-        key,
-        () => ref.mounted && active,
-      );
+      try {
+        final result = await readTreasuryDetail(
+          ref.watch(moneyCloseTransportProvider)!,
+          uid,
+          key,
+          () => ref.mounted && active,
+        );
+        if (ref.mounted && active) {
+          session.details[key.section] = result;
+          session.revisions[key.section] = revision;
+        }
+        return result;
+      } catch (e) {
+        if (ref.mounted && active && session.canKeep(e) && previous != null) {
+          return previous;
+        }
+        rethrow;
+      }
     }, retry: (_, _) => null);
+
+AsyncValue<TreasuryDetail> treasuryDetail(WidgetRef ref, TreasuryKey key) {
+  final session = ref.watch(treasurySessionProvider(key.month));
+  final load = ref.watch(treasuryDetailProvider(key));
+  final last = session.details[key.section] as TreasuryDetail?;
+  return last == null ? load : AsyncData(last);
+}
 
 Widget treasuryDetailPending(WidgetRef ref, TreasuryKey key, bool failed) =>
     Center(

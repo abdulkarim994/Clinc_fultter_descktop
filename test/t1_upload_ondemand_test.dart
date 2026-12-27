@@ -1,4 +1,4 @@
-/// T1 — رفعُ اللقطات والأشهر عند الطلب: جهازٌ بنافذةٍ (الشهرُ الحاليّ فقط)
+/// T1 — رفعُ اللقطات والأشهر عند الطلب: جهازٌ بنافذةٍ (الشهر الحالي والسابق)
 /// يجلب شهراً قديماً خاماً ⇒ يرفعه ⇒ جهازٌ ثانٍ يأخذه من الخادم بلا جلبٍ خام.
 library;
 
@@ -63,17 +63,19 @@ Future<FakeServerBundle> _bundle() async {
 }
 
 void main() {
-  test('أولُ دخول: الشهرُ الحاليّ فقط (+ديونٌ مفتوحةٌ ومرتبطاتها)؛ القديمُ عند الطلب',
+  test('أولُ دخول: الشهر الحالي والسابق (+ديونٌ مفتوحةٌ ومرتبطاتها)؛ القديمُ عند الطلب',
       () async {
     final b = await _bundle();
     addTearDown(b.dispose);
     await b.b.sync();
-    expect(b.server.bootstrapCalls.every((c) => c.since == _cur), isTrue);
+    final previous = _ymd(DateTime(_now.year, _now.month - 1, 1));
+    expect(b.server.bootstrapCalls, isNotEmpty);
+    expect(b.server.bootstrapCalls.every((c) => c.since == previous), isTrue);
     expect(_has(b.b, 'r_cur'), isTrue);
     expect(_has(b.b, 'r1'), isFalse);
     expect(b.b.repos.debts.getAll().any((x) => (x as Map)['id'] == 'd_open'),
         isTrue);
-    final floor = '${_now.year.toString().padLeft(4, '0')}-${_now.month.toString().padLeft(2, '0')}';
+    final floor = previous.substring(0, 7);
     expect(getMetaValue(b.b.db, windowFloorKey), floor);
     final f = FakeEntityRangeFetch(b.server);
     expect(moneyCoverage(b.b.ctx, f, (first: _oldM, last: _oldM)).covered,

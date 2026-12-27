@@ -321,7 +321,7 @@ class _TreasuryDetailScreenState
         return Scaffold(appBar: AppBar(), body: treasuryPending(ref, widget.month, overview));
       }
       final key = (month: widget.month, section: widget.sel);
-      final request = ref.watch(treasuryDetailProvider(key));
+      final request = treasuryDetail(ref, key);
       if (request.hasError || request.isLoading) {
         return Scaffold(appBar: AppBar(), body: treasuryDetailPending(ref, key, request.hasError));
       }

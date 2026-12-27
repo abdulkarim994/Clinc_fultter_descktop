@@ -12,8 +12,26 @@ import '../staff/staff_session.dart' show currentStaffProvider, staffIsAdmin;
 import 'archive_store.dart';
 import '../../core/utils/ar_normalize.dart' show arNorm;
 import 'patient_profile_identity.dart' show resolvePatientProfileSource;
-import 'patients_logic.dart' show ClinicPatientRow;
+import 'patients_logic.dart' show ClinicPatientRow, PatientAgg;
 import 'clinic_scope.dart' show clinicScopedKey, medicalScopedKey;
+
+typedef DirectoryCardBuilder =
+    Widget Function(PatientSearchHit hit, VoidCallback? open);
+
+extension DirectoryDisplay on PatientSearchHit {
+  // Display only. Never use this projection for identity or money operations.
+  ClinicPatientRow get displayRow => ClinicPatientRow(
+    agg: PatientAgg(name, clinicId)..lastDate = lastActivity.split('T').first,
+    hasDebt: false,
+    hasPros: false,
+    hasReport: false,
+    phones: '',
+  );
+  String get directorySubtitle => [
+    if (fileCode.isNotEmpty) 'ملف $fileCode',
+    if (lastActivity.isNotEmpty) 'آخر نشاط ${lastActivity.split('T').first}',
+  ].join(' • ');
+}
 
 typedef DirectoryRead =
     Future<List<PatientSearchRow>> Function(
@@ -35,11 +53,25 @@ class ClinicDirectory extends ChangeNotifier {
   PatientSearchCancellation? _flight;
   bool _disposed = false;
   bool failed = false;
+  bool online = true;
+  void connectivity(bool next) {
+    if (online == next || _disposed) return;
+    online = next;
+    if (!online) {
+      _flight?.cancel();
+      _flight = null;
+      failed = false;
+    }
+    notifyListeners();
+    if (next && (hits.isEmpty || failed)) unawaited(load(retry: true));
+  }
+
   bool more = true;
   bool get busy => _flight != null;
+  bool contains(String id) => _ids.contains(id);
 
   Future<void> load({bool retry = false}) async {
-    if (_disposed || busy || !more || (failed && !retry)) return;
+    if (_disposed || !online || busy || !more || (failed && !retry)) return;
     final token = _flight = PatientSearchCancellation();
     failed = false;
     notifyListeners();
@@ -60,8 +92,10 @@ class ClinicDirectory extends ChangeNotifier {
     } catch (_) {
       if (!_disposed && !token.isCancelled) failed = true;
     } finally {
-      _flight = null;
-      if (!_disposed) notifyListeners();
+      if (identical(token, _flight)) {
+        _flight = null;
+        if (!_disposed) notifyListeners();
+      }
     }
   }
 
@@ -74,11 +108,13 @@ class ClinicDirectory extends ChangeNotifier {
 }
 
 final _directoryProvider = ChangeNotifierProvider.autoDispose
-    .family<ClinicDirectory, (String, SupabaseTransport, int, String)>((
-      ref,
-      key,
-    ) {
+    .family<
+      ClinicDirectory,
+      (String, SupabaseTransport, int, String, int, int)
+    >((ref, key) {
       final pager = ClinicDirectory(key.$1, key.$2.clinicDirectoryPage);
+      pager.online = ref.read(onlineProvider);
+      ref.listen(onlineProvider, (_, next) => pager.connectivity(next));
       scheduleMicrotask(pager.load);
       return pager;
     });
@@ -86,9 +122,7 @@ final _directoryProvider = ChangeNotifierProvider.autoDispose
 /// Historical identities are owner-only, just like the history search RPC.
 /// Restricted users retain the existing membership-filtered local cards.
 ClinicDirectory? watchClinicDirectory(WidgetRef ref, String clinic) {
-  if (clinic.trim().isEmpty ||
-      ref.watch(cloudConfigProvider) == null ||
-      !ref.watch(onlineProvider)) {
+  if (clinic.trim().isEmpty || ref.watch(cloudConfigProvider) == null) {
     return null;
   }
   final sync = ref.watch(syncContextProvider);
@@ -101,25 +135,32 @@ ClinicDirectory? watchClinicDirectory(WidgetRef ref, String clinic) {
       account is! SignedIn ||
       account.user.uid != sync.db.getOwnerUid() ||
       !member.isOwner ||
+      member.membership?.active != true ||
+      member.membership?.tenantId != account.user.uid ||
       member.locked ||
       member.permissionLeaseExpired ||
       (staff != null && !staffIsAdmin(staff)) ||
       !ref.watch(clinicsProvider).contains(clinic)) {
     return null;
   }
-  return ref.watch(
+  final directory = ref.watch(
     _directoryProvider((
       clinic.trim(),
       api,
       ref.watch(accountEpochProvider),
       account.user.uid,
+      member.membership!.epoch,
+      member.membership!.permissionEpoch,
     )),
   );
+  // Preserve the full native, paginated list on an offline first open.
+  return !directory.online && directory.hits.isEmpty ? null : directory;
 }
 
 class ClinicDirectoryList extends StatefulWidget {
   const ClinicDirectoryList({
     super.key,
+    required this.buildCard,
     required this.directory,
     required this.controller,
     required this.local,
@@ -128,6 +169,7 @@ class ClinicDirectoryList extends StatefulWidget {
     required this.hidden,
     required this.pending,
   });
+  final DirectoryCardBuilder buildCard;
   final ClinicDirectory directory;
   final ScrollController controller;
   final Map<String, WidgetBuilder> local;
@@ -180,15 +222,29 @@ class _ClinicDirectoryListState extends State<ClinicDirectoryList> {
           if (!widget.hidden.contains(h.id) && !widget.pending.contains(h.id))
             h,
       ];
-      final localOnly = d.hits.isEmpty && (d.failed || !d.more)
+      final localOnly = d.hits.isEmpty && (!d.online || d.failed || !d.more)
           ? widget.local.keys.toList()
           : widget.pending.toList();
-      final visible = hits.length + localOnly.length;
-      final loading = d.busy || (d.more && d.hits.isEmpty && !d.failed);
-      if (!loading && d.more && !d.failed) {
+      final offline = !d.online && d.hits.isNotEmpty
+          ? widget.local.keys
+                .where(
+                  (id) =>
+                      !d.contains(id) &&
+                      !widget.pending.contains(id) &&
+                      !widget.hidden.contains(id),
+                )
+                .toList()
+          : const <String>[];
+      final visible = hits.length + localOnly.length + offline.length;
+      final loading =
+          d.online && (d.busy || (d.more && d.hits.isEmpty && !d.failed));
+      if (d.online && !loading && d.more && !d.failed) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted && identical(d, widget.directory)) _scroll();
         });
+      }
+      if (!d.online && visible == 0) {
+        return const Center(child: Text('لا توجد ملفات محفوظة على هذا الجهاز'));
       }
       if (!loading && !d.failed && !d.more && visible == 0) {
         return const Center(child: Text('لا يوجد مرضى في هذه العيادة'));
@@ -227,46 +283,30 @@ class _ClinicDirectoryListState extends State<ClinicDirectoryList> {
           if (index < localOnly.length) {
             return widget.local[localOnly[index]]!(context);
           }
-          final h = hits[index - localOnly.length];
+          final offset = index - localOnly.length;
+          if (offset >= hits.length) {
+            return widget.local[offline[offset - hits.length]]!(context);
+          }
+          final h = hits[offset];
           final native = widget.local[h.id];
           if (native != null) return native(context);
-          final subtitle = [
-            if (h.registered && h.fileCode.isNotEmpty) 'ملف ${h.fileCode}',
-            if (!h.registered) 'سجل سابق',
-            if (h.lastActivity.isNotEmpty)
-              'آخر نشاط ${h.lastActivity.split('T').first}',
-          ];
-          return Card(
+          final opening = widget.opening == h.id;
+          return KeyedSubtree(
             key: ValueKey('directory-row-${h.id}'),
-            margin: const EdgeInsets.symmetric(vertical: 4),
-            child: ListTile(
-              leading: CircleAvatar(
-                radius: 18,
-                child: Icon(
-                  h.registered ? Icons.person_outline : Icons.history,
-                  size: 19,
+            child: Stack(
+              children: [
+                widget.buildCard(
+                  h,
+                  widget.opening == null ? () => widget.open(h) : null,
                 ),
-              ),
-              title: Text(
-                h.name,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontWeight: FontWeight.w700),
-              ),
-              subtitle: subtitle.isEmpty
-                  ? null
-                  : Text(
-                      subtitle.join(' · '),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-              trailing: widget.opening == h.id
-                  ? const SizedBox.square(
-                      dimension: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Icon(Icons.chevron_left_rounded),
-              onTap: widget.opening == null ? () => widget.open(h) : null,
+                if (opening)
+                  const Positioned(
+                    left: 16,
+                    right: 16,
+                    bottom: 4,
+                    child: LinearProgressIndicator(minHeight: 2),
+                  ),
+              ],
             ),
           );
         },
@@ -307,6 +347,7 @@ Widget directoryBody(
   Map<String, WidgetBuilder> local,
   ValueChanged<PatientSearchHit> open,
   String? opening,
+  DirectoryCardBuilder buildCard,
 ) {
   final repos = ref.watch(reposProvider);
   final archived = PatientArchiveStore(repos.settings).archivedKeys();
@@ -357,5 +398,6 @@ Widget directoryBody(
     pending: pending,
     open: open,
     opening: opening,
+    buildCard: buildCard,
   );
 }

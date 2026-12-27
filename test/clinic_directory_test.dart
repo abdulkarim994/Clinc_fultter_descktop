@@ -84,6 +84,36 @@ void main() {
     await flight;
     expect(d.hits, isEmpty);
   });
+  test(
+    'offline cancels only the flight and a late page cannot replace a retry',
+    () async {
+      final latePage = Completer<List<PatientSearchRow>>();
+      final retry = Completer<List<PatientSearchRow>>();
+      var calls = 0;
+      final pager = ClinicDirectory('A', (clinic, after, cancel) async {
+        calls++;
+        if (calls == 1) return page(0);
+        expect(after?.id, 'p19');
+        return calls == 2 ? latePage.future : retry.future;
+      });
+      addTearDown(pager.dispose);
+      await pager.load();
+      final abandoned = pager.load();
+      pager.connectivity(false);
+      expect(pager.busy, isFalse);
+      expect(pager.hits, hasLength(20));
+      pager.connectivity(true);
+      final again = pager.load();
+      latePage.complete(page(60));
+      await abandoned;
+      expect(pager.busy, isTrue);
+      retry.complete(page(20));
+      await again;
+      expect(pager.hits, hasLength(40));
+      expect(pager.hits.last.id, 'p39');
+    },
+  );
+
   for (final size in [const Size(360, 740), const Size(1100, 820)]) {
     testWidgets('first 20, scroll, placeholders, retry, stable pages $size', (
       t,
@@ -118,6 +148,8 @@ void main() {
           home: Scaffold(
             body: ClinicDirectoryList(
               directory: d,
+              buildCard: (hit, open) =>
+                  ListTile(title: Text(hit.name), onTap: open),
               controller: scroll,
               local: const {},
               hidden: const {},

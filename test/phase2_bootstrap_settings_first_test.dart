@@ -304,7 +304,7 @@ void main() {
       expect(coreProgress.done, isFalse);
       expect(coreProgress.rows, 4);
       expect(coreProgress.pages, 10);
-      expect(coreProgress.monthsDone, 1);
+      expect(coreProgress.monthsDone, 2);
       expect(progress.where((p) => p.done), isEmpty);
       server.releaseBackground.complete();
       final result = await pending;
@@ -368,10 +368,10 @@ void main() {
         expect(second.a, 'page-key');
         expect(second.b, 'tie-breaker');
       }
-      expect(server.requests.map((r) => r.since), everyElement('2026-12-01'));
+      expect(server.requests.map((r) => r.since), everyElement('2026-11-01'));
       expect(
         server.requests.map((r) => r.apptSince),
-        everyElement('2026-11-04'),
+        everyElement('2026-11-01'),
       );
       for (final r in server.requests) {
         final background = r.cursor.phase == 6 || r.cursor.phase >= 9;
@@ -379,7 +379,7 @@ void main() {
       }
       expect(getMetaValue(db, cursorKey), '$_highWater');
       expect(getMetaValue(db, fileCodeFloorKey), '97');
-      expect(getMetaValue(db, windowFloorKey), '2026-12');
+      expect(getMetaValue(db, windowFloorKey), '2026-11');
       expect(getMetaValue(db, fastBootFailKey), '0');
       expect(evictedIndex(db), isNotEmpty);
       expect(progress.last.done, isTrue);
