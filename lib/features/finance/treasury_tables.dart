@@ -32,6 +32,8 @@ import 'reports_bridge.dart';
 import 'money_tables.dart' show MoneyTables, scopedMonthReadsProvider;
 import 'scoped_money_reads.dart'
     show prosCaseDetailTablesFor, prosCaseDetailTablesProvider, prosCaseKeyOf;
+import '../../core/money.dart' show fromCents, toCents;
+import 'treasury_balance.dart';
 import 'treasury_logic.dart'
     show
         ProsCaseRow,
@@ -2004,6 +2006,16 @@ class TreasuryTotalsTable extends ConsumerWidget {
   /// لا تتغير فحساب الصافي كما هو حرفياً (لا مساس بالمنطق المالي).
   final bool showAnal;
 
+  TreasuryBalance get _movement => TreasuryBalance.movement(
+    clinicCash: clinicsCash, clinicTransfer: clinicsXfer,
+    prostheticCash: prosCash, prostheticTransfer: prosXfer,
+    analysisCash: analCash, analysisTransfer: analXfer,
+    expenseCash: expCash, expenseTransfer: expXfer,
+  );
+
+  static num _both(num cash, num transfer) =>
+      fromCents(toCents(cash) + toCents(transfer));
+
   /// م200 — تقريرُ الإجمالي: الصفوفُ نفسها المعروضة حرفاً بحرف (كاش/تحويل/
   /// إجمالي + الصافي) فلا يفترق المطبوعُ عن المرئي. يمرّ بالبوابة المركزية
   /// فيرث المعاينةَ على الكمبيوتر وتسجيلَ التدقيق معاً.
@@ -2018,14 +2030,13 @@ class TreasuryTotalsTable extends ConsumerWidget {
       n(total),
     ];
     final rows = <List<String>>[
-      r('إيراد العيادات', clinicsCash, clinicsXfer, clinicsCash + clinicsXfer),
-      r('التركيبات (المدفوع)', prosCash, prosXfer, prosCash + prosXfer),
+      r('إيراد العيادات', clinicsCash, clinicsXfer, _both(clinicsCash, clinicsXfer)),
+      r('التركيبات (المدفوع)', prosCash, prosXfer, _both(prosCash, prosXfer)),
       if (showAnal)
-        r('إيراد التحاليل الثلاثية', analCash, analXfer, analCash + analXfer),
+        r('إيراد التحاليل الثلاثية', analCash, analXfer, _both(analCash, analXfer)),
       r('المصروفات', expCash, expXfer, expTotal),
     ];
-    final netCash = clinicsCash + prosCash + analCash - expCash;
-    final netXfer = clinicsXfer + prosXfer + analXfer - expXfer;
+    final net = _movement;
     final bytes = await simpleTablePdf(
       fonts,
       title: 'إجمالي الخزينة',
@@ -2034,9 +2045,9 @@ class TreasuryTotalsTable extends ConsumerWidget {
       rows: rows,
       totRow: r(
         'صافي الخزينة (بعد الخصم)',
-        netCash,
-        netXfer,
-        netCash + netXfer,
+        net.cash,
+        net.transfer,
+        net.total,
       ),
     );
     if (!context.mounted) return;
@@ -2053,6 +2064,7 @@ class TreasuryTotalsTable extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final n = formatNumber;
+    final net = _movement;
     final fs = dense ? 12.0 : 13.0;
 
     String v(num x) => det ? n(x) : '—';
@@ -2192,7 +2204,7 @@ class TreasuryTotalsTable extends ConsumerWidget {
               'إيراد العيادات',
               clinicsCash,
               clinicsXfer,
-              clinicsCash + clinicsXfer,
+              _both(clinicsCash, clinicsXfer),
               color: (GlassColors.active(context)
                   ? GlassColors.of(context).brandText
                   : (GlassColors.active(context) ? GlassColors.of(context).brand700 : BrandColors.brandText)),
@@ -2204,7 +2216,7 @@ class TreasuryTotalsTable extends ConsumerWidget {
               'التركيبات (المدفوع)',
               prosCash,
               prosXfer,
-              prosCash + prosXfer,
+              _both(prosCash, prosXfer),
               color: (GlassColors.active(context) ? GlassColors.of(context).goldDark : BrandColors.goldText),
               key: const Key('tr2-tot-pros'),
             ),
@@ -2215,7 +2227,7 @@ class TreasuryTotalsTable extends ConsumerWidget {
                 'إيراد التحاليل الثلاثية',
                 analCash,
                 analXfer,
-                analCash + analXfer,
+                _both(analCash, analXfer),
                 color: (GlassColors.active(context) ? GlassColors.of(context).green : BrandColors.greenText),
                 key: const Key('tr2-tot-anal'),
               ),
@@ -2235,10 +2247,9 @@ class TreasuryTotalsTable extends ConsumerWidget {
             // المصروفات (نفس قيمة م111 السابقة حرفياً).
             row(
               'صافي الخزينة (بعد الخصم)',
-              clinicsCash + prosCash + analCash - expCash,
-              clinicsXfer + prosXfer + analXfer - expXfer,
-              (clinicsCash + prosCash + analCash - expCash) +
-                  (clinicsXfer + prosXfer + analXfer - expXfer),
+              net.cash,
+              net.transfer,
+              net.total,
               color: (GlassColors.active(context)
                   ? GlassColors.of(context).brandText
                   : (GlassColors.active(context) ? GlassColors.of(context).brand900 : BrandColors.brandText)),

@@ -69,7 +69,7 @@ class ExpensesRepository extends BaseRepository {
     final dateParams =
         upper == null ? <Object?>['$month%'] : <Object?>['$month-01', upper];
     final r = db.queryFirst(
-      "SELECT COALESCE(SUM(CAST(ROUND(COALESCE(amount, 0) * 100) AS INTEGER)),0) AS s FROM expenses "
+      "SELECT COALESCE(SUM(clinic_minor_v3(amount)),0) AS s FROM expenses "
       "WHERE _deleted = 0 AND category = 'salary_withdrawal' "
       "AND employee_id = ? AND $dateSql${oc.sql}",
       [employeeId, ...dateParams, ...oc.params],
@@ -102,7 +102,7 @@ class ExpensesRepository extends BaseRepository {
   ({int count, double total}) salaryWithdrawalsAll(String employeeId) {
     final oc = db.ownerClause();
     final r = db.queryFirst(
-      'SELECT COUNT(*) AS c, COALESCE(SUM(CAST(ROUND(COALESCE(amount, 0) * 100) AS INTEGER)),0) AS s FROM expenses '
+      'SELECT COUNT(*) AS c, COALESCE(SUM(clinic_minor_v3(amount)),0) AS s FROM expenses '
       "WHERE _deleted = 0 AND category = 'salary_withdrawal' "
       'AND employee_id = ?${oc.sql}',
       [employeeId, ...oc.params],
@@ -133,7 +133,7 @@ class ExpensesRepository extends BaseRepository {
     final dateParams =
         upper == null ? <Object?>['$month%'] : <Object?>['$month-01', upper];
     final r = db.queryFirst(
-      "SELECT COALESCE(SUM(CAST(ROUND(COALESCE(amount, 0) * 100) AS INTEGER)),0) AS s FROM expenses "
+      "SELECT COALESCE(SUM(clinic_minor_v3(amount)),0) AS s FROM expenses "
       "WHERE _deleted = 0 AND category = ? AND $dateSql${oc.sql}",
       [category, ...dateParams, ...oc.params],
     );
@@ -156,11 +156,11 @@ class ExpensesRepository extends BaseRepository {
         upper == null ? <Object?>['$month%'] : <Object?>['$month-01', upper];
     final cashSql = cashPaymentSqlCondition('payment', emptyIsCash: true);
     final r = db.queryFirst(
-      "SELECT COALESCE(SUM(CAST(ROUND(COALESCE(amount, 0) * 100) AS INTEGER)),0) AS t, "
+      "SELECT COALESCE(SUM(clinic_minor_v3(amount)),0) AS t, "
       "COALESCE(SUM(CASE WHEN $cashSql "
-      "THEN CAST(ROUND(COALESCE(amount, 0) * 100) AS INTEGER) ELSE 0 END),0) AS c, "
+      "THEN clinic_minor_v3(amount) ELSE 0 END),0) AS c, "
       "COALESCE(SUM(CASE WHEN NOT ($cashSql) "
-      "THEN CAST(ROUND(COALESCE(amount, 0) * 100) AS INTEGER) ELSE 0 END),0) AS x "
+      "THEN clinic_minor_v3(amount) ELSE 0 END),0) AS x "
       "FROM expenses WHERE _deleted = 0 AND $dateSql${oc.sql}",
       [...dateParams, ...oc.params],
     );
@@ -180,7 +180,7 @@ class ExpensesRepository extends BaseRepository {
         '${ny.toString().padLeft(4, '0')}-${nm.toString().padLeft(2, '0')}-01';
     final oc = db.ownerClause();
     final r = db.queryFirst(
-      "SELECT COALESCE(SUM(CAST(ROUND(COALESCE(amount, 0) * 100) AS INTEGER)),0) AS s FROM expenses "
+      "SELECT COALESCE(SUM(clinic_minor_v3(amount)),0) AS s FROM expenses "
       "WHERE _deleted = 0 AND category = 'salary_withdrawal' "
       "AND employee_id = ? AND date < ?${oc.sql}",
       [employeeId, boundary, ...oc.params],

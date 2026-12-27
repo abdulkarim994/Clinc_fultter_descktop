@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-dart analyze lib/core/utils/js_compat.dart \
+dart analyze lib/data/db/local_db.dart lib/data/repositories/expenses_repository.dart \
+  lib/features/finance/treasury_balance.dart lib/features/finance/treasury_tables.dart \
+  lib/core/utils/js_compat.dart \
   lib/core/money.dart \
   lib/features/finance/profits_logic.dart \
   lib/features/finance/statement_section.dart \

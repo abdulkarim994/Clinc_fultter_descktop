@@ -21,6 +21,7 @@ import 'dart:convert';
 
 import 'package:sqlite3/sqlite3.dart' as sq;
 
+import '../../core/money.dart' show toCents;
 import '../../core/utils/js_compat.dart';
 import '../../core/utils/uid.dart' show secureSuffix;
 import '../sync/hlc.dart';
@@ -37,7 +38,16 @@ typedef OwnerClause = ({String sql, List<Object?> params});
 typedef SyncKick = void Function();
 
 class LocalDb {
-  LocalDb._(this.db, this.deviceId);
+  LocalDb._(this.db, this.deviceId) {
+    // Keep SUM in SQLite. Convert legacy third-decimal expenses with the
+    // same signed decimal rule used for payments and server summaries.
+    db.createFunction(
+      functionName: 'clinic_minor_v3',
+      argumentCount: const sq.AllowedArgumentCount(1),
+      deterministic: true,
+      function: (args) => toCents(args.first),
+    );
+  }
 
   /// م268/د-8ب — مخبأُ الإعدادات المُركَّبة، **على القاعدة لا على المستودع**.
   ///

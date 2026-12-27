@@ -7,12 +7,39 @@ on:
       - 'lib/features/finance/**'
       - 'lib/data/sync/merge/recompute.dart'
       - 'test/product_stability_finance_test.dart'
-      - 'tool/check_stability_phase3.sh'
+      - 'tool/check_stability_phase3.*'
+      - 'tool/finance_phase3_fixture.sql'
+      - 'tool/check_finance_race.sh'
+      - 'supabase/migrations/20261227204048_clinic_finance_decimal_v3.sql'
       - '.github/workflows/finance-stability.yml'
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
+  journal:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: finance_phase3_ci
+          POSTGRES_PASSWORD: local_fixture_only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d finance_phase3_ci"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: bash tool/check_finance_race.sh
+        env:
+          PGHOST: 127.0.0.1
+          PGDATABASE: finance_phase3_ci
+          PGUSER: postgres
+          PGPASSWORD: local_fixture_only
   finance:
     runs-on: ubuntu-latest
     timeout-minutes: 20

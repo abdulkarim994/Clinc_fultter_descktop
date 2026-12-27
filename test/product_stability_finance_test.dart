@@ -6,6 +6,7 @@ import 'package:dental_clinic_flutter/features/finance/debt_actions.dart' as act
 import 'package:dental_clinic_flutter/features/finance/financial_changes.dart';
 import 'package:dental_clinic_flutter/features/finance/profits_logic.dart' as profits;
 import 'package:dental_clinic_flutter/features/finance/statement_logic.dart' as statement;
+import 'package:dental_clinic_flutter/features/finance/treasury_balance.dart';
 import 'package:dental_clinic_flutter/features/finance/treasury_logic.dart' as treasury;
 import 'package:flutter_test/flutter_test.dart';
 
@@ -148,6 +149,35 @@ void main() {
     expect(shareCents(-100, 40.5), -41);
     expect(wholeFromCents(-150), -2);
     expect(wholeFromCents(149), 1);
+  });
+
+  test('posted cash, transfers, expenses and a documented deposit roll forward', () {
+    const opening = TreasuryBalance(cashCents: 1234, transferCents: 0);
+    final january = TreasuryBalance.movement(
+      clinicCash: 7.25, clinicTransfer: 9.99,
+      prostheticCash: 30, prostheticTransfer: 0,
+      analysisCash: 0, analysisTransfer: 0, expenseCash: 2.675, expenseTransfer: 0,
+    );
+    final end = january.close(opening: opening, cashToBankCents: 500);
+    expect([end.cashCents, end.transferCents, toCents(end.total)], [4191, 1499, 5690]);
+    final february = TreasuryBalance.movement(
+      clinicCash: 0, clinicTransfer: 12.75, prostheticCash: 17, prostheticTransfer: 0,
+      analysisCash: 4.50, analysisTransfer: 0, expenseCash: 0, expenseTransfer: 0,
+    );
+    expect(toCents(february.close(opening: end).total), 9115);
+  });
+
+  test('indexed expense sums use the same rule as individual entries', () {
+    final fixture = Phase3PatientFixture();
+    addTearDown(fixture.dispose);
+    for (final (id, amount) in [('a', 1.005), ('b', 2.675), ('c', -1.015)]) {
+      fixture.repos.expenses.upsertLocal({
+        'id': id, 'amount': amount, 'date': '2025-03-03', 'payment': 'كاش',
+      });
+    }
+    final totals = fixture.repos.expenses.monthExpenseTotals('2025-03');
+    expect(toCents(totals.cash), 267);
+    expect(toCents(totals.total), 267);
   });
 
   test('one cent paid or outstanding survives a sync recompute', () {
