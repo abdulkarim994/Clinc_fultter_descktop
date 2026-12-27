@@ -2097,7 +2097,7 @@ class AuthController extends Notifier<AuthState> {
     // (هجرة 0090) جعل `release_my_device` بلا أثرٍ للنسخ القديمة أيضاً.
     await _pauseLogoutPush();
     if (!ref.mounted) return;
-    if (ref.read(syncEngineProvider.exists)) {
+    if (ref.exists(syncEngineProvider)) {
       final engine = ref.read(syncEngineProvider);
       engine.ctx.invalidate();
       unawaited(engine.stopEngine(emitStatus: false));
@@ -2109,7 +2109,7 @@ class AuthController extends Notifier<AuthState> {
   Future<bool> _pauseLogoutPush() async {
     // Stop push before invalidating the membership/transport. Never start an
     // Android service on desktop just to log out.
-    if (!ref.read(androidBookingPushManagerProvider.exists)) return false;
+    if (!ref.exists(androidBookingPushManagerProvider)) return false;
     final manager = ref.read(androidBookingPushManagerProvider);
     if (!manager.isSupported) return false;
     try {

@@ -129,7 +129,7 @@ final treasuryMonthProvider = FutureProvider.autoDispose
       final uid = session.uid;
       if (uid == null) throw const _MissingMonth();
       ref.watch(financeRevProvider);
-  ref.watch(unsentMoneyProvider);
+      ref.watch(unsentMoneyProvider);
       final client = ref.watch(moneyCloseTransportProvider)!;
       if (!ref.watch(onlineProvider)) {
         return session.overview ?? (throw const _MissingMonth());

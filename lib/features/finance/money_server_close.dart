@@ -318,7 +318,7 @@ final profitPeriodProvider = StreamProvider.autoDispose
       final staff = ref.watch(currentStaffProvider);
       ref.watch(accountEpochProvider);
       final rev = ref.watch(financeRevProvider);
-  final localUnsent = ref.watch(unsentMoneyProvider);
+      final localUnsent = ref.watch(unsentMoneyProvider);
       final rate = ref.watch(appConfigProvider.select((cfg) =>
           resolveDoctorPct(cfg)));
       final online = ref.watch(onlineProvider);
@@ -344,8 +344,8 @@ final profitPeriodProvider = StreamProvider.autoDispose
         ]),
       );
       // A push acknowledgement can arrive without a new local edit.
-  // While uploads are outstanding do not certify a live cache revision.
-  final monthly = period.length == 7;
+      // While uploads are outstanding do not certify a live cache revision.
+      final monthly = period.length == 7;
       final keys = monthly
           ? [period]
           : [
@@ -358,11 +358,11 @@ final profitPeriodProvider = StreamProvider.autoDispose
           e.key: verifiedMonth(e.value.rows, e.key)!,
       };
       if (localUnsent != false) {
-    for (final m in keys) {
-      _liveRevisions[db]?.remove(store._key(m));
-    }
-  }
-  final complete = cached.length == keys.length;
+        for (final m in keys) {
+          _liveRevisions[db]?.remove(store._key(m));
+        }
+      }
+      final complete = cached.length == keys.length;
       final saved = complete
           ? cached.values
                 .map((e) => e.at)

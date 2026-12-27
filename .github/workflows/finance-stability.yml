@@ -4,6 +4,13 @@ on:
     branches: ['fix/clinic-dec22-performance']
     paths:
       - 'lib/core/money.dart'
+      - 'lib/app/providers.dart'
+      - 'lib/core/utils/js_compat.dart'
+      - 'lib/data/db/local_db.dart'
+      - 'lib/data/repositories/expenses_repository.dart'
+      - 'lib/features/archive/month_stats.dart'
+      - 'lib/features/print/treatment_tables.dart'
+      - 'lib/features/desktop/screens/treasury_desktop.dart'
       - 'lib/features/finance/**'
       - 'lib/data/sync/merge/recompute.dart'
       - 'test/product_stability_finance_test.dart'
@@ -55,4 +62,5 @@ jobs:
       - run: flutter pub get
       - run: bash tool/check_stability_phase3.sh analysis
       - run: bash tool/check_stability_phase3.sh ledger
+        timeout-minutes: 5
       - run: bash tool/check_stability_phase3.sh integration
