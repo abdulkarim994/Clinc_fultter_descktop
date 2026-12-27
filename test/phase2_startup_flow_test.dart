@@ -11,6 +11,7 @@ import 'package:dental_clinic_flutter/data/cloud/supabase_transport.dart';
 import 'package:dental_clinic_flutter/data/license/clinic_access.dart';
 import 'package:dental_clinic_flutter/data/license/license_state.dart';
 import 'package:dental_clinic_flutter/core/theme/app_theme.dart';
+import 'package:dental_clinic_flutter/core/desktop_ui.dart' show debugForceDesktopUi;
 import 'package:dental_clinic_flutter/data/net/network_status.dart';
 import 'package:dental_clinic_flutter/data/db/local_db.dart';
 import 'package:dental_clinic_flutter/data/sync/db_sync.dart';
@@ -27,6 +28,9 @@ import 'package:dental_clinic_flutter/features/auth/lock_prefs.dart';
 import 'package:dental_clinic_flutter/features/auth/onboarding_service.dart';
 import 'package:dental_clinic_flutter/features/auth/post_login_gate.dart';
 import 'package:dental_clinic_flutter/features/shell/app_shell.dart';
+import 'package:dental_clinic_flutter/features/login/login_screen.dart';
+import 'package:dental_clinic_flutter/features/settings/account_section.dart';
+import 'package:dental_clinic_flutter/main.dart' show DentalApp;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -240,12 +244,14 @@ void main() {
   late _Pokes pokes;
   late SyncEngine engine;
   var engineCreated = false;
+  var useController = false;
   var cloudMode = false;
   var noProbe = false;
   late List<String> cycles;
-  _DelayedOwner? delayedOwner;
+  FakeMembershipTransport? delayedOwner;
 
   setUp(() {
+    useController = false;
     delayedOwner = null;
     syncFlags.resetForTest();
     setAppVersionForTest('1.0.0');
@@ -262,7 +268,7 @@ void main() {
         membershipTransportProvider.overrideWith((ref) => delayedOwner),
         dbDirProvider.overrideWithValue(dir.path),
         localDbProvider.overrideWithValue(db),
-        authProvider.overrideWith(_Auth.new),
+        authProvider.overrideWith(() => useController ? AuthController() : _Auth()),
         transportProvider.overrideWith(
           (ref) => noProbe ? FakeSyncServer() : server,
         ),
@@ -381,6 +387,161 @@ void main() {
     },
   );
 
+  const delegated = Membership(
+    tenantId: 'parent-center', role: 'clinic', clinics: ['one'], active: true,
+    leaseDays: 7, lastRenewedAt: null, epoch: 1, isOwner: false,
+  );
+  for (final size in [const Size(390, 844), const Size(1366, 768)]) {
+    testWidgets('assigned clinic opens and logs out through settings at $size',
+        (tester) async {
+      final desktop = size.width > 1000;
+      debugForceDesktopUi = desktop;
+      addTearDown(() => debugForceDesktopUi = null);
+      useController = true;
+      cloudMode = true;
+      db.setOwnerUid(null);
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      delayedOwner = FakeMembershipTransport(delegated);
+      server.omitSettings = true;
+      const email = 'member@example.invalid';
+      await container.read(authServiceProvider).register(email, 'secret12');
+      await tester.pumpWidget(UncontrolledProviderScope(
+        container: container, child: const DentalApp(),
+      ));
+      await tick(tester, 300);
+      expect(find.byType(LoginScreen), findsOneWidget);
+      await container.read(authProvider.notifier).login(email, 'secret12', true);
+      await tick(tester, 1600);
+      expect(container.read(clinicsProvider), ['one']);
+      expect(find.byType(AppShellScreen), findsOneWidget);
+      expect(server.probes, 0);
+      await tester.tap(desktop
+          ? find.byKey(const Key('desk-account-chip'))
+          : find.byTooltip('إعدادات الحساب'));
+      await tick(tester, 500);
+      final logout = find.byKey(const Key('clinic-member-logout'));
+      await tester.ensureVisible(logout);
+      await tester.tap(logout);
+      await tick(tester, 400);
+      final pulls = server.pulls;
+      await tester.tap(find.byKey(const Key('clinic-member-logout-confirm')));
+      await tick(tester, 800);
+      expect(container.read(authProvider), isA<SignedOut>());
+      expect(server.pulls, pulls);
+      expect(db.getOwnerUid(), isNull);
+      expect(find.byType(LoginScreen), findsOneWidget);
+      expect(find.byType(AppShellScreen, skipOffstage: false), findsNothing);
+      expect(find.byType(ClinicMemberAccountScreen, skipOffstage: false), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
+  testWidgets('fresh clinic login survives first permission epoch without owner configuration',
+      (tester) async {
+    final remote = _DelayedOwner()..current = delegated;
+    delayedOwner = remote;
+    server.omitSettings = true;
+    server.core = Completer<void>();
+    final epoch = currentAccountEpoch;
+    final renewal = container.read(membershipProvider.notifier).renewIfDue(force: true);
+    await mount(tester, explicit: true);
+    await tick(tester, 300);
+    expect(find.byType(AppShellScreen), findsNothing);
+    remote.pending.complete();
+    await tick(tester, 850);
+    expect(await renewal, isTrue);
+    expect(currentAccountEpoch, greaterThan(epoch));
+    expect(remote.renewCalls, 1);
+    expect(server.probes, 0);
+    expect(container.read(clinicsProvider), ['one']);
+    expect(container.read(activeTabProvider), 'calendar');
+    expect(server.phases, [1, 6, 8, 0]);
+    expect(container.read(initialDataPendingProvider), isTrue);
+    expect(find.byType(AppShellScreen), findsOneWidget);
+    expect(find.byKey(const Key('gate-verify-retry')), findsNothing);
+    await release(tester);
+    expect(container.read(initialDataPendingProvider), isFalse);
+    expect(container.read(clinicMutationAllowedProvider), isFalse);
+    expect(server.phases, [1, 6, 8, 0, 12]);
+    await tester.pumpWidget(const SizedBox());
+    await container.read(syncEngineProvider).stopEngine();
+  });
+
+  testWidgets('retry loads a newly assigned clinic after access was initially empty',
+      (tester) async {
+    final remote = FakeMembershipTransport(const Membership(
+      tenantId: 'parent-center', role: 'clinic', clinics: [], active: true,
+      leaseDays: 7, lastRenewedAt: null, epoch: 1, isOwner: false,
+    ));
+    delayedOwner = remote;
+    server.omitSettings = true;
+    await mount(tester, explicit: true);
+    await tick(tester, 600);
+    expect(find.byType(AppShellScreen), findsNothing);
+    expect(find.textContaining('لم يتم تعيين عيادة'), findsOneWidget);
+    expect(server.phases, isEmpty);
+    remote.current = delegated;
+    await tester.tap(find.byKey(const Key('gate-verify-retry')));
+    await tick(tester, 1200);
+    expect(remote.renewCalls, 2);
+    expect(container.read(clinicsProvider), ['one']);
+    expect(find.byType(AppShellScreen), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+    await container.read(syncEngineProvider).stopEngine();
+  });
+
+  testWidgets('membership timeout clears the flight and a retry contacts the server',
+      (tester) async {
+    final remote = _DelayedOwner()..current = delegated;
+    delayedOwner = remote;
+    server.omitSettings = true;
+    await mount(tester, explicit: true);
+    await tester.pump(const Duration(seconds: 11));
+    await tick(tester, 300);
+    expect(find.byKey(const Key('gate-verify-retry')), findsOneWidget);
+    expect(find.byType(AppShellScreen), findsNothing);
+    expect(remote.renewCalls, 1);
+    remote.pending.complete();
+    await tick(tester, 200);
+    expect(container.read(membershipProvider).membership, isNull);
+    await tester.tap(find.byKey(const Key('gate-verify-retry')));
+    await tick(tester, 1250);
+    expect(remote.renewCalls, 2);
+    expect(find.byType(AppShellScreen), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+    await container.read(syncEngineProvider).stopEngine();
+  });
+
+  testWidgets('failed clinic verification retries membership, never enters owner setup',
+      (tester) async {
+    final remote = FakeMembershipTransport(delegated)..offline = true;
+    delayedOwner = remote;
+    server.omitSettings = true;
+    await mount(tester, explicit:true);
+    await tick(tester, 600);
+    expect(find.byType(AppShellScreen), findsNothing);
+    expect(find.byKey(const Key('gate-verify-repair')), findsNothing);
+    expect(server.probes,0);
+    remote.offline = false;
+    await tester.tap(find.byKey(const Key('gate-verify-retry')));
+    await tick(tester, 1100);
+    expect(find.byType(AppShellScreen),findsOneWidget);
+    expect(server.probes,0);
+    await tester.pumpWidget(const SizedBox());
+    await container.read(syncEngineProvider).stopEngine();
+  });
+
+  testWidgets('revoked membership cannot reach the shell or fetch clinic data',
+      (tester) async {
+    delayedOwner = FakeMembershipTransport(delegated)..revoked=true;
+    await mount(tester, explicit:true);
+    await tick(tester,600);
+    expect(find.byType(AppShellScreen),findsNothing);
+    expect(find.textContaining('إيقاف صلاحية'), findsOneWidget);
+    expect(server.phases,isEmpty);
+    expect(server.probes,0);
+  });
   testWidgets('cold owner login joins renewal and survives a cancelled settings query',
       (tester) async {
     twoClinics();
@@ -390,12 +551,13 @@ void main() {
     final renewal = container.read(membershipProvider.notifier).renewIfDue(force: true);
     await mount(tester, explicit: true);
     await tick(tester, 1500);
-    expect(server.phases.take(4), [1, 1, 2, 0]);
+    expect(server.phases, isEmpty, reason: 'no account reads before membership');
     expect(find.byType(AppShellScreen), findsNothing);
     owner.pending.complete();
     await tick(tester, 1200);
     expect(await renewal, isTrue);
     expect(owner.renewCalls, 1);
+    expect(server.phases.take(4), [1, 1, 2, 0]);
     expect(find.byType(AppShellScreen), findsOneWidget);
     expect(container.read(initialDataPendingProvider), isTrue);
     expect(server.pulls, 0);

@@ -73,6 +73,7 @@ class SupabaseAuthService implements AuthService {
   int _lastRefreshAttemptMs = 0;
   Timer? _refreshTimer;
   bool _explicitLogoutPending = false;
+  int _generation = 0;
 
   GotrueSession? _readStoredSession() {
     try {
@@ -129,11 +130,14 @@ class SupabaseAuthService implements AuthService {
       return Future.value(null);
     }
 
+    final generation = _generation;
     final future = () async {
       final s = _session;
       if (s == null || s.refreshToken.isEmpty) return null;
       // فحص اتصال حقيقي — الفشل أوفلاين لا يُحسب ويُعاد بعد 30 ثانية.
-      if (!await client.ping()) {
+      final online = await client.ping();
+      if (_generation != generation) return null;
+      if (!online) {
         _refreshTimer?.cancel();
         _refreshTimer =
             Timer(const Duration(seconds: 30), () => _refreshSession());
@@ -141,17 +145,20 @@ class SupabaseAuthService implements AuthService {
       }
       try {
         final next = await client.refresh(s.refreshToken);
+        if (_generation != generation || next.userId != s.userId) return null;
         _session = next;
         _writeStoredSession();
         _scheduleRefresh();
         _consecutiveRefreshFailures = 0;
         return next;
       } catch (_) {
-        _consecutiveRefreshFailures++;
+        if (_generation == generation) _consecutiveRefreshFailures++;
         return null;
       }
     }();
-    _refreshInProgress = future.whenComplete(() => _refreshInProgress = null);
+    _refreshInProgress = future.whenComplete(() {
+      if (generation == _generation) _refreshInProgress = null;
+    });
     return _refreshInProgress!;
   }
 
@@ -164,12 +171,19 @@ class SupabaseAuthService implements AuthService {
   Future<String?> validAccessToken() async {
     final bridge = sdk;
     if (bridge != null && bridge.current() != null) {
-      return bridge.freshAccessToken();
+      final generation = _generation;
+      final uid = bridge.current()?.uid;
+      final token = await bridge.freshAccessToken();
+      return generation == _generation && bridge.current()?.uid == uid
+          ? token
+          : null;
     }
     final s = _session;
     if (s == null) return null;
     if (_nearExpiry(s)) {
+      final generation = _generation;
       final refreshed = await _refreshSession();
+      if (generation != _generation) return null;
       return (refreshed ?? _session)?.accessToken;
     }
     return s.accessToken;
@@ -179,7 +193,12 @@ class SupabaseAuthService implements AuthService {
   Future<String?> forceRefresh() async {
     final bridge = sdk;
     if (bridge != null && bridge.current() != null) {
-      return bridge.forceRefresh();
+      final generation = _generation;
+      final uid = bridge.current()?.uid;
+      final token = await bridge.forceRefresh();
+      return generation == _generation && bridge.current()?.uid == uid
+          ? token
+          : null;
     }
     _lastRefreshAttemptMs = 0;
     final refreshed = await _refreshSession();
@@ -245,6 +264,9 @@ class SupabaseAuthService implements AuthService {
   /// المستخدم صامتةً بعد ساعة.
   AuthUser _adoptSession(GotrueSession session, {required bool remember}) {
     _persist = remember;
+    _generation++;
+    _refreshInProgress = null;
+    _lastRefreshAttemptMs = 0;
     _session = session;
     _explicitLogoutPending = false;
     _writeStoredSession();
@@ -373,23 +395,33 @@ class SupabaseAuthService implements AuthService {
   @override
   Future<void> logout() async {
     markExplicitLogout();
+    _generation++;
+    _recovery = null;
     _refreshTimer?.cancel();
     _consecutiveRefreshFailures = 0;
     _refreshInProgress = null;
     final token = _session?.accessToken;
     _session = null;
     _persist = true;
-    _writeStoredSession();
-    // م88 — خروج جلسة Google عبر الجسر: الحزمة تنظّف مخزنها الآمن محلياً
-    // **قبل** نداء إبطال الخادم، وفشلُ الشبكة مُبتلَع — فالخروج يعمل أوفلاين.
+    final store = _store;
+    // Delete locally before returning. The server revokes only the old
+    // device session and a slow response cannot delay the login screen.
+    final deletion = store is SecureSessionStore
+        ? store.clearSession()
+        : Future<void>.sync(store.delete);
     final bridge = sdk;
     if (bridge != null && bridge.current() != null) {
-      await bridge.signOut();
+      // The official bridge clears currentSession before awaiting the network.
+      unawaited(bridge.signOut().catchError((Object _) {}));
     }
     if (token != null && token.isNotEmpty) {
-      await client.signOut(token); // فشله غير حرج
+      unawaited(client.signOut(token).catchError((Object _) {}));
     }
+    await deletion.timeout(const Duration(seconds: 3));
   }
 
-  void dispose() => _refreshTimer?.cancel();
+  void dispose() {
+    _generation++;
+    _refreshTimer?.cancel();
+  }
 }

@@ -311,9 +311,9 @@ class GotrueClient {
   Future<void> signOut(String accessToken) async {
     try {
       await _http.post(
-        Uri.parse('$baseUrl/auth/v1/logout'),
+        Uri.parse('$baseUrl/auth/v1/logout?scope=local'),
         headers: {..._headers, 'Authorization': 'Bearer $accessToken'},
-      );
+      ).timeout(const Duration(seconds: 8));
     } catch (_) {/* غير حرج */}
   }
 

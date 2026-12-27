@@ -20,7 +20,7 @@ import 'package:dental_clinic_flutter/data/repositories/repositories.dart';
 import 'package:dental_clinic_flutter/data/sync/account_epoch.dart';
 import 'package:dental_clinic_flutter/data/sync/context.dart';
 import 'package:dental_clinic_flutter/data/sync/db_sync.dart'
-    show getMetaValue, setMetaJson;
+    show getMetaValue, setMetaJson, setMetaValue;
 import 'package:dental_clinic_flutter/data/sync/entities.dart'
     show syncEntities;
 import 'package:dental_clinic_flutter/data/sync/fake_server.dart';
@@ -106,13 +106,21 @@ void _seedAccountDirs(String dir) {
 
 /// خادمٌ مزيّف يحبس الردّ حتى يُفتح البوّاب — لمحاكاة «ردٍّ متأخر».
 class _GatedServer extends FakeSyncServer {
+  int uploads = 0;
+  int pulls = 0;
+  bool skipAck = false;
+  PullPage? concurrentPage;
+  Completer<void>? pushStarted;
   Completer<void>? pushGate;
   Completer<void>? pullGate;
 
   @override
   Future<List<ApplyAck>> applyChanges(List<WireOp> ops) async {
+    uploads++;
+    if (pushStarted?.isCompleted == false) pushStarted!.complete();
     final g = pushGate;
     if (g != null) await g.future;
+    if (skipAck) return [];
     return super.applyChanges(ops);
   }
 
@@ -124,6 +132,8 @@ class _GatedServer extends FakeSyncServer {
     int? upto,
     required int limit,
   }) async {
+    pulls++;
+    if (concurrentPage != null) return concurrentPage!;
     final g = pullGate;
     if (g != null) await g.future;
     return super.pullChanges(
@@ -430,6 +440,76 @@ void main() {
       );
       expect(_count(db, 'records'), 1);
       expect(lastUid(db), isNull);
+    });
+
+    test('clean logout skips sync and outstanding requests cannot authorize cleanup', () async {
+      final server = _GatedServer()
+        ..skipAck = true
+        ..pushStarted = Completer<void>()
+        ..pushGate = Completer<void>();
+      c.dispose();
+      c = ProviderContainer(overrides: [
+        dbDirProvider.overrideWithValue(tmp.path),
+        accountPendingGateProvider.overrideWithValue(true),
+        transportProvider.overrideWithValue(server),
+      ]);
+      await c.read(authServiceProvider).register('a@clinic.ly', 'secret12');
+      final auth = c.read(authProvider.notifier);
+      await auth.login('a@clinic.ly', 'secret12', true);
+      final db = c.read(localDbProvider);
+      _markAllClean(db);
+      expect((await auth.syncThenCountPending()).isClean, isTrue);
+      expect(server.pulls, 0);
+      expect(server.uploads, 0);
+
+      _insertDirtyRecord(db, 'local', owner: db.getOwnerUid());
+      c.read(onlineProvider.notifier).state = false;
+      expect((await auth.syncThenCountPending()).dirty, 1);
+      expect(server.uploads, 0);
+      c.read(onlineProvider.notifier).state = true;
+      // An unknown baseline must not trigger an unbounded pull or a blind write.
+      expect((await auth.syncThenCountPending()).dirty, 1);
+      expect(server.pulls, 0);
+      expect(server.uploads, 0);
+      setMetaValue(db, cursorKey, '1');
+      server.concurrentPage = const PullPage(safe: 2, rows: [
+        PullRow(entity: 'records', id: 'local', payload: {'amount': 350},
+            deleted: false, txid: 1, serverSeq: 1),
+      ]);
+      expect((await auth.syncThenCountPending()).dirty, 1);
+      expect(server.uploads, 0);
+      expect(db.queryFirst("SELECT amount FROM records WHERE id='local'")?['amount'], 250);
+      expect(getMetaValue(db, cursorKey), '1');
+      server.concurrentPage = null;
+      final attempt = auth.syncThenCountPending();
+      await server.pushStarted!.future.timeout(const Duration(seconds: 2));
+      expect((await auth.logoutAndWipe()).dirty, 1);
+      expect(c.read(authProvider), isA<SignedIn>());
+      server.pushGate!.complete();
+      expect((await attempt).dirty, 1, reason: 'no server acknowledgment');
+      expect(_count(db, 'records'), 1);
+      expect(server.pulls, 2);
+      server.skipAck = false;
+      expect((await auth.syncThenCountPending()).isClean, isTrue);
+      expect(server.uploads, 2);
+      expect(server.pulls, 3);
+      final exit = auth.logoutAndWipe();
+      expect(identical(exit, auth.logoutAndWipe()), isTrue);
+      expect((await exit).isClean, isTrue);
+      expect(c.read(authProvider), isA<SignedOut>());
+    });
+
+    test('unconfirmed queued deletes and images independently prevent a wipe', () async {
+      final db = c.read(localDbProvider);
+      db.execute("INSERT INTO sync_queue(action,table_name,record_id) VALUES('delete','records','r')");
+      db.execute("INSERT INTO pending_uploads(id,file_key) VALUES('p','file')");
+      final controller = c.read(authProvider.notifier);
+      final pending = await controller.logoutAndWipe();
+      expect(pending.dirty, 1);
+      expect(pending.uploads, 1);
+      db.execute("UPDATE sync_queue SET status='done'");
+      expect((await controller.logoutAndWipe()).uploads, 1);
+      expect(_count(db, 'pending_uploads'), 1);
     });
 
     test('الخروج مع تعديلٍ معلّق ممنوع؛ ونظيفاً يمسح كل شيء ويُبقي device_id',

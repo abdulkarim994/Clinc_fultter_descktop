@@ -410,6 +410,17 @@ bool _isTransient(Object e) {
       s.contains('504');
 }
 
+/// Only compare keys in the next batch. Later batches get a fresh check.
+/// Never merge conflicting rows while deciding whether to discard a cache.
+bool pendingBatchOverlaps(SyncContext ctx, Set<(String, String)> changed) {
+  if (changed.isEmpty) return false;
+  final quarantined =
+      getMetaJson<List>(ctx.db, quarantineKey, const []).toSet();
+  return _pendingRows(ctx.db, quarantined, countOnly: false)
+      .take(batchLimit)
+      .any((key) => changed.contains((key['entity'], key['id'])));
+}
+
 /// Count of rows waiting to sync (dirty, excluding quarantined).
 int getPendingCount(SyncContext ctx) {
   final quarantined =

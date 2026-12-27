@@ -2,7 +2,7 @@
 ///
 ///  دورةُ Google الحقيقية (متصفّح + PKCE + deep-link) تحتاج جهازاً واعتمادات،
 ///  فلا تُختبَر في الصندوق. لكن **كل المنطق حولها** يُختبَر هنا بمزيّفٍ
-///  للمزوّد: أول دخول ⇒ إعداد إجباري، دخولٌ عائد ⇒ ترحيبٌ باسمه، والخروج.
+///  للمزوّد: أول دخول ⇒ إعداد إجباري، دخولٌ عائد ⇒ الرئيسية بهويته، والخروج.
 ///  وهذا هو جواب سؤال التوجيه: البوابة القائمة تتكفّل بالفرق تلقائياً.
 library;
 
@@ -152,7 +152,7 @@ void main() {
       expect(find.byType(AppShellScreen), findsNothing);
     });
 
-    testWidgets('دخول Google عائد ⇒ ترحيبٌ باسمه ثم الرئيسية', (tester) async {
+    testWidgets('دخول Google عائد ⇒ الرئيسية بهويته دون انتظار', (tester) async {
       // بذر: نفس مستخدم Google أكمل الإعداد سابقاً.
       final seed = ProviderContainer(overrides: [
         dbDirProvider.overrideWithValue(tmp.path),
@@ -182,15 +182,14 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 600));
 
-      // عائدٌ مكتمل الإعداد ⇒ ترحيبٌ يحمل اسمه (لا شاشة إعداد).
-      expect(find.textContaining('د. أحمد'), findsOneWidget,
-          reason: 'م88: عائد ⇒ ترحيبٌ باسم Google');
+      // A configured account opens immediately without a timed welcome.
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(DentalApp)), listen: false,
+      );
+      final user = (container.read(authProvider) as SignedIn).user;
+      expect(user.uid, googleUser.uid);
+      expect(user.displayName, googleUser.displayName);
       expect(find.text('مرحباً بك'), findsNothing);
-
-      // استنزافُ مؤقّتات الترحيب (حدّ قراءة 2.8ث + تلاشٍ) حتى تنتقل للرئيسية،
-      // فلا يبقى مؤقّتٌ معلّق عند نهاية الاختبار.
-      await tester.pump(const Duration(seconds: 3));
-      await tester.pump(const Duration(seconds: 1));
       expect(find.byType(AppShellScreen), findsOneWidget);
     });
 

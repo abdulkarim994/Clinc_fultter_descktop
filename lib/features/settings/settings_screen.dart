@@ -6034,71 +6034,60 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
   // ═══ تسجيل الخروج ═══
 
-  /// منظومة الخروج الآمن — توأم SettingsModal + LogoutDialog حرفياً:
-  ///   ١) الوضع السحابي وأوفلاين ⇒ منع الخروج (لا تُفقد بيانات غير متزامنة).
-  ///   ٢) صور معلقة ⇒ حوار: رفع ثم خروج / حذف وخروج / إلغاء.
-  ///   ٣) مزامنة قبل الخروج بشاشة حجب وسقف 12ث — فشلها يلغي الخروج.
+  bool _loggingOut = false;
+
   Future<void> _confirmLogout() async {
-    final cloud = ref.read(cloudConfigProvider) != null;
-    final online = ref.read(onlineProvider);
-    final pending = ref.read(pendingXrayUploadsProvider);
-
-    // ١) حارس الأوفلاين (الوضع السحابي فقط).
-    if (cloud && !online) {
-      _snack(
-        'لا يوجد اتصال بالإنترنت — لن يتم تسجيل الخروج حتى لا تفقد بياناتك '
-        'غير المتزامنة. اتصل بالإنترنت ثم أعد المحاولة',
-      );
-      return;
-    }
-
-    // ٢) صور معلقة ⇒ حوار الخيارات (توأم LogoutDialog).
-    String action = 'confirm'; // confirm | upload | delete | cancel
-    if (cloud && pending > 0) {
-      action = await _pendingUploadsLogoutDialog(pending) ?? 'cancel';
-      if (action == 'cancel' || !mounted) return;
-    } else {
-      final ok = await showDialog<bool>(
+    if (_loggingOut) return;
+    _loggingOut = true;
+    try {
+      final cloud = ref.read(cloudConfigProvider) != null;
+      final session = ref.read(authProvider);
+      final pending = cloud ? ref.read(pendingXrayUploadsProvider) : 0;
+      if (cloud && !ref.read(onlineProvider) &&
+          !countAccountPending(ref.read(localDbProvider)).isClean) {
+        _logoutAbortNotice();
+        return;
+      }
+      final action = await showDialog<String>(
         context: context,
-        builder: (context) => AlertDialog(
+        builder: (dialog) => AlertDialog(
           title: const Text('تسجيل الخروج'),
-          content: const Text(
-            'هل أنت متأكد من تسجيل الخروج؟ سيتم مزامنة بياناتك قبل الخروج.',
-          ),
+          content: Text(pending > 0
+              ? 'لديك $pending من الصور بانتظار الرفع. سيبقى الحساب مفتوحًا إذا تعذّر إرسالها.'
+              : cloud
+                  ? 'سنتأكد من حفظ تغييراتك قبل الخروج. هل تريد المتابعة؟'
+                  : 'هل تريد تسجيل الخروج من هذا الجهاز؟'),
           actions: [
             TextButton(
-              onPressed: () => Navigator.pop(context, false),
+              onPressed: () => Navigator.pop(dialog),
               child: const Text('إلغاء'),
             ),
-            FilledButton(
-              key: const Key('logout-confirm'),
-              style: FilledButton.styleFrom(
-                backgroundColor: GlassColors.of(context).red,
-                foregroundColor: GlassColors.active(context)
-                    ? GlassColors.of(context).inkInverse
-                    : null,
+            if (!cloud && isDesktopUi(context))
+              TextButton(
+                key: const Key('logout-local-reset'),
+                onPressed: () => Navigator.pop(dialog, 'reset'),
+                child: const Text('إعادة ضبط الجهاز…'),
               ),
-              onPressed: () => Navigator.pop(context, true),
-              child: const Text('تسجيل الخروج'),
+            FilledButton(
+              key: Key(pending > 0 ? 'logout-upload-imgs' : 'logout-confirm'),
+              onPressed: () => Navigator.pop(dialog, pending > 0 ? 'upload' : 'confirm'),
+              child: Text(pending > 0 ? 'رفع ثم خروج' : 'تسجيل الخروج'),
             ),
           ],
         ),
       );
-      if (ok != true || !mounted) return;
+      if (action == null || !mounted || !identical(ref.read(authProvider), session)) return;
+      final factoryReset = action == 'reset' && !cloud;
+      if (factoryReset) {
+        final confirmed = await _confirmDestructiveWipe();
+        if (confirmed != true || !mounted || !identical(ref.read(authProvider), session)) return;
+      }
+      await _runLogout(action, cloud: cloud, factoryReset: factoryReset);
+    } catch (_) {
+      if (mounted) _logoutAbortNotice();
+    } finally {
+      _loggingOut = false;
     }
-
-    // نسخة الكمبيوتر (قرار المالك §ثالثاً): الخروج = إعادة ضبط مصنعي —
-    // مسحٌ كامل لا رجعة فيه. في الوضع المحلي (بلا سحابة) لا نسخة تحفظ
-    // البيانات، فالمسح فقدانٌ نهائي ⇒ تأكيدٌ مكتوب صريح قبله. الوضع
-    // السحابي يمسح بعد المزامنة الموثقة (تجري داخل _runLogout).
-    final factoryReset = isDesktopUi(context);
-    if (factoryReset && !cloud) {
-      final confirmed = await _confirmDestructiveWipe();
-      if (confirmed != true || !mounted) return;
-    }
-
-    // ٣) تنفيذ الخروج بشاشة حجب (رفع/حذف الصور ثم مزامنة ثم خروج).
-    await _runLogout(action, cloud: cloud, factoryReset: factoryReset);
   }
 
   /// نسخة الكمبيوتر — الوضع المحلي: تأكيد مكتوب صريح قبل المسح النهائي.
@@ -6129,7 +6118,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             children: [
               const Text(
                 'هذا الجهاز في الوضع المحلي — لا نسخة سحابية لبياناته. '
-                'تسجيل الخروج هنا يمحو نهائياً: كل المرضى والسجلات والديون '
+                'إعادة الضبط تمحو نهائيًا كل المرضى والسجلات والديون '
                 'والمواعيد والصور والمصروفات والرواتب ومفتاح التشفير — '
                 'بلا أي إمكانية للاستعادة.\n\nاكتب «$phrase» للتأكيد:',
                 style: TextStyle(fontSize: 13, height: 1.7),
@@ -6174,244 +6163,91 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
   /// م193 — عدّ الصور المعلقة لعيادات قراءة-فقط (لا تُرفع أبداً؛ تُحذف
   /// أو تبقى حتى ترقية الخطة).
-  int _readonlyPendingCount() {
-    final repos = ref.read(reposProvider);
-    final access = clinicAccessOf(ref.read(localDbProvider));
-    if (access.readonlyClinics.isEmpty) return 0;
-    var n = 0;
-    for (final r in repos.xrays.getPendingUploads()) {
-      final c = '${r['clinic'] ?? r['clinic_id'] ?? ''}'.trim();
-      if (c.isNotEmpty && access.isReadonly(c)) n++;
-    }
-    return n;
-  }
-
-  /// م193 — حذف الصور المعلقة لعيادات القراءة-فقط وحدها (تطهير محلي —
-  /// لم تصل الخادم قط). يعيد عدد المحذوف.
-  int _deleteReadonlyPending() {
-    final repos = ref.read(reposProvider);
-    final store = ref.read(xrayStoreProvider);
-    final access = clinicAccessOf(ref.read(localDbProvider));
-    var n = 0;
-    for (final r in repos.xrays.getPendingUploads()) {
-      final c = '${r['clinic'] ?? r['clinic_id'] ?? ''}'.trim();
-      if (c.isNotEmpty && access.isReadonly(c)) {
-        store.deleteXray('${r['id']}');
-        n++;
-      }
-    }
-    if (n > 0) ref.read(xrayVersionProvider.notifier).state++;
-    return n;
-  }
-
-  /// حوار الصور المعلقة عند الخروج — رفع ثم خروج / حذف وخروج / إلغاء.
-  /// م193 — يفصّل صور عيادات القراءة-فقط: لا تُرفع، فخيار الرفع يرفع
-  /// الممكن ويعرض حسم الباقي، وخيار الحذف يطهّر الكل.
-  Future<String?> _pendingUploadsLogoutDialog(int count) {
-    final ro = _readonlyPendingCount();
-    return showDialog<String>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('تسجيل الخروج'),
-        content: Text(
-          ro == 0
-              ? 'لديك $count ${count == 1 ? 'صورة' : 'صور'} بانتظار الرفع.'
-              : ro == count
-              ? 'لديك $count ${count == 1 ? 'صورة' : 'صور'} بانتظار الرفع '
-                    'كلها لعيادات قراءة فقط — لا يمكن رفعها ضمن خطتك، '
-                    'ويمكن حذفها والخروج (بياناتك الأخرى محفوظة).'
-              : 'لديك $count صور بانتظار الرفع، منها $ro لعيادات قراءة '
-                    'فقط لا يمكن رفعها — سيُرفع الممكن ويُعرض حسم الباقي.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, 'cancel'),
-            child: const Text('إلغاء'),
-          ),
-          TextButton(
-            key: const Key('logout-delete-imgs'),
-            onPressed: () => Navigator.pop(context, 'delete'),
-            child: Text(
-              'حذف وخروج',
-              style: TextStyle(color: GlassColors.of(context).red),
-            ),
-          ),
-          FilledButton(
-            key: const Key('logout-upload-imgs'),
-            onPressed: () => Navigator.pop(context, 'upload'),
-            child: const Text('رفع ثم خروج'),
-          ),
-        ],
-      ),
-    );
-  }
-
   Future<void> _runLogout(
     String action, {
     required bool cloud,
     bool factoryReset = false,
   }) async {
-    final navigator = Navigator.of(context);
-    // شاشة حجب أثناء المعالجة (لا يمكن الإلغاء).
-    showDialog<void>(
+    final navigator = Navigator.of(context, rootNavigator: true);
+    final session = ref.read(authProvider);
+    final auth = ref.read(authProvider.notifier);
+    final progress = DialogRoute<void>(
       context: context,
       barrierDismissible: false,
-      builder: (_) => const AlertDialog(
-        content: Row(
-          children: [
-            SizedBox(
-              width: 22,
-              height: 22,
-              child: CircularProgressIndicator(strokeWidth: 2.5),
-            ),
+      builder: (_) => const PopScope(
+        canPop: false,
+        child: AlertDialog(
+          content: Row(children: [
+            SizedBox.square(dimension: 22, child: CircularProgressIndicator(strokeWidth: 2.5)),
             SizedBox(width: 16),
-            Expanded(child: Text('جارٍ تجهيز الخروج...')),
-          ],
+            Expanded(child: Text('جارٍ تجهيز الخروج…')),
+          ]),
         ),
       ),
     );
+    unawaited(navigator.push(progress));
     var abort = false;
-    // م-خروج آمن — ما بقي غير مرفوع بعد المزامنة (للرسالة وللبوابة).
     var pendingAfter = const PendingCounts();
     try {
-      final queue = ref.read(xrayUploadQueueProvider);
-      if (action == 'delete') {
-        // حذف الصور المعلقة محلياً ثم خروج مباشر.
-        final store = ref.read(xrayStoreProvider);
-        for (final x in ref.read(reposProvider).xrays.getPendingUploads()) {
-          store.deleteXray('${x['id']}');
-        }
-        ref.read(xrayVersionProvider.notifier).state++;
-      } else if (action == 'upload') {
-        // م211 — سقفٌ على التصريف: كان بلا مهلةٍ إطلاقاً، فشبكةٌ متجمدة
-        // تُبقي «جارٍ تجهيز الخروج...» معلقاً للأبد على الكمبيوتر
-        // (الحوار barrierDismissible: false ولا مخرجَ آخر).
-        await queue?.drainNow().timeout(
+      if (cloud && action == 'upload') {
+        await ref.read(xrayUploadQueueProvider)?.drainNow().timeout(
           const Duration(seconds: 90),
-          onTimeout: () => throw Exception('drain timeout'),
         );
-        var remaining = ref.read(pendingXrayUploadsProvider);
-        // م193 — بقايا الرفع كلها لعيادات قراءة-فقط (لا تُرفع أبداً):
-        // اعرض حسمها بدل خروجٍ فاشلٍ غامض — حذفٌ محلي (لم تصل الخادم
-        // قط) ثم متابعة الخروج، أو إلغاء.
-        if (remaining > 0 && mounted) {
-          final ro = _readonlyPendingCount();
-          if (ro >= remaining) {
-            final del = await showDialog<bool>(
-              context: context,
-              builder: (dctx) => AlertDialog(
-                title: const Text('صور لعيادات قراءة فقط'),
-                content: Text(
-                  'رُفع الممكن. بقيت $ro ${ro == 1 ? 'صورة' : 'صور'} '
-                  'لعيادات قراءة فقط لا يمكن رفعها ضمن خطتك الحالية. '
-                  'حذفها والمتابعة للخروج؟',
-                ),
-                actions: [
-                  TextButton(
-                    onPressed: () => Navigator.pop(dctx, false),
-                    child: const Text('إلغاء'),
-                  ),
-                  FilledButton(
-                    key: const Key('logout-delete-ro'),
-                    style: FilledButton.styleFrom(
-                      backgroundColor: GlassColors.of(context).red,
-                      foregroundColor: GlassColors.active(context)
-                          ? GlassColors.of(context).inkInverse
-                          : null,
-                    ),
-                    onPressed: () => Navigator.pop(dctx, true),
-                    child: const Text('حذف وخروج'),
-                  ),
-                ],
-              ),
-            );
-            if (del == true) {
-              _deleteReadonlyPending();
-              remaining = ref.read(pendingXrayUploadsProvider);
-            }
-          }
-        }
-        if (remaining > 0 && ref.read(pendingXrayUploadsProvider) > 0) {
-          abort = true;
-        }
       }
-      // مزامنة قبل الخروج (سحابي فقط) — فشلها يلغي الخروج.
-      //
-      // م211 — الميزانية كانت **12 ثانية** بينما الدورةُ الواحدة تملك
-      // شرعياً 20ث سحباً + 20ث دفعاً (engine.cycleTimeoutMs)، والدورةُ
-      // القسرية تنتظر دورةً جاريةً قبلها — فكان فشلُ الخروج **حتمياً
-      // حسابياً** كلما تصادف مع دورةٍ بطيئة، برسالةٍ لا تفسّر شيئاً.
-      // الآن: 50 ثانية تسع دورةً قسريةً كاملة.
-      //
-      // م-خروج آمن (قرار المالك) — الحكمُ للعدّ الصادق بعد المزامنة لا لنجاح
-      // الدورة وحده: أيّ تعديلٍ متسخ أو محجور أو صورةٍ غير مرفوعة ⇒ يُمنع
-      // الخروج (هاتفاً وسطح مكتب، قبل المسح المصنعي) ولا يُحذف شيء. المسار
-      // واحد للمنصّتين: `syncThenCountPending` (مزامنة قسرية بسقف 50ث ثم عدّ).
-      if (!abort && cloud) {
-        pendingAfter = await ref
-            .read(authProvider.notifier)
-            .syncThenCountPending(timeout: const Duration(seconds: 50));
-        if (!pendingAfter.isClean) abort = true;
+      if (!mounted || !identical(session, ref.read(authProvider))) {
+        return;
+      }
+      if (cloud) {
+        pendingAfter = await auth.syncThenCountPending(timeout: const Duration(seconds: 50));
+        abort = !pendingAfter.isClean;
       }
     } catch (_) {
       abort = true;
-    }
-    if (abort) {
-      // م211 — الإغلاقُ عبر navigator الملتقط (لا context): يعمل حتى لو
-      // فُكّت الشاشة، فلا يبقى حوارُ الحجب معلقاً للأبد.
-      navigator.pop();
-      if (mounted) _logoutAbortNotice(pendingAfter);
-      return;
-    }
-    // م211 — الخروجُ (تصفيرُ المصادقة وإسقاطُ الجلسة) صار **قبل** المسح
-    // المصنعي لا بعده: كان `logout()` يُنادى بعد `runFactoryReset` فيقرأ
-    // `localDbProvider` المُبطل — والقراءةُ تعيد إنشاءه، فتُخلق قاعدةٌ
-    // مشفرةٌ **جديدة** بمفتاحٍ حُذف من مخزن النظام للتو ⇒ الإقلاعُ التالي
-    // يجد ملفاً مشفراً بلا مفتاح ⇒ شاشةُ «تعذّر فتح قاعدة البيانات»
-    // الخضراء في **كل** خروجٍ مكتبي. الآن: الخروجُ والقاعدةُ حية، ثم
-    // المسح، ثم **إغلاقُ التطبيق فوراً** فلا إطارَ يُبنى بعد حذف المفتاح.
-    // (م95 — على الهاتف يبقى الخروجُ قبل الإغلاق فيهبط على شاشة الدخول
-    // مباشرةً بلا وميض، كما كان.)
-    if (factoryReset) {
-      // سطح المكتب: البوابة أعلاه عبرت (لا معلّق في الوضع السحابي، أو
-      // تأكيدٌ مكتوب في المحلي) ⇒ الخروج ثم المسح المصنعي كما كان حرفياً.
-      await ref.read(authProvider.notifier).logout();
-      try {
-        await runFactoryReset(ref);
-      } catch (e) {
-        // المسح أفضل جهد: عطلٌ فيه لا يمنع الخروج (البيانات على الأقل
-        // مشفَّرة، والمفتاح قد يبقى — يُبلَّغ في السجل عبر منقّي PHI).
-        recordError(e, StackTrace.current, context: 'logout:factory-reset');
+    } finally {
+      abort = abort || !mounted || !identical(session, ref.read(authProvider));
+      if (abort) {
+        if (navigator.mounted && progress.isCurrent) {
+          navigator.pop();
+        } else if (navigator.mounted && progress.isActive) {
+          navigator.removeRoute(progress);
+        }
+        if (mounted) {
+          if (identical(session, ref.read(authProvider))) {
+            _logoutAbortNotice(pendingAfter);
+          }
+        }
       }
-      // لا popUntil هنا: أيُّ بناءٍ بعد المسح قد يقرأ localDbProvider
-      // فيُنشئ قاعدةً بمفتاحٍ محذوف. الإغلاقُ الفوري هو الضمانة.
-      exit(0);
     }
-    if (cloud) {
-      // م-خروج آمن — الهاتف السحابي: لا معلّق ⇒ مسحٌ كامل لبيانات الحساب من
-      // الجهاز ثم خروج (الخادم يحمل كلّ شيء ويعيده عند العودة). البوابة
-      // تُفحص مجدداً لحظة المسح: تعديلٌ وقع بعد المزامنة يمنعه.
-      final left = await ref.read(authProvider.notifier).logoutAndWipe();
-      if (!left.isClean) {
-        navigator.pop();
-        if (mounted) _logoutAbortNotice(left);
-        return;
+    if (abort || !mounted || !identical(session, ref.read(authProvider))) return;
+    try {
+      if (factoryReset && !cloud) {
+        await ref.read(authProvider.notifier).logout();
+        if (!mounted) return;
+        try {
+          await runFactoryReset(ref);
+        } catch (e) {
+          recordError(e, StackTrace.current, context: 'logout:factory-reset');
+        }
+        exit(0);
       }
-    } else {
-      // الوضع المحلي (بلا سحابة): الجهاز هو النسخة الوحيدة — لا مسح.
-      await ref.read(authProvider.notifier).logout();
+      if (cloud) {
+        // A write can arrive while uploads or the last acknowledgement are pending.
+        final left = await auth.logoutAndWipe();
+        if (!left.isClean) {
+          if (mounted) _logoutAbortNotice(left);
+          return;
+        }
+      } else {
+        await auth.logout();
+      }
+      if (navigator.mounted && mounted) navigator.popUntil((r) => r.isFirst);
+    } finally {
+      if (navigator.mounted && progress.isActive) {
+        navigator.removeRoute(progress);
+      }
     }
-    navigator.popUntil((r) => r.isFirst);
   }
 
-  /// م211 — رسالةُ فشل الخروج: تقول **السبب والعدد** وتعرض الفعل، بدل
-  /// «تعذّر إكمال المزامنة/الرفع» العمياء التي تركت المالك يعيد التنصيب
-  /// أربع مرات في ثماني دقائق (مقيسة من سجل الأجهزة) بحثاً عن مخرج.
-  ///
-  /// م-خروج آمن — الأعداد من العدّ الصادق نفسه الذي يحكم البوابة
-  /// ([countAccountPending]: متسخة · محجورة · صور غير مرفوعة)، والفعلُ
-  /// «إعادة المزامنة» متاحٌ **دائماً** (لا عند الحجر وحده): يعيد المحجور
-  /// ويُصرّف الصور ثم يقول بصدق ما بقي.
   void _logoutAbortNotice([PendingCounts? counts]) {
     var p = counts;
     if (p == null || p.isClean) {

@@ -840,7 +840,8 @@ class _AppShellScreenState extends ConsumerState<AppShellScreen> {
                       ),
                     ),
                     'calendar' =>
-                      bookingSystemOf(cfg) == 'queue'
+                      bookingSystemOf(cfg) == 'queue' ||
+                              ref.watch(initialDataPendingProvider)
                           ? null
                           : Padding(
                               padding: EdgeInsets.only(bottom: bottomGap),

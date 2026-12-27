@@ -7,6 +7,7 @@
 ///  instead — trivially testable (two contexts = two devices in one process).
 library;
 
+import '../cloud/clinic_permissions.dart';
 import '../db/local_db.dart';
 import '../repositories/repositories.dart';
 import 'account_epoch.dart';
@@ -18,6 +19,7 @@ class SyncContext {
     required this.db,
     required this.repos,
     required this.transport,
+    this.clinicPermissions,
     bool Function()? isOnline,
     bool Function()? hasCloudImages,
   })  : isOnline = isOnline ?? (() => true),
@@ -26,6 +28,9 @@ class SyncContext {
   final LocalDb db;
   final Repositories repos;
   final SyncTransport transport;
+  /// Read at bootstrap, after the server has established the current scope.
+  /// Null selects the normal owner workflow.
+  final ClinicPermissions? Function()? clinicPermissions;
 
   /// G3 — كياناتُ الصفوف المدموجة منذ آخر إبلاغِ إسقاط (mergePage يملؤها،
   /// والمحرّك يفرغها في حدث الإسقاط) فتنبض الواجهةُ ما يخصّها فقط.

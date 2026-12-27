@@ -180,6 +180,8 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
     with WidgetsBindingObserver {
   _GateState _state = _GateState.loading;
   int _welcomeRevision = 0;
+  int _decision = 0;
+  bool _membershipFailure = false;
   _StartupAttempt? _startup;
   // إعدادات وصلت أثناء الاستعادة ليست دليلاً محلياً سابقاً عند إعادة المحاولة.
   ({String uid, LocalDb db, int epoch, bool complete})? _localSetupEvidence;
@@ -452,6 +454,7 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
       await _decide();
       return;
     }
+    if (ref.read(membershipProvider).membership?.isClinicScoped == true) return;
     final access = clinicAccessOf(ref.read(localDbProvider));
     if (access.needsPick) {
       // تخفيضٌ/تغييرٌ يوجب الاختيار ⇒ النافذةُ الإلزامية الآن. وإن كانت
@@ -615,7 +618,54 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
   /// القرار على الإقلاع — توأم onMounted في الأصل.
   Future<void> _decide() async {
     _cancelStartup();
+    final decision = ++_decision;
     final initial = _r;
+    // First renewal can replace the account epoch and sync engine. Obtain
+    // the scope before capturing either, even when login began the renewal.
+    final actor = ref.read(authProvider);
+    final retryMembership = _membershipFailure;
+    _membershipFailure = false;
+    if (ref.read(membershipTransportProvider) != null) {
+      final before = ref.read(membershipProvider);
+      final controller = ref.read(membershipProvider.notifier);
+      if (retryMembership || before.membership == null || before.locked ||
+          before.permissionLeaseExpired || controller.renewing) {
+        setState(() {
+          _state = _GateState.verifying;
+          _verifyError = '';
+          _verifyCenter = '';
+          _verifyClinics = 0;
+        });
+        try {
+          await controller.retry();
+        } catch (_) {
+          // The active lease below is the only authority to enter.
+        }
+      }
+      if (!mounted || decision != _decision ||
+          !identical(ref.read(authProvider), actor) ||
+          !identical(_r.db, initial.db)) {
+        return;
+      }
+      final access = ref.read(membershipProvider);
+      final m = access.membership;
+      if (m == null || !m.active || access.locked || access.permissionLeaseExpired ||
+          initial.db.getOwnerUid() != initial.uid ||
+          (m.isOwner && m.tenantId != initial.uid) ||
+          (m.isClinicScoped && m.clinics.isEmpty)) {
+        setState(() {
+          _membershipFailure = true;
+          _state = _GateState.verifying;
+          _verifyError = access.revoked
+              ? 'تم إيقاف صلاحية هذا الحساب. راجع مدير المركز.'
+              : m?.isClinicScoped == true && m!.clinics.isEmpty
+                  ? 'لم يتم تعيين عيادة لهذا الحساب. راجع مدير المركز.'
+                  : 'تعذر التحقق من صلاحيات الحساب. تحقق من الاتصال وأعد المحاولة.';
+        });
+        return;
+      }
+    }
+    final scoped = ref.read(membershipProvider).membership?.isClinicScoped == true;
     final evidence = _localSetupEvidence;
     if (evidence == null || evidence.uid != initial.uid ||
         !identical(evidence.db, initial.db) ||
@@ -634,7 +684,7 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
     _startup = attempt;
     _refreshAllCaches();
     _resetUiState();
-    if (_resumeConfiguredSessionFromCache()) return;
+    if (!scoped && _resumeConfiguredSessionFromCache()) return;
     // إصلاح تبديل الحساب (حرج): بذر حصة/استهلاك الحساب الحالي من الخادم فور
     // العبور. خريطة الأحجام المحلية فارغةٌ لحسابٍ جديد على الجهاز نفسه، فلولا
     // هذا البذر لظهر حسابٌ ممتلئ على الخادم فارغاً محلياً وسُمح له بالرفع.
@@ -642,7 +692,7 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
     unawaited(ref.read(storageMeterProvider).refreshFromServer());
     // م472-إقلاع — المسبارُ يُبدأ الآن فيجري بالتوازي مع فحصَي النسخة/الترخيص
     // أدناه (كان يُنتظر تسلسلياً بعدَهما). لا أثرَ له ولا يُعطّل شيئاً.
-    final probeFut = _localSetupEvidence!.complete
+    final probeFut = scoped || _localSetupEvidence!.complete
         ? null : _startAccountProbe();
     // م135 — حارس الترخيص أولاً: قبل أي ترحيبٍ أو إعداد.
     // المنتهي/المحظور/المجمَّد/بلا اشتراك ⇒ شاشةُ التفعيل.
@@ -664,6 +714,10 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
     _setBoot(BootPhase.version);
     if (!await _checkLicense() || !_isCurrent(attempt)) return;
     _setBoot(BootPhase.license);
+    if (scoped) {
+      _enterAssignedClinic(attempt);
+      return;
+    }
     // م192/ب — بوابة العيادات: خُفِّضت الخطة وعددُ العيادات فوق الحد ولا
     // قائمة نشطة صالحة ⇒ نافذةٌ إلزامية لا تُتجاوز حتى يختار المستخدم
     // عياداته النشطة (الباقي قراءةً فقط — لا حذف ولا فقدان بيانات).
@@ -725,6 +779,44 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
     _resumeSetupFromConfig();
     setState(() => _state = _GateState.setup);
   }
+
+  // A delegated account has a projected booking configuration. Owner-only
+  // setup fields (centerName, setup progress, plan selection) may be absent.
+  void _enterAssignedClinic(_StartupAttempt attempt) {
+    if (!_isCurrent(attempt)) return;
+    final access = ref.read(membershipProvider);
+    final member = access.membership;
+    if (member == null || !member.active || !member.isClinicScoped ||
+        member.clinics.isEmpty || access.locked || access.permissionLeaseExpired ||
+        attempt.db.getOwnerUid() != attempt.uid) {
+      setState(() {
+        _membershipFailure = true;
+        _state = _GateState.verifying;
+        _verifyError = 'تعذر تأكيد صلاحية العيادة. أعد التحقق من الحساب.';
+      });
+      return;
+    }
+    final cursor = int.tryParse('${getMetaValue(attempt.db, cursorKey)}') ?? 0;
+    final cold = cursor <= 0 ||
+        '${getMetaValue(attempt.db, pullResumeKey) ?? ''}'.isNotEmpty;
+    ref.read(initialDataPendingProvider.notifier).state = cold;
+    ref.read(activeTabProvider.notifier).state = 'calendar';
+    if ((hasLockVerifier(attempt.db) || biometricEnabled(attempt.db)) &&
+        lockOnStartEnabled(attempt.db) &&
+        !ref.read(authProvider.notifier).justLoggedIn) {
+      ref.read(lockedProvider.notifier).state = true;
+    }
+    _goHome();
+    final load = _startStartupLoad(attempt);
+    if (cold) {
+      unawaited(load.ready.future.then((ready) {
+        if (ready && _isCurrent(attempt)) {
+          ref.read(initialDataPendingProvider.notifier).state = false;
+        }
+      }));
+    }
+  }
+
 
   /// م199 — حرسٌ أخير قبل أي كتابةٍ من المعالج: إن وصلت إعدادات الحساب
   /// أثناء فتح المعالج (أوفلاين ثم أونلاين، أو سحبٌ تأخّر) فالكتابة تستبدل
@@ -1073,6 +1165,7 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
   /// غيرُ ملتقَطٍ فيها **يمنع الدخولَ إلى التطبيق كلِّه** — أي «حجبٌ بلا
   /// مخرج» بسبب ميزةِ راحة. فكلُّ شيءٍ داخلَ `try`.
   void _sweepFileCodes() {
+    if (ref.read(membershipProvider).membership?.isClinicScoped == true) return;
     try {
       ref
           .read(reposProvider)
@@ -3363,43 +3456,47 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
                           _verifyError = '';
                           _verifyAttempt = 0;
                         });
-                        ref.read(syncEngineProvider).retryStartup();
+                        if (!_membershipFailure) {
+                          ref.read(syncEngineProvider).retryStartup();
+                        }
                         unawaited(_decide());
                       },
                 icon: const Icon(Icons.refresh_rounded, size: 18),
                 label: const Text('إعادة المحاولة'),
               ),
             ),
-            // م318/ب — المخرجُ حين لا تنفع الإعادة: قراءةٌ كاملةٌ من أوّلها.
-            const SizedBox(height: 8),
-            SizedBox(
-              width: double.infinity,
-              child: OutlinedButton.icon(
-                key: const Key('gate-verify-repair'),
-                onPressed: _repairing
-                    ? null
-                    : () => unawaited(_repairAndRefetch()),
-                icon: const Icon(Icons.cloud_download_rounded, size: 18),
-                label: Text(
-                  _repairing ? 'جارٍ الإصلاح...' : 'إصلاح وإعادة القراءة من الخادم',
+            if (!_membershipFailure) ...[
+              // م318/ب — المخرجُ حين لا تنفع الإعادة: قراءةٌ كاملةٌ من أوّلها.
+              const SizedBox(height: 8),
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  key: const Key('gate-verify-repair'),
+                  onPressed: _repairing
+                      ? null
+                      : () => unawaited(_repairAndRefetch()),
+                  icon: const Icon(Icons.cloud_download_rounded, size: 18),
+                  label: Text(
+                    _repairing ? 'جارٍ الإصلاح...' : 'إصلاح وإعادة القراءة من الخادم',
+                  ),
                 ),
               ),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              'يعيد قراءة البيانات المتاحة على الخادم مع الحفاظ على بيانات '
-              'جهازك وتعديلاتك التي لم تُرفع. لا يستعيد كل الأرشيف البارد.',
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                fontSize: 10.5,
-                height: 1.6,
-                color:
-                    (GlassColors.active(context)
-                            ? GlassColors.of(context).ink
-                            : _ink)
-                        .withValues(alpha: .6),
+              const SizedBox(height: 8),
+              Text(
+                'يعيد قراءة البيانات المتاحة على الخادم مع الحفاظ على بيانات '
+                'جهازك وتعديلاتك التي لم تُرفع. لا يستعيد كل الأرشيف البارد.',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 10.5,
+                  height: 1.6,
+                  color:
+                      (GlassColors.active(context)
+                              ? GlassColors.of(context).ink
+                              : _ink)
+                          .withValues(alpha: .6),
+                ),
               ),
-            ),
+            ],
             const SizedBox(height: 10),
             TextButton(
               key: const Key('gate-back-to-login'),

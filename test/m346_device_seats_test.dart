@@ -169,10 +169,11 @@ void main() {
 
     test('حارسُ مصدر: جسمُ logout في AuthController خالٍ من releaseDevice', () {
       final s = _src('lib/app/providers.dart').replaceAll('\r\n', '\n');
-      final start = s.indexOf('Future<void> logout() async {');
+      final start = s.indexOf('Future<void> logout() {');
       expect(start, greaterThan(0));
-      final end = s.indexOf('\n  }\n', start);
+      final end = s.indexOf('Future<PendingCounts> syncThenCountPending', start);
       final body = s.substring(start, end);
+      expect(body.contains('_endSession() async'), isTrue);
       expect(body.contains('releaseDevice('), isFalse);
       expect(body.contains('م346'), isTrue, reason: 'السببُ موثَّقٌ في موضعه');
     });

@@ -323,7 +323,7 @@ class SyncEngine {
 
   /// Never rejects: errors are caught and reported as status 'error'.
   Future<CycleResult> _runCycleInner(String reason, int genAtStart) async {
-    ctx.startupAccessReady = false;
+    if (reason != 'logout') ctx.startupAccessReady = false;
     _emitStatus(_buildCounts(phase: 'start', reason: reason));
 
     var pushed = 0;
@@ -347,6 +347,38 @@ class SyncEngine {
       // لا يرمي أبداً (أفضلُ جهد).
       // S6 — جهازٌ جديد: نافذةٌ سريعة ثم مؤشّرٌ عند high_water. أيُّ إخفاقٍ ⇒
       // null ⇒ المسارُ القديمُ حرفياً (تمهيد النشطين ثم السحب الكامل).
+      if (reason == 'logout') {
+        // The normal cycle merges changes before sending whole rows. Never
+        // bypass that protection during logout. Check one bounded delta,
+        // leaving the cursor and any conflicts for the normal merge path.
+        final lower = int.tryParse('${getMetaValue(ctx.db, cursorKey)}') ?? 0;
+        const blocked = CycleResult(
+            ok: false, status: 'pending', pushed: 0, merged: 0);
+        if (lower <= 0 ||
+            '${getMetaValue(ctx.db, pullResumeKey) ?? ''}'.isNotEmpty) {
+          ok = false;
+          return blocked;
+        }
+        final delta = await ctx.transport
+            .pullChanges(lower: lower, pageSeq: 0, limit: pageSize)
+            .timeout(const Duration(seconds: 8));
+        if (ctx.isStaleEpoch || genAtStart != _engineGeneration) {
+          return _stoppedCycle;
+        }
+        if (delta.safe < lower || delta.rows.length >= pageSize ||
+            pendingBatchOverlaps(ctx, {
+              for (final row in delta.rows) (row.entity, row.id),
+            })) {
+          ok = false;
+          return blocked;
+        }
+        final page = await pushOnce(ctx, requestTimeout: const Duration(seconds: 8));
+        if (ctx.isStaleEpoch || genAtStart != _engineGeneration) return _stoppedCycle;
+        pushed = page.pushed;
+        ok = page.failed == 0 && page.rejectedReadonly == 0 && page.notApplied == 0;
+        return CycleResult(ok: ok, status: ok ? 'sent' : 'pending',
+            pushed: pushed, merged: 0);
+      }
       var fastDone = false;
       try {
         final fb = await runWindowBootstrap(ctx, retryStartup: _accessRequested, onProgress: (p) {
@@ -468,7 +500,9 @@ class SyncEngine {
     } finally {
       if (!ctx.isStaleEpoch) {
         _emitStatus(_buildCounts(
-          phase: ok ? 'complete' : (revoked ? 'revoked' : 'error'),
+          // Logout checks must not launch post-pull retention/archive jobs.
+          phase: ok ? (reason == 'logout' ? 'stopped' : 'complete')
+              : (revoked ? 'revoked' : 'error'),
           reason: reason,
           pushed: pushed,
           merged: merged,
@@ -660,6 +694,21 @@ class SyncEngine {
   }
 
   // A user retry bypasses backoff, but still joins any in-flight cycle.
+  /// Join a running cycle once. Subsequent pages only send pending writes.
+  Future<void> flushForLogout(Duration budget) async {
+    final watch = Stopwatch()..start();
+    final generation = _engineGeneration;
+    final current = _runningFuture;
+    if (current != null) {
+      await current.timeout(const Duration(seconds: 8));
+    }
+    while (!ctx.isStaleEpoch && generation == _engineGeneration &&
+        watch.elapsed < budget && getPendingCount(ctx) > 0) {
+      final page = await runCycle('logout', force: true);
+      if (!page.ok || page.pushed == 0) break;
+    }
+  }
+
   void retryStartup() => _backoffUntil = 0;
 
   Future<CycleResult> syncStartup({required bool needsAccess}) {

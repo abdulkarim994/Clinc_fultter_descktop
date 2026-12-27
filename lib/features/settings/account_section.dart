@@ -18,7 +18,7 @@ import '../../app/providers.dart';
 import '../../core/theme/phone_glass_theme.dart';
 import '../../core/theme/app_theme.dart';
 import '../auth/account_admin.dart';
-import '../auth/account_cleaner.dart' show logoutBlockedMessageAr;
+import '../auth/account_cleaner.dart' show logoutBlockedMessageAr, countAccountPending;
 import '../../core/widgets/app_toast.dart' show showAppToast;
 
 /// حقل كلمة مرور مقنّع بنمط بطاقات الإعدادات.
@@ -472,7 +472,9 @@ class _ClinicMemberAccountScreenState
   Future<void> _logout() async {
     if (_loggingOut) return;
     final cloud = ref.read(cloudConfigProvider) != null;
-    if (cloud && !ref.read(onlineProvider)) {
+    final session = ref.read(authProvider);
+    if (cloud && !ref.read(onlineProvider) &&
+        !countAccountPending(ref.read(localDbProvider)).isClean) {
       showAppToast(
         context,
         'لا يوجد اتصال بالإنترنت — لن يتم تسجيل الخروج حتى لا تفقد بياناتك غير المتزامنة.',
@@ -499,7 +501,10 @@ class _ClinicMemberAccountScreenState
         ],
       ),
     );
-    if (confirmed != true || !mounted) return;
+    if (confirmed != true || !mounted || _loggingOut ||
+        !identical(session, ref.read(authProvider))) {
+      return;
+    }
     setState(() => _loggingOut = true);
     try {
       if (cloud) {
@@ -512,6 +517,7 @@ class _ClinicMemberAccountScreenState
           }
           return;
         }
+        if (!mounted || !identical(session, ref.read(authProvider))) return;
         final left = await ref.read(authProvider.notifier).logoutAndWipe();
         if (!left.isClean) {
           if (mounted) showAppToast(context, logoutBlockedMessageAr(left));

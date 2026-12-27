@@ -178,19 +178,27 @@ class SecureSessionStore implements SessionStore {
   @override
   String? read() => _cache;
 
-  @override
-  void write(String sessionJson) {
-    _cache = sessionJson;
-    unawaited(_kv
-        .write(storageKey, sessionJson)
-        .catchError((Object e, StackTrace st) =>
-            recordError(e, st, context: 'session-store:write')));
+  // Serialize persisted mutations. Otherwise a late write can restore the
+  // previous session after logout, or a delayed delete can erase a new one.
+  Future<void> _tail = Future<void>.value();
+  Future<void> _enqueue(Future<void> Function() change, String operation) {
+    final next = _tail.then((_) => change());
+    _tail = next.catchError((Object e, StackTrace st) =>
+        recordError(e, st, context: 'session-store:$operation'));
+    return next;
   }
 
   @override
-  void delete() {
-    _cache = null;
-    unawaited(_kv.delete(storageKey).catchError((Object e, StackTrace st) =>
-        recordError(e, st, context: 'session-store:delete')));
+  void write(String sessionJson) {
+    _cache = sessionJson;
+    unawaited(_enqueue(() => _kv.write(storageKey, sessionJson), 'write'));
   }
+
+  Future<void> clearSession() {
+    _cache = null;
+    return _enqueue(() => _kv.delete(storageKey), 'delete');
+  }
+
+  @override
+  void delete() => unawaited(clearSession());
 }

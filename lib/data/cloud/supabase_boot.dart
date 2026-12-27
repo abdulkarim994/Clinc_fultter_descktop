@@ -170,7 +170,7 @@ class SupabaseSdkBridge implements SdkSessionBridge {
     try {
       // الحزمة تنظّف الجلسة والمخزن المحليين **قبل** نداء الإبطال — ففشل
       // الشبكة بعده لا يهم، والابتلاع هنا يحقق عقد «لا يرمي أبداً».
-      await _auth().signOut();
+      await _auth().signOut(scope: SignOutScope.local);
     } catch (_) {/* التنظيف المحلي تم — إبطال الخادم أفضل جهد */}
   }
 }

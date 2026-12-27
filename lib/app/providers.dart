@@ -556,6 +556,7 @@ class MembershipState {
 class MembershipController extends Notifier<MembershipState> {
   Future<bool>? _renewing;
   int? _renewingEpoch;
+  bool get renewing => _renewing != null && _renewingEpoch == currentAccountEpoch;
   int _generation = 0;
   DateTime? _lastAttemptAt;
   Duration? _permissionGrantedAt;
@@ -601,7 +602,7 @@ class MembershipController extends Notifier<MembershipState> {
             mono - _permissionGrantedAt! >= permissionLease);
     ref.read(localDbProvider).guardMemberWrite = (table, row) {
       if (ref.read(initialDataPendingProvider) &&
-          const {'patients','records','prosthetics','debts','expenses','appointments','xrays'}.contains(table)) {
+          const {'patients','records','prosthetics','debts','expenses','appointments','queue_patients','xrays'}.contains(table)) {
         throw StateError('انتظر اكتمال تحميل بيانات القسم قبل التعديل');
       }
       if (m != null) guardClinicWrite(m, table, row, revoked: revoked);
@@ -678,7 +679,7 @@ class MembershipController extends Notifier<MembershipState> {
     final db = ref.read(localDbProvider);
     Membership m;
     try {
-      m = await t.renewMembership();
+      m = await t.renewMembership().timeout(const Duration(seconds: 10));
     } on MembershipRevokedException {
       if (!ref.mounted || generation != _generation || epoch != currentAccountEpoch) return false;
       markRevoked();
@@ -968,6 +969,10 @@ final syncContextProvider = Provider<SyncContext>((ref) {
     // م65 — عامل R2 مضبوط ⇒ مصغّرات الأشعة تُستثنى من حمولة المزامنة
     // (العامل يخدمها بـ`?v=thumb`). تُقرأ حيّةً فتعطيلُ R2 يعيدها فوراً.
     hasCloudImages: () => ref.read(cloudConfigProvider)?.hasImages ?? false,
+    clinicPermissions: () {
+      final member = ref.read(membershipProvider).membership;
+      return member?.isClinicScoped == true ? member!.permissions : null;
+    },
   );
 });
 
@@ -1314,6 +1319,10 @@ final syncEngineProvider = Provider<SyncEngine>((ref) {
     //  العملُ إلى ما بعد الإطار لا يُنفَّذ داخلَه.
     Future.microtask(() {
       try {
+        if (engine.ctx.isStaleEpoch ||
+            ref.read(membershipProvider).membership?.isClinicScoped == true) {
+          return;
+        }
         ref.read(reposProvider).patients.assignMissingFileCodes(
             fingerprint: HardwareId.raw ?? '');
       } catch (_) {
@@ -1916,6 +1925,14 @@ class AuthController extends Notifier<AuthState> {
   }
 
   Future<bool> _pauseBookingPushBeforeAuthChange() async {
+    // Never let an older logout clear the credentials of a new sign-in.
+    final closing = _logoutFlight;
+    if (closing != null) await closing;
+    final wiping = _wipeFlight;
+    if (wiping != null) {
+      final pending = await wiping;
+      if (!pending.isClean) throw AccountSwitchBlocked(pending);
+    }
     if (state is! SignedIn || !ref.exists(androidBookingPushManagerProvider)) {
       return false;
     }
@@ -2046,71 +2063,132 @@ class AuthController extends Notifier<AuthState> {
     _refreshBookingPushAfterAuthChange(pushPaused);
   }
 
-  Future<void> logout() async {
+  Future<void>? _logoutFlight;
+  Future<PendingCounts>? _wipeFlight;
+
+  Future<void> logout() {
+    final wiping = _wipeFlight;
+    if (wiping != null) {
+      return wiping.then<void>((pending) {
+        if (!pending.isClean) throw AccountSwitchBlocked(pending);
+      });
+    }
+    final flight = _logoutFlight;
+    if (flight != null) return flight;
+    return _logoutFlight = _endSession().whenComplete(() => _logoutFlight = null);
+  }
+
+  Future<void> _endSession() async {
     // م346 — 🔴 الخروجُ **لا يحرّر** مقعدَ الجهاز (كان م192/أ ينادي
     // `release_my_device` هنا). قرارُ المالك: مقاعدُ الاشتراك للأجهزة
     // الفيزيائية نفسِها مهما تكرّر الخروجُ والدخولُ وإعادةُ التثبيت، ولا
     // تتحرّر إلا من لوحة التحكم (إبطالُ جهازٍ أو إعادةُ تعيين). والخادمُ
     // (هجرة 0090) جعل `release_my_device` بلا أثرٍ للنسخ القديمة أيضاً.
-    // Remove this device's push token while the clinic session is still valid.
-    try {
-      // Local/desktop logout must not initialize an unused Android service.
-      if (ref.exists(androidBookingPushManagerProvider)) {
-        await ref
-            .read(androidBookingPushManagerProvider)
-            .unregisterForCurrentSession();
-      }
-    } catch (_) {
-      /* Best effort; membership is rechecked by the sender. */
+    await _pauseLogoutPush();
+    if (!ref.mounted) return;
+    if (ref.read(syncEngineProvider.exists)) {
+      final engine = ref.read(syncEngineProvider);
+      engine.ctx.invalidate();
+      unawaited(engine.stopEngine(emitStatus: false));
     }
-    await ref.read(authServiceProvider).logout();
-    ref.read(localDbProvider).setOwnerUid(null);
-    // إصلاح تبديل الحساب: إبطال خدمتَي التخزين والترخيص كي يعيد الدخول
-    // التالي بناءهما نظيفتين (لا لقطة/حصة محفوظة في الذاكرة من حسابٍ سابق).
-    // الحالة نفسها في القاعدة تُمسح عند التبديل، وهذا يمنع أي بقايا ذاكرة.
-    ref.invalidate(storageMeterProvider);
-    ref.invalidate(licenseServiceProvider);
-    justLoggedIn = false;
-    state = const SignedOut();
+    ref.read(accountEpochProvider.notifier).state = bumpAccountEpoch();
+    await _clearSession();
   }
 
-  /// م-خروج آمن — الخطوة الأولى للخروج الموحّد (هاتف وسطح مكتب): مزامنةٌ
-  /// قسرية بالمسار القائم (في الوضع السحابي) ثم **عدٌّ صادق** لما بقي. العدّ
-  /// هو الحكم لا نجاحُ الدورة: سحبٌ فاشل بلا معلّق محلي لا يُفقد شيئاً،
-  /// ودورةٌ «ناجحة» تركت صفوفاً محجورة لا تفتح البوابة.
+  Future<bool> _pauseLogoutPush() async {
+    // Stop push before invalidating the membership/transport. Never start an
+    // Android service on desktop just to log out.
+    if (!ref.read(androidBookingPushManagerProvider.exists)) return false;
+    final manager = ref.read(androidBookingPushManagerProvider);
+    if (!manager.isSupported) return false;
+    try {
+      await manager.unregisterForCurrentSession().timeout(const Duration(seconds: 1));
+    } catch (_) {
+      // The manager invalidates callbacks before any network call.
+    }
+    return true;
+  }
+
+  Future<void> _clearSession() async {
+    final service = ref.read(authServiceProvider);
+    try {
+      await service.logout();
+    } finally {
+      // Even a failed secure-storage deletion must dismiss private routes.
+      // The pending wipe marker stays set until deletion succeeds.
+      if (ref.mounted) {
+        ref.read(localDbProvider).setOwnerUid(null);
+        ref.invalidate(storageMeterProvider);
+        ref.invalidate(licenseServiceProvider);
+        justLoggedIn = false;
+        state = const SignedOut();
+      }
+    }
+  }
+
+  /// Flush only unsent mutations. Never infer safety from a network status.
+  /// The database is checked again immediately before clearing account data.
   Future<PendingCounts> syncThenCountPending({
     Duration timeout = const Duration(seconds: 50),
   }) async {
-    if (ref.read(accountPendingGateProvider)) {
-      try {
-        await ref.read(syncEngineProvider).syncNow().timeout(timeout);
-      } catch (_) {
-        /* العدّ أدناه يحسم */
-      }
+    final db = ref.read(localDbProvider);
+    final before = countAccountPending(db);
+    if (before.dirty == 0 || !ref.read(accountPendingGateProvider) ||
+        !ref.read(onlineProvider)) {
+      return before;
     }
-    return countAccountPending(ref.read(localDbProvider));
+    final session = state;
+    final epoch = currentAccountEpoch;
+    try {
+      await ref.read(syncEngineProvider).flushForLogout(timeout).timeout(timeout);
+    } catch (_) {
+      // A timeout cannot be interpreted as a server acknowledgement.
+    }
+    if (!ref.mounted || !identical(session, state) ||
+        currentAccountEpoch != epoch || !identical(ref.read(localDbProvider), db)) {
+      throw StateError('Session changed during logout');
+    }
+    return countAccountPending(db);
   }
 
-  /// م-خروج آمن — خروجٌ **مع مسحٍ كامل** لبيانات الحساب من هذا الجهاز
-  /// (الهاتف في الوضع السحابي). 🔴 معلّقٌ واحد ⇒ يعود بالأعداد ولا يحذف
-  /// شيئاً ولا يُخرج. نظيف ⇒ مسح ⇒ خروج ⇒ إزالة العلامة (بعد إغلاق جلسة
-  /// المزوّد بنجاح فقط — وإلا يُغلقها الإقلاع التالي). لا يُحذف شيءٌ على
-  /// Supabase. يعيد أعداداً نظيفة عند النجاح.
-  Future<PendingCounts> logoutAndWipe() async {
+  Future<PendingCounts> logoutAndWipe() {
+    final flight = _wipeFlight;
+    if (flight != null) return flight;
+    return _wipeFlight = _logoutCleanAccount().whenComplete(() => _wipeFlight = null);
+  }
+
+  Future<PendingCounts> _logoutCleanAccount() async {
     final db = ref.read(localDbProvider);
+    if (_logoutFlight != null) {
+      throw StateError('Session is already closing');
+    }
+    final pending = countAccountPending(db);
+    if (!pending.isClean) return pending;
+    final session = state;
+    final epoch = currentAccountEpoch;
+    final paused = await _pauseLogoutPush();
+    if (!ref.mounted || !identical(state, session) ||
+        !identical(db, ref.read(localDbProvider)) || epoch != currentAccountEpoch) {
+      if (ref.mounted && identical(state, session)) {
+        _refreshBookingPushAfterAuthChange(paused);
+      }
+      throw StateError('Session changed before logout');
+    }
+    // A booking can arrive while unregistering push. Recheck inside the
+    // synchronous cleanup, with no await between the check and the wipe.
     final report = _wipeAccountForChange();
-    if (report.blocked) return report.pending;
+    if (report.blocked) {
+      _refreshBookingPushAfterAuthChange(paused);
+      return report.pending;
+    }
     var serviceSignedOut = false;
     try {
-      await logout();
+      await _clearSession();
       serviceSignedOut = true;
     } catch (e, st) {
       // البيانات مُسحت أصلاً: أكمل الخروج محلياً، والعلامة الباقية تُغلق
       // جلسة المزوّد عند الإقلاع التالي.
       recordError(e, st, context: 'logout:service');
-      db.setOwnerUid(null);
-      justLoggedIn = false;
-      state = const SignedOut();
     }
     if (serviceSignedOut && report.clean) clearAccountWipeMarker(db);
     return const PendingCounts();
@@ -2195,14 +2273,15 @@ final archivedClinicsShownProvider = Provider<List<String>>((ref) {
 
 final clinicsProvider = Provider<List<String>>((ref) {
   final cfg = ref.watch(appConfigProvider);
-  final c = cfg['clinics'];
+  final membership = ref.watch(membershipProvider).membership;
+  final c = membership?.isClinicScoped == true ? membership!.clinics : cfg['clinics'];
   final all = c is List ? c.map((e) => '$e').toList() : const <String>[];
   // م-عزل — حسابُ عيادةٍ (role=clinic) يرى عياداتِه وحدها في كل قوائم
   // الاختيار (هاتفاً وسطح مكتب). المالك/المدير/غير المعروف: القائمة كاملة.
   // م-عزل (ج) — ∩ عيادات الموظف المسجَّل محلياً (إن كان له عيادات).
   return filterClinicsForSession(
     all,
-    membership: ref.watch(membershipProvider).membership,
+    membership: membership,
     staff: ref.watch(currentStaffProvider),
   );
 });

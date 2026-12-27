@@ -57,13 +57,13 @@ void main() {
     });
   });
 
-  group('م211/٢ — بوابةُ الخروج تتسع لدورةٍ قسريةٍ كاملة', () {
+  group('م211/٢ — مهلة رفع التغييرات عند الخروج', () {
     test('الميزانية 50 ثانية لا 12', () {
       final i = screen.indexOf('Future<void> _runLogout');
       expect(i, greaterThan(0));
-      final body = screen.substring(i, screen.indexOf('_logoutAbortNotice'));
+      final body = screen.substring(i, screen.indexOf('void _logoutAbortNotice', i));
       expect(body.contains('Duration(seconds: 50)'), isTrue,
-          reason: 'الدورةُ تملك 20ث سحباً + 20ث دفعاً — 12ث كانت فشلاً حتمياً');
+          reason: 'تشمل المهلة القصوى استلام تأكيدات عدة دفعات');
       expect(body.contains('Duration(seconds: 12)'), isFalse);
     });
 

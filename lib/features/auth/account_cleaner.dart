@@ -34,7 +34,7 @@ import 'package:path/path.dart' as p;
 import '../../data/db/blob_vault.dart' show closeVaultsIn;
 import '../../data/db/local_db.dart';
 import '../../data/db/schema_sql.dart' show MigrationFlags;
-import '../../data/sync/db_sync.dart' show getDirtyRows, getMetaJson;
+import '../../data/sync/db_sync.dart' show pendingWhere, getMetaJson;
 import '../../data/sync/entities.dart' show syncEntities;
 import '../../data/sync/error_push.dart' show kErrorPushMarkerKey;
 import '../../data/sync/push.dart' show quarantineKey;
@@ -248,9 +248,11 @@ PendingCounts _count(LocalDb db, bool Function(Row row) include) {
   var dirty = 0;
   var quarantined = 0;
   for (final entity in syncEntities) {
-    // getDirtyRows لا يُسقط الشواهد ويقرأ علم الكتلة قبل الترقية — فلا يفوته
-    // صفٌّ متسخ في أي كيان (نفس مصدر الدفع حرفياً).
-    for (final row in getDirtyRows(db, entity)) {
+    // Use the push engine's predicate, including deletions. A failed read
+    // must abort the wipe instead of treating an unreadable table as empty.
+    for (final row in db.query(
+      'SELECT id, owner_uid FROM $entity WHERE ${pendingWhere(db, entity)}',
+    )) {
       if (!include(row)) continue;
       if (q.contains('$entity:${row['id']}')) {
         quarantined++;
@@ -259,31 +261,27 @@ PendingCounts _count(LocalDb db, bool Function(Row row) include) {
       }
     }
   }
-  var uploads = 0;
-  try {
-    // صورٌ لم تُرفع (نفس شرط `getPendingUploads` بلا عبارة المالك — المالك
-    // يُفحص بـ[include] نفسه كي يتّسق العدّان).
-    for (final r in db.query(
-      'SELECT owner_uid FROM xrays '
-      "WHERE IFNULL(_deleted, 0) = 0 AND upload_status = 'pending'",
-    )) {
-      if (include(r)) uploads++;
-    }
-  } catch (_) {
-    /* جدولٌ غائب في نسخةٍ أقدم */
+  // Older clients also left queued work without a live dirty row.
+  // A placeholder row without a payload or identifier is not a mutation.
+  for (final item in db.query(
+    "SELECT user_id AS owner_uid FROM sync_queue "
+    "WHERE COALESCE(status,'pending') NOT IN ('uploaded','done','synced') "
+    "AND (COALESCE(record_id,'') <> '' OR COALESCE(data,'') <> '')",
+  )) {
+    if (include(item)) dirty++;
   }
-  try {
-    // طابور الرفع القديم (عهد Vue) — لا يكتبه تطبيق Flutter، لكن ما بقي فيه
-    // غير مرفوع يُعدّ احتياطاً. بلا عمود مالك — يُعامَل كصفٍّ بلا مالك.
-    if (include(const {'owner_uid': null})) {
-      final r = db.queryFirst(
-        'SELECT COUNT(*) AS n FROM pending_uploads '
-        "WHERE IFNULL(status, 'pending') NOT IN ('uploaded', 'done')",
-      );
-      uploads += ((r?['n'] as num?) ?? 0).toInt();
-    }
-  } catch (_) {
-    /* اختياري */
+  var uploads = 0;
+  for (final r in db.query(
+    "SELECT owner_uid FROM xrays WHERE IFNULL(_deleted, 0)=0 AND upload_status='pending'",
+  )) {
+    if (include(r)) uploads++;
+  }
+  if (include(const {'owner_uid': null})) {
+    final r = db.queryFirst(
+      "SELECT COUNT(*) AS n FROM pending_uploads "
+      "WHERE IFNULL(status, 'pending') NOT IN ('uploaded', 'done')",
+    );
+    uploads += (r!['n'] as num).toInt();
   }
   return PendingCounts(
     dirty: dirty,

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:dental_clinic_flutter/app/providers.dart';
@@ -31,6 +32,7 @@ class _PushManager extends AndroidBookingPushManager {
 
   final List<String> order;
   String? registeredUser = 'clinic-a';
+  Completer<void>? waiting;
 
   @override
   bool get isSupported => true;
@@ -39,6 +41,7 @@ class _PushManager extends AndroidBookingPushManager {
   Future<void> unregisterForCurrentSession() async {
     order.add('unregister');
     registeredUser = null;
+    await waiting?.future;
   }
 
   @override
@@ -86,6 +89,25 @@ void main() {
     );
     return (container: container, auth: auth);
   }
+
+  test('a local change during push cleanup blocks the final wipe', () async {
+    final app = await makeApp([]);
+    final c = app.container;
+    addTearDown(c.dispose);
+    final manager = c.read(androidBookingPushManagerProvider) as _PushManager;
+    manager.waiting = Completer<void>();
+    final auth = c.read(authProvider.notifier);
+    final exit = auth.logoutAndWipe();
+    expect(manager.registeredUser, isNull);
+    db.execute("INSERT INTO appointments(id,clinic,data,_dirty) "
+        "VALUES('late-booking','A','{}',1)");
+    manager.waiting!.complete();
+    expect((await exit).dirty, 1);
+    expect(c.read(authProvider), isA<SignedIn>());
+    expect(c.read(bookingPushAuthRevisionProvider), 1);
+    expect(db.queryFirst("SELECT _dirty FROM appointments "
+        "WHERE id='late-booking'")?['_dirty'], 1);
+  });
 
   test(
     'direct account switch removes old push registration before login',

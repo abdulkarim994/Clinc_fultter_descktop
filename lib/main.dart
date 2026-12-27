@@ -199,14 +199,27 @@ Future<void> main() async {
   }, (error, stack) => recordError(error, stack, context: 'zone'));
 }
 
-class DentalApp extends ConsumerStatefulWidget {
+class DentalApp extends ConsumerWidget {
   const DentalApp({super.key});
 
   @override
-  ConsumerState<DentalApp> createState() => _DentalAppState();
+  Widget build(BuildContext context, WidgetRef ref) {
+    final auth = ref.watch(authProvider);
+    // Dispose the previous Navigator, including overlays and routes which
+    // do not belong to the new session (even on a quick same-user login).
+    return _SessionApp(key: ObjectKey(auth), auth: auth);
+  }
 }
 
-class _DentalAppState extends ConsumerState<DentalApp> {
+class _SessionApp extends ConsumerStatefulWidget {
+  const _SessionApp({required super.key, required this.auth});
+  final AuthState auth;
+
+  @override
+  ConsumerState<_SessionApp> createState() => _DentalAppState();
+}
+
+class _DentalAppState extends ConsumerState<_SessionApp> {
   bool _wasGlass = false;
   final _queueRouteObserver = QueueBoardRouteObserver();
 
@@ -269,7 +282,7 @@ class _DentalAppState extends ConsumerState<DentalApp> {
 
   @override
   Widget build(BuildContext context) {
-    final auth = ref.watch(authProvider);
+    final auth = widget.auth;
     // م192/ب — إحياء سلسلة وصول العيادات من الجذر: أول اشتراكٍ بمزوّدٍ
     // مشتق يجب ألا يقع وسط بناء شاشةٍ لاحقة (يدفق أسلافاً قديمة أثناء
     // البناء ⇒ «setState أثناء البناء»). إحياؤها هنا — قبل أي كتابة

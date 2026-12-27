@@ -216,10 +216,20 @@ Future<int?> runWindowBootstrap(
 
     ctx.startupAccessReady = false;
     report(1);
-    for (final ph in const [1, 2, 0, 3, 4, 5, 7, 8]) {
+    // A scoped session opens on the calendar. Load appointments and queue
+    // before enabling edits. Permissions are only a request optimization.
+    // The server still filters and projects every returned row.
+    final scope = ctx.clinicPermissions?.call();
+    final phases = scope == null
+        ? const [1, 2, 0, 3, 4, 5, 7, 8]
+        : [
+            1, 6, 8, 0,
+            if (scope.patientsRecords || scope.finance) ...[3, 4],
+            if (scope.finance) ...[5, 7],
+          ];
+    for (final ph in phases) {
       await runPhase(ph);
-      if (ph == 2) {
-        // Settings and staff pages are complete, even if clinical pages lag.
+      if (ph == (scope == null ? 2 : 1)) {
         ctx.startupAccessReady = true;
         report(1);
       }
@@ -232,8 +242,12 @@ Future<int?> runWindowBootstrap(
     monthsDone = 1;
     report(1, core: true); // ⇐ الشاشاتُ تظهر هنا
 
-    await runPhase(6); // المواعيد
-    await runPhase(9, chain: true); // ديونٌ مفتوحةٌ قديمة ⇒ مرتبطاتُها ⇒ بلا تاريخ
+    if (scope == null) await runPhase(6);
+    if (scope == null || scope.finance) {
+      await runPhase(9, chain: true); // Includes undated rows and X-rays.
+    } else {
+      await runPhase(12); // Undated rows, without debt history or X-rays.
+    }
     if (ctx.isStaleEpoch) return null;
     final hw = highWater;
     if (hw == null || hw <= 0) throw StateError('bootstrap_window: no high_water');

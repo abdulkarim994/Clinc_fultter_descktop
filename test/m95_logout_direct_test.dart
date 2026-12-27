@@ -71,6 +71,37 @@ void main() {
       c.dispose();
     }
 
+    testWidgets('logout clears private overlays even when back is disabled', (tester) async {
+      await seed();
+      await tester.pumpWidget(ProviderScope(
+        overrides: [staffAdminSession(), dbDirProvider.overrideWithValue(tmp.path)],
+        child: const DentalApp(),
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      final context = tester.element(find.byType(AppShellScreen));
+      final auth = ProviderScope.containerOf(context, listen: false)
+          .read(authProvider.notifier);
+      showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => const PopScope(
+          canPop: false,
+          child: AlertDialog(title: Text('private dialog')),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('private dialog'), findsOneWidget);
+      final first = auth.logout();
+      expect(identical(first, auth.logout()), isTrue);
+      await first;
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.byType(LoginScreen), findsOneWidget);
+      expect(find.text('private dialog', skipOffstage: false), findsNothing);
+      expect(find.byType(AppShellScreen, skipOffstage: false), findsNothing);
+    });
+
     testWidgets(
       'تأكيد الخروج من الإعدادات ⇒ شاشة الدخول، والصدفة لا تظهر بينهما',
       (tester) async {
