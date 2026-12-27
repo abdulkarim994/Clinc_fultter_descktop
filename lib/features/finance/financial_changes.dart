@@ -15,7 +15,9 @@ bool hasUnsentMoney(LocalDb db) {
     if (db.queryFirst(
       'SELECT 1 FROM $table WHERE ${pendingWhere(db, table)}${owner.sql} LIMIT 1',
       owner.params,
-    ) != null) return true;
+    ) != null) {
+      return true;
+    }
   }
   return false;
 }
