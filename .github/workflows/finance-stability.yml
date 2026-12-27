@@ -53,4 +53,6 @@ jobs:
           channel: stable
           cache: true
       - run: flutter pub get
-      - run: bash tool/check_stability_phase3.sh
+      - run: bash tool/check_stability_phase3.sh analysis
+      - run: bash tool/check_stability_phase3.sh ledger
+      - run: bash tool/check_stability_phase3.sh integration

@@ -5,6 +5,7 @@
 /// وأرقام) — والعرض HTML/PDF شأن قالب الطباعة؛ الأرقام هي العقد المختبَر.
 library;
 
+import '../../core/money.dart' show fromCents, shareCents, toCents;
 import '../../core/display_prefs.dart' show appDigits;
 import '../../core/utils/js_compat.dart';
 
@@ -43,7 +44,6 @@ num effectiveDoctorPct(JMap? entity, [num fallbackPct = 50]) {
   return f.isFinite ? f.clamp(0, 100) : 50;
 }
 
-num _rnd(Object? x) => (jsNumOr0(x) * 100).round() / 100;
 
 class TreatmentRow {
   const TreatmentRow({
@@ -136,24 +136,24 @@ TreatmentTables buildTreatmentTables(List<JMap> items,
   }
 
   final outGroups = <TreatmentGroup>[];
-  num gRev = 0, gDoc = 0, gClin = 0;
+  var gRev = 0, gDoc = 0, gClin = 0;
   for (final entry in groups.entries) {
     final sorted = [...entry.value]..sort(
         (a, b) => '${a['date'] ?? ''}'.compareTo('${b['date'] ?? ''}'));
-    num rev = 0, doc = 0;
+    var rev = 0, doc = 0;
     final rows = <TreatmentRow>[];
     for (final r in sorted) {
-      final amt = jsNumOr0(r['amount']);
+      final amt = toCents(r['amount']);
       final pct = effectiveDoctorPct(r, fallbackPct);
-      final rd = amt * pct / 100;
+      final rd = shareCents(amt, pct);
       rev += amt;
       doc += rd;
       rows.add(TreatmentRow(
         name: '${r['name'] ?? ''}',
         date: '${r['date'] ?? ''}',
-        amount: _rnd(amt),
-        doctor: _rnd(rd),
-        clinic: _rnd(amt - rd),
+        amount: fromCents(amt),
+        doctor: fromCents(rd),
+        clinic: fromCents(amt - rd),
         payment: '${r['payment'] ?? ''}',
       ));
     }
@@ -165,17 +165,17 @@ TreatmentTables buildTreatmentTables(List<JMap> items,
     outGroups.add(TreatmentGroup(
       service: entry.key,
       effPct: effPct,
-      zeroPct: _rnd(doc) == 0,
+      zeroPct: doc == 0,
       rows: rows,
-      revenue: _rnd(rev),
-      doctor: _rnd(doc),
-      clinic: _rnd(clin),
+      revenue: fromCents(rev),
+      doctor: fromCents(doc),
+      clinic: fromCents(clin),
     ));
   }
   return TreatmentTables(
     groups: outGroups,
-    revenue: _rnd(gRev),
-    doctor: _rnd(gDoc),
-    clinic: _rnd(gClin),
+    revenue: fromCents(gRev),
+    doctor: fromCents(gDoc),
+    clinic: fromCents(gClin),
   );
 }

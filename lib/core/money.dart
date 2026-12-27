@@ -53,17 +53,34 @@ int _scaled(Object? value, int factor, int divisor) {
   final text = raw is String && raw.length <= 64 && _decimal.hasMatch(raw)
       ? raw
       : n.toString();
+  final parts = _decimalFraction(text);
+  return _roundRatio(parts.numerator * BigInt.from(factor),
+      parts.denominator * BigInt.from(divisor));
+}
+
+({BigInt numerator, BigInt denominator}) _decimalFraction(String text) {
   final e = text.toLowerCase().indexOf('e');
   final mantissa = e < 0 ? text : text.substring(0, e);
   final dot = mantissa.indexOf('.');
   final power = (e < 0 ? 0 : int.parse(text.substring(e + 1))) -
       (dot < 0 ? 0 : mantissa.length - dot - 1);
-  var numerator = BigInt.parse(mantissa.replaceFirst('.', ''), radix: 10) *
-      BigInt.from(factor);
-  var denominator = BigInt.from(divisor);
+  var numerator = BigInt.parse(mantissa.replaceFirst('.', ''), radix: 10);
+  var denominator = BigInt.one;
   if (power > 0) numerator *= BigInt.from(10).pow(power);
   if (power < 0) denominator *= BigInt.from(10).pow(-power);
-  return _roundRatio(numerator, denominator);
+  return (numerator: numerator, denominator: denominator);
+}
+
+/// Inverse of the legacy doctor split for payments without a saved lab cost.
+/// Round the difference once. Rounding the quotient first changes half ties.
+int inferredLabCents(int full, int doctor, num rate) {
+  if (!rate.isFinite) throw ArgumentError.value(rate, 'rate');
+  final pct = _decimalFraction(rate == 0 ? '1' : rate.toString());
+  final numerator = BigInt.from(full) * pct.numerator -
+      BigInt.from(doctor) * BigInt.from(100) * pct.denominator;
+  final result = _roundRatio(
+      pct.numerator.isNegative ? -numerator : numerator, pct.numerator.abs());
+  return result > 0 ? result : 0;
 }
 
 final _decimal = RegExp(r'^[+-]?(?:[0-9]+[.]?[0-9]*|[.][0-9]+)(?:[eE][+-]?[0-9]{1,3})?$');

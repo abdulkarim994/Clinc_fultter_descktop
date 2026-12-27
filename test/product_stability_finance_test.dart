@@ -8,6 +8,7 @@ import 'package:dental_clinic_flutter/features/finance/profits_logic.dart' as pr
 import 'package:dental_clinic_flutter/features/finance/statement_logic.dart' as statement;
 import 'package:dental_clinic_flutter/features/finance/treasury_balance.dart';
 import 'package:dental_clinic_flutter/features/finance/treasury_logic.dart' as treasury;
+import 'package:dental_clinic_flutter/features/print/treatment_tables.dart' show buildTreatmentTables;
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/phase3_patient_fixture.dart';
@@ -149,6 +150,15 @@ void main() {
     expect(shareCents(-100, 40.5), -41);
     expect(wholeFromCents(-150), -2);
     expect(wholeFromCents(149), 1);
+    expect(inferredLabCents(100, 1, 40), 98);
+    expect(inferredLabCents(100, 1, 0), 0);
+    final printed = buildTreatmentTables([
+      {'service': 'A', 'amount': 1.005},
+      {'service': 'A', 'amount': 1.005},
+    ]);
+    expect(toCents(printed.revenue), 202);
+    expect(toCents(printed.doctor), 102);
+    expect(toCents(printed.clinic), 100);
   });
 
   test('posted cash, transfers, expenses and a documented deposit roll forward', () {
@@ -220,6 +230,29 @@ void main() {
       expect(toCents(totals.grand), amount + analysis);
       expect(toCents(totals.analyses), analysis);
     }
+  });
+
+  test('ambiguous historical installments cannot void an unrelated row', () {
+    final fixture = Phase3PatientFixture();
+    addTearDown(fixture.dispose);
+    final repos = fixture.repos;
+    const day = '2025-01-06', id = 'legacy';
+    repos.debts.upsertLocal({
+      'id': id, 'clinic': 'A', 'date': day, 'total': 30,
+      'status': 'partial', 'remaining': 10, 'paidAmount': 20,
+      'installments': [
+        for (final key in ['i1', 'i2']) {'id': key, 'date': day, 'amount': 10},
+      ],
+    });
+    for (final key in ['r1', 'r2']) {
+      repos.records.upsertLocal({
+        'id': key, 'date': day, 'amount': 10, 'clinic': 'A',
+        'debtId': id, 'isDebtPayment': 1,
+      });
+    }
+    expect(actions.cancelDebtInstallment(repos, const {}, id, 'i1'), isFalse);
+    expect(repos.records.getByDebtId(id), hasLength(2));
+    expect(repos.debts.getById(id)!['remaining'], 10);
   });
 
   test('one confirmation posts once, fresh equal payment and void stay atomic', () {

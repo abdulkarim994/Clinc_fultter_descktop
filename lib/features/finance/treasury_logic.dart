@@ -8,7 +8,7 @@
 library;
 
 import '../../core/finance/cash_payment.dart' show isCashPayment;
-import '../../core/money.dart' show fromCents, quantize, shareCents, sumMoney, toCents;
+import '../../core/money.dart' show fromCents, inferredLabCents, quantize, shareCents, sumMoney, toCents;
 import '../../core/locked_services.dart' show isDocumentationOnly;
 import '../../core/utils/js_compat.dart';
 import '../archive/month_stats.dart' show isProsDebtPay, sortByDateNewest;
@@ -468,15 +468,11 @@ treasuryTotals(TreasurySlice s) {
 
 num prosPayLab(JMap r, num doctorPct) {
   if (r.containsKey('_labAmount')) return quantize(r['_labAmount']);
-  final dp = doctorPct;
-  final full = jsNumOr0(jsOr(r['_fullAmount'], r['amount']));
-  final doc = jsNumOr0(r['_docAmount']);
-  if (dp <= 0 || full <= 0 || doc <= 0) {
-    final c = toCents(full - doc * 100 / (dp == 0 ? 1 : dp));
-    return c > 0 ? fromCents(c) : 0;
-  }
-  final c = toCents(full - (doc * 100 / dp));
-  return c > 0 ? fromCents(c) : 0;
+  return fromCents(inferredLabCents(
+    toCents(jsOr(r['_fullAmount'], r['amount'])),
+    toCents(r['_docAmount']),
+    doctorPct,
+  ));
 }
 
 num prosPayDoc(JMap r, num doctorPct) {
