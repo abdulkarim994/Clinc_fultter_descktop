@@ -15,6 +15,7 @@
 /// المالي كله من treasury_logic النقية بلا أي تعديل.
 library;
 
+import '../../finance/financial_changes.dart';
 import '../../finance/treasury_overview.dart';
 import '../../finance/treasury_read.dart';
 
@@ -188,6 +189,7 @@ class _DesktopTreasuryScreenState
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           header,
+          FinancialSourceNote(server: cloud != null),
           Expanded(
             child: Center(
               child: ConstrainedBox(
@@ -235,6 +237,7 @@ class _DesktopTreasuryScreenState
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         header,
+        FinancialSourceNote(server: cloud != null),
         Expanded(
           child: ListView.builder(
             padding: const EdgeInsets.fromLTRB(12, 2, 12, 12),

@@ -73,12 +73,11 @@ DomainRow recomputeDebts(DomainRow row) {
   // متبقٍ صفر ⇒ حالة «مسدَّد» — دين يُشطب بصمت. الترتيب يقدّم القيم الطازجة
   // (camelCase التي يعدّلها منطق الأعمال) ثم العمود كملاذ للصفوف القديمة.
   final totalC = toCents(row['total'] ?? row['totalAmount'] ?? row['total_amount']);
-  var remC = totalC > paidC ? totalC - paidC : 0;
+  final remC = totalC > paidC ? totalC - paidC : 0;
   String status;
-  if (remC <= 1) {
-    remC = 0;
+  if (remC == 0) {
     status = 'paid';
-  } else if (paidC > 1) {
+  } else if (paidC > 0) {
     status = 'partial';
   } else {
     status = 'unpaid';

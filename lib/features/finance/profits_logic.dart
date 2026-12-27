@@ -10,7 +10,7 @@
 library;
 
 import '../../core/finance/cash_payment.dart' show isCashPayment;
-import '../../core/money.dart' show fromCents, shareCents, sumMoney, toCents;
+import '../../core/money.dart' show fromCents, shareCents, sumMoney, toCents, wholeFromCents;
 import '../../core/utils/js_compat.dart';
 import '../archive/month_stats.dart'
     show getMonthPdPays, getMonthPros, getMonthRecs, getMonthRegDebtPays,
@@ -156,7 +156,7 @@ MonthlyReport getMonthlyReport(
       effectiveDoctorPct(r, doctorPct),
     );
   }
-  final docRecords = (docRecordsRawC / 100).round();
+  final docRecords = wholeFromCents(docRecordsRawC);
   final docRecordsC = docRecords * 100;
   final clinicRecordsC = totalRecordsC - docRecordsC;
   final clinicRecords = fromCents(clinicRecordsC);

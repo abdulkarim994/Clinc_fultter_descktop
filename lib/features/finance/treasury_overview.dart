@@ -1,3 +1,4 @@
+import 'financial_changes.dart';
 import '../appointments/appointments_range.dart' show apptRangeFetcherProvider;
 import '../../data/sync/money_coverage.dart' show moneyCoverage;
 import 'package:flutter/material.dart';
@@ -128,6 +129,7 @@ final treasuryMonthProvider = FutureProvider.autoDispose
       final uid = session.uid;
       if (uid == null) throw const _MissingMonth();
       ref.watch(financeRevProvider);
+  ref.watch(unsentMoneyProvider);
       final client = ref.watch(moneyCloseTransportProvider)!;
       if (!ref.watch(onlineProvider)) {
         return session.overview ?? (throw const _MissingMonth());

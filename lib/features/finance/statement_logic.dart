@@ -93,6 +93,7 @@ List<StatementGroup> financialStatement(
   Set<String>? clinics,
   Set<String>? categories,
   String nameQuery = '',
+  bool includeRefunds = false,
 }) {
   bool inRange(Object? d) {
     final s = '${d ?? ''}';
@@ -156,8 +157,10 @@ List<StatementGroup> financialStatement(
     required String service,
     bool debtPay = false,
   }) {
-    // م23 — المبالغُ الموجبة فقط.
-    if (amount <= 0) return;
+    // Keep the historical receipts-only export available. The interactive
+    // reconciliation includes signed refunds and ignores zero-value rows.
+    final cents = toCents(amount);
+    if (cents == 0 || (cents < 0 && !includeRefunds)) return;
     final c = jsTruthy(r['clinic']) ? '${r['clinic']}' : kNoClinic;
     final method = '${r['payment'] ?? ''}';
     if (!clinicOk(c) || !catOk(method, kind, debtPay: debtPay) || !nameOk(r)) {
@@ -168,7 +171,7 @@ List<StatementGroup> financialStatement(
       clinic: c,
       kind: kind,
       service: service,
-      amount: amount,
+      amount: fromCents(cents),
       key: sortKey(r),
     ));
   }

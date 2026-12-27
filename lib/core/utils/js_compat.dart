@@ -27,7 +27,7 @@ double jsNumber(Object? v) {
   if (v is num) return v.toDouble();
   if (v is bool) return v ? 1 : 0;
   if (v is String) {
-    final t = _foldArabicDigits(v.trim());
+    final t = foldArabicDigits(v.trim());
     if (t.isEmpty) return 0; // Number('') === 0
     return double.tryParse(t) ?? double.nan;
   }
@@ -43,7 +43,7 @@ double jsNumber(Object? v) {
 /// خطأ ظاهر. (رُصد بالتشغيل.) الطيّ هنا — نقطةُ الاختناق الوحيدة لكل تحويل
 /// رقمي — يعالج المصدرين، والفاصلةَ العشرية العربية `٫` (U+066B)، ويتجاهل
 /// فاصل الآلاف `٬` (U+066C). والمدخل ASCII لا يتغيّر بتّةً.
-String _foldArabicDigits(String s) {
+String foldArabicDigits(String s) {
   if (s.isEmpty) return s;
   var touched = false;
   final out = StringBuffer();

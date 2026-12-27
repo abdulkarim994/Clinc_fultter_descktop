@@ -130,8 +130,8 @@ num pdDocAmt(JMap r) => r.containsKey('_docAmount')
     ? jsNumOr0(r['_docAmount'])
     : jsNumOr0(r['amount']);
 
-double _sum(Iterable<JMap> arr, String key) =>
-    arr.fold<double>(0, (s, item) => s + jsNumOr0(item[key]));
+int _sumCents(Iterable<JMap> arr, String key) =>
+    arr.fold<int>(0, (sum, item) => sum + toCents(item[key]));
 
 /// م-مرحلة5 — المصنِّفُ الموحّد (كاش = نقد = نقدي، مقصوصة). كان `== 'كاش'`
 /// فيختلف كاشُ الأرشيف عن كاشِ الأرباح الشهرية لنفس الشهر.
@@ -141,14 +141,14 @@ bool _cash(JMap r) => isCashPayment(r['payment']);
 ({num pCash, num pXfer, num pDoc}) prosDocEarnings(
     List<JMap> cp, List<JMap> pdPays) {
   final nonDebt = [...cp.where((p) => !jsTruthy(p['isDebt']))];
-  final rawCash = _sum(nonDebt.where(_cash), 'doctorShare') +
-      pdPays.where(_cash).fold<double>(0, (s, r) => s + pdDocAmt(r));
-  final rawXfer = _sum(nonDebt.where((p) => !_cash(p)), 'doctorShare') +
-      pdPays.where((r) => !_cash(r)).fold<double>(0, (s, r) => s + pdDocAmt(r));
+  final rawCash = _sumCents(nonDebt.where(_cash), 'doctorShare') +
+      pdPays.where(_cash).fold<int>(0, (s, r) => s + toCents(pdDocAmt(r)));
+  final rawXfer = _sumCents(nonDebt.where((p) => !_cash(p)), 'doctorShare') +
+      pdPays.where((r) => !_cash(r)).fold<int>(0, (s, r) => s + toCents(pdDocAmt(r)));
   return (
-    pCash: fromCents(toCents(rawCash)),
-    pXfer: fromCents(toCents(rawXfer)),
-    pDoc: fromCents(toCents(rawCash + rawXfer)),
+    pCash: fromCents(rawCash),
+    pXfer: fromCents(rawXfer),
+    pDoc: fromCents(rawCash + rawXfer),
   );
 }
 
@@ -224,21 +224,21 @@ MonthData monthData(
   final pd = getMonthPdPays(records, debts, m);
   final inMem =
       mr.isNotEmpty || mp.isNotEmpty || pd.isNotEmpty || rdp.isNotEmpty;
-  final rawCash = _sum(mr.where(_cash), 'amount') +
-      _sum(rdp.where(_cash), 'amount');
-  final rawXfer = _sum(mr.where((r) => !_cash(r)), 'amount') +
-      _sum(rdp.where((r) => !_cash(r)), 'amount');
+  final rawCash = _sumCents(mr.where(_cash), 'amount') +
+      _sumCents(rdp.where(_cash), 'amount');
+  final rawXfer = _sumCents(mr.where((r) => !_cash(r)), 'amount') +
+      _sumCents(rdp.where((r) => !_cash(r)), 'amount');
   final prosDoc = prosDocEarnings(mp, pd).pDoc;
   final rawProsTotal =
-      _sum(mp.where((p) => !jsTruthy(p['isDebt'])), 'total') +
-          _sum(pd, 'amount');
+      _sumCents(mp.where((p) => !jsTruthy(p['isDebt'])), 'total') +
+          _sumCents(pd, 'amount');
   return MonthData(
     inMem: inMem,
-    cash: fromCents(toCents(rawCash)),
-    xfer: fromCents(toCents(rawXfer)),
+    cash: fromCents(rawCash),
+    xfer: fromCents(rawXfer),
     prosDoc: prosDoc,
-    prosTotal: fromCents(toCents(rawProsTotal)),
-    total: fromCents(toCents(rawCash + rawXfer + rawProsTotal)),
+    prosTotal: fromCents(rawProsTotal),
+    total: fromCents(rawCash + rawXfer + rawProsTotal),
   );
 }
 

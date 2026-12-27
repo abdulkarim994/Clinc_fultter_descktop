@@ -1,0 +1,29 @@
+name: Finance stability
+on:
+  push:
+    branches: ['fix/clinic-dec22-performance']
+    paths:
+      - 'lib/core/money.dart'
+      - 'lib/features/finance/**'
+      - 'lib/data/sync/merge/recompute.dart'
+      - 'test/product_stability_finance_test.dart'
+      - 'tool/check_stability_phase3.sh'
+      - '.github/workflows/finance-stability.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  finance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.44.8'
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: bash tool/check_stability_phase3.sh

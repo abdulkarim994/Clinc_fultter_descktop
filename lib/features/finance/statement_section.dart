@@ -17,9 +17,10 @@
 ///  الإجمالي (كاش/تحويل/منها تحاليل). الأعمدةُ الستة كما هي.
 library;
 
+import 'financial_changes.dart';
 import 'dart:convert';
 import '../../core/theme/phone_glass_theme.dart';
-import '../../core/money.dart' show toCents, fromCents;
+import '../../core/money.dart' show toCents, fromCents, shareCents;
 import '../../core/widgets/full_text_toast.dart';
 
 
@@ -78,7 +79,8 @@ final _statementGroups=Provider.autoDispose.family<List<StatementGroup>,_Filters
   final src=statementTables(ref.watch(reposProvider),from:q.from,to:q.to,
       scopedDebts:ref.watch(scopedDebtReadsProvider),nameQuery:q.name,clinics:clinics);
   return financialStatement(src.records,src.prosthetics,src.debts,
-      from:q.from,to:q.to,clinics:clinics,categories:categories,nameQuery:q.name);
+      from:q.from,to:q.to,clinics:clinics,categories:categories,nameQuery:q.name,
+      includeRefunds:true);
 });
 
 class StatementSection extends ConsumerStatefulWidget {
@@ -383,7 +385,7 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
         if (_nameQuery.trim().isNotEmpty) 'بحث: ${_nameQuery.trim()}',
       ];
       final breakdown = 'كاش ${n(tot.cash)} • تحويل ${n(tot.xfer)}'
-          '${tot.analyses > 0 ? ' • منها تحاليل ${n(tot.analyses)}' : ''}';
+          '${tot.analyses != 0 ? ' • منها تحاليل ${n(tot.analyses)}' : ''}';
       final bytes = await simpleTablePdf(
         fonts,
         title: 'كشف مالي من $_from إلى $_to',
@@ -464,10 +466,11 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
     final pct = _selectedPercent;
     final percentValue = pct == null
         ? null
-        : fromCents((toCents(selectedTotal) * pct / 100).round());
+        : fromCents(shareCents(toCents(selectedTotal), pct));
 
     return Column(
       children: [
+        if (_ready) const FinancialSourceNote(server: false),
         Padding(
           padding: const EdgeInsets.fromLTRB(14, 4, 14, 0),
           // م109 — رأسٌ بصفٍّ واحد (كان أربعة): بحث + مدى واحد + فلاتر
@@ -649,7 +652,7 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
                   if (groups.isNotEmpty)
                     Text(
                       'كاش ${n(tot.cash)} • تحويل ${n(tot.xfer)}'
-                      '${tot.analyses > 0 ? ' • منها تحاليل ${n(tot.analyses)}' : ''}',
+                      '${tot.analyses != 0 ? ' • منها تحاليل ${n(tot.analyses)}' : ''}',
                       key: const Key('st-breakdown'),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,

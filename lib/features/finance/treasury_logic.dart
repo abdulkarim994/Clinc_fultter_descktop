@@ -105,27 +105,14 @@ num _sumBy(Iterable<JMap> arr, num Function(JMap) f) {
 // الأرباحُ الشهرية تعدّها كاشاً. المجاميعُ (cash + xfer) لا تتغيّر.
 bool _cash(JMap r) => isCashPayment(r['payment']);
 
-num clinicCash(TreasurySlice s, String cli) =>
-    _sum(
-      s.recs.where((r) => r['clinic'] == cli && _cash(r)),
-      'amount',
-    ) +
-    _sum(
-      s.regDebtPays.where((r) => r['clinic'] == cli && _cash(r)),
-      'amount',
-    );
+num clinicCash(TreasurySlice s, String cli) => _sum(
+    s.recs.followedBy(s.regDebtPays).where((r) => r['clinic'] == cli && _cash(r)),
+    'amount');
 
-num clinicXfer(TreasurySlice s, String cli) =>
-    _sum(
-      s.recs.where((r) => r['clinic'] == cli && !_cash(r)),
-      'amount',
-    ) +
-    _sum(
-      s.regDebtPays.where((r) => r['clinic'] == cli && !_cash(r)),
-      'amount',
-    );
+num clinicXfer(TreasurySlice s, String cli) => _sum(
+    s.recs.followedBy(s.regDebtPays).where((r) => r['clinic'] == cli && !_cash(r)),
+    'amount');
 
-/// حصة طبيب التركيبات لعيادة — prosDocEarnings.pDoc.
 num clinicProsDoc(TreasurySlice s, String cli) {
   final cp = [...s.pros.where((p) => p['clinic'] == cli)];
   final pd = [...s.pdPays.where((r) => r['clinic'] == cli)];
@@ -138,7 +125,8 @@ num _pdDocAmt(JMap r) => r.containsKey('_docAmount')
 
 num _prosDocEarnings(List<JMap> cp, List<JMap> pd) {
   final nonDebt = cp.where((p) => !jsTruthy(p['isDebt']));
-  return _sum(nonDebt, 'doctorShare') + _sumBy(pd, _pdDocAmt);
+  return fromCents(toCents(_sum(nonDebt, 'doctorShare')) +
+      toCents(_sumBy(pd, _pdDocAmt)));
 }
 
 /// المدفوع فعلاً للتركيبات (عرض): غير الدين كاملة + دفعات ديونها.
@@ -148,7 +136,7 @@ num prosTotalPaid(List<JMap> cp, List<JMap> pdPays) {
     pdPays,
     (r) => jsNumOr0(jsOr(r['_fullAmount'], r['amount'])),
   );
-  return nonDebtPaid + debtPaid;
+  return fromCents(toCents(nonDebtPaid) + toCents(debtPaid));
 }
 
 num clinicProsTotalPaid(TreasurySlice s, String cli) => prosTotalPaid(
@@ -437,7 +425,7 @@ num clinicDebtRemaining(TreasurySlice s, String cli) =>
   final rows = s.analyses.where((r) => r['clinic'] == cli);
   final cash = _sum(rows.where(_cash), 'amount');
   final transfer = _sum(rows.where((r) => !_cash(r)), 'amount');
-  return (total: cash + transfer, cash: cash, transfer: transfer);
+  return (total: fromCents(toCents(cash) + toCents(transfer)), cash: cash, transfer: transfer);
 }
 
 /// إجمالي تحاليل الشهر كله (كل العيادات): الإجمالي وكاش/تحويل — منفصلٌ
@@ -448,18 +436,15 @@ num clinicDebtRemaining(TreasurySlice s, String cli) =>
     s.analyses.where((r) => !_cash(r)),
     'amount',
   );
-  return (total: cash + transfer, cash: cash, transfer: transfer);
+  return (total: fromCents(toCents(cash) + toCents(transfer)), cash: cash, transfer: transfer);
 }
 
 /// الإجماليات العليا — totalCash/totalXfer/totalProsDoc/grandTotal/totalDebtRem.
 ({num cash, num xfer, num prosDoc, num prosPaid, num grand, num debtRem})
 treasuryTotals(TreasurySlice s) {
-  final cash =
-      _sum(s.recs.where(_cash), 'amount') +
-      _sum(s.regDebtPays.where(_cash), 'amount');
-  final xfer =
-      _sum(s.recs.where((r) => !_cash(r)), 'amount') +
-      _sum(s.regDebtPays.where((r) => !_cash(r)), 'amount');
+  final received = s.recs.followedBy(s.regDebtPays);
+  final cash = _sum(received.where(_cash), 'amount');
+  final xfer = _sum(received.where((r) => !_cash(r)), 'amount');
   final prosDoc = _prosDocEarnings(s.pros, s.pdPays);
   final prosPaid = prosTotalPaid(s.pros, s.pdPays);
   final debtRem = _sum(s.openDebts, 'remaining');
@@ -474,7 +459,7 @@ treasuryTotals(TreasurySlice s) {
     // الطبيب من التركيبات فقط) كانت خليطاً غير متسق: السجلات بكاملها
     // والتركيبات بحصة الطبيب وحدها، فلا يطابق الرقمُ شيئاً حوله
     // (بلاغ فرق 19,191/19,320 — الفرق 129 = كامل التركيبة − حصة طبيبها).
-    grand: cash + xfer + prosPaid,
+    grand: fromCents(toCents(cash) + toCents(xfer) + toCents(prosPaid)),
     debtRem: debtRem,
   );
 }

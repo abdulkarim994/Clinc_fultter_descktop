@@ -2,6 +2,7 @@
 /// marker can stand in for a zero month within the returned period.
 library;
 
+import 'financial_changes.dart';
 import 'dart:async';
 import 'dart:convert';
 import '../../data/db/local_db.dart';
@@ -317,6 +318,7 @@ final profitPeriodProvider = StreamProvider.autoDispose
       final staff = ref.watch(currentStaffProvider);
       ref.watch(accountEpochProvider);
       final rev = ref.watch(financeRevProvider);
+  final localUnsent = ref.watch(unsentMoneyProvider);
       final rate = ref.watch(appConfigProvider.select((cfg) =>
           resolveDoctorPct(cfg)));
       final online = ref.watch(onlineProvider);
@@ -341,7 +343,9 @@ final profitPeriodProvider = StreamProvider.autoDispose
           kMoneySnapshotCalcVersion,
         ]),
       );
-      final monthly = period.length == 7;
+      // A push acknowledgement can arrive without a new local edit.
+  // While uploads are outstanding do not certify a live cache revision.
+  final monthly = period.length == 7;
       final keys = monthly
           ? [period]
           : [
@@ -353,7 +357,12 @@ final profitPeriodProvider = StreamProvider.autoDispose
         for (final e in cached.entries)
           e.key: verifiedMonth(e.value.rows, e.key)!,
       };
-      final complete = cached.length == keys.length;
+      if (localUnsent != false) {
+    for (final m in keys) {
+      _liveRevisions[db]?.remove(store._key(m));
+    }
+  }
+  final complete = cached.length == keys.length;
       final saved = complete
           ? cached.values
                 .map((e) => e.at)
@@ -431,7 +440,7 @@ final profitPeriodProvider = StreamProvider.autoDispose
             store.write(batches, now);
             for (final e in batches.entries) {
               cached[e.key] = (rows: e.value, at: now);
-              if (e.value.first.source == 'live') {
+              if (localUnsent == false && e.value.first.source == 'live') {
                 (_liveRevisions[db] ??= {})[store._key(e.key)] = rev;
               }
             }
@@ -525,10 +534,16 @@ Widget? serverProfitBody(
       );
     }
     if (data.months.values.every((m) => m.acceptsRate(pct))) {
-      if (!data.stale) return render(data.months);
+      if (!data.stale) {
+        return Column(children: [
+          const FinancialSourceNote(server: true),
+          Expanded(child: render(data.months)),
+        ]);
+      }
       final date = data.saved?.toLocal().toString().substring(0, 16);
       return Column(
         children: [
+          const FinancialSourceNote(server: true),
           TextButton.icon(
             onPressed: () => ref.invalidate(provider, asReload: true),
             icon: const Icon(Icons.refresh),

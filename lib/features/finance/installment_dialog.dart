@@ -22,6 +22,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../app/providers.dart';
 import '../../data/rates/rate_snapshot.dart' show resolveDoctorPct;
 import '../../core/utils/js_compat.dart';
+import '../../core/utils/uid.dart' show genId;
 import '../patients/patients_logic.dart' show navIdentityOf;
 import '../print/treatment_tables.dart' show formatNumber;
 import '../staff/staff_gate.dart' show gateStaff, staffAllowed;
@@ -63,6 +64,8 @@ Future<InstallmentOutcome?> showInstallmentDialog(
           double.infinity,
         )
       : 0;
+  final requestId = genId();
+  var submitted = false;
   final ok = await showDialog<bool>(
     context: context,
     builder: (context) => StatefulBuilder(
@@ -283,7 +286,11 @@ Future<InstallmentOutcome?> showInstallmentDialog(
             ),
             FilledButton(
               key: const Key('inst-confirm'),
-              onPressed: () => Navigator.pop(context, true),
+              onPressed: () {
+                if (submitted) return;
+                submitted = true;
+                Navigator.pop(context, true);
+              },
               child: const Text('تأكيد الدفعة'),
             ),
           ],
@@ -305,6 +312,7 @@ Future<InstallmentOutcome?> showInstallmentDialog(
   )) {
     return null;
   }
+  if (!context.mounted) return null;
   try {
     final result = payDebtInstallment(
       ref.read(reposProvider),
@@ -314,6 +322,7 @@ Future<InstallmentOutcome?> showInstallmentDialog(
       date: date,
       payment: payment,
       incomeDate: incomeDay,
+      requestId: requestId,
     );
     return InstallmentOutcome(isFull: result.isFull);
   } on ArgumentError catch (e) {
@@ -702,6 +711,9 @@ Future<void> showDebtPaymentsDialog(
                                     if (done) {
                                       onChanged?.call();
                                       showAppToast(context, 'تم إلغاء الدفعة');
+                                    } else {
+                                      showAppToast(context,
+                                          'تعذر تحديد قيد واحد للدفعة. راجع السجلات قبل الإلغاء.');
                                     }
                                     setDialogState(() {});
                                   } else {

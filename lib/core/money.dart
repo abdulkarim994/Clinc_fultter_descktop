@@ -25,17 +25,58 @@
 ///  كتابة عبر [quantize]، فلا غبار دون القرش يُخزَّن أبداً.
 library;
 
-import 'utils/js_compat.dart' show jsNumOr0;
+import 'utils/js_compat.dart' show foldArabicDigits, jsNumOr0;
 
 /// عدد القروش في وحدة العملة. ثنائيُّ المنزلة العشرية معيارُ العملات هنا.
 const int kMinorPerUnit = 100;
 
-/// دينار عشري ⇒ قروش صحيحة. **نقطة التحويل الوحيدة** — كل شيء يمرّ بها.
-///
-/// يقبل أي مدخل يفهمه [jsNumOr0] (عدد، نصّ، أرقام عربية) ويقرّبه لأقرب
-/// قرش. `round()` لا `floor` كي يطابق تقريب نقاط التقسيم القائمة
-/// (`(x*100).round()/100`) حرفياً — فالسلوك مكافئ لا متغيّر.
-int toCents(Object? currency) => (jsNumOr0(currency) * kMinorPerUnit).round();
+/// Convert a decimal amount to the v3 ledger unit, rounding ties away from zero.
+int toCents(Object? currency) => _scaled(currency, kMinorPerUnit, 1);
+
+// Parse the decimal representation before multiplication. A binary product
+// such as 1.005 * 100 is already below the half-cent boundary.
+int _scaled(Object? value, int factor, int divisor) {
+  if (value == null || factor == 0) return 0;
+  if (value is int && divisor == 1 &&
+      value.abs() <= 9007199254740991 ~/ factor.abs()) {
+    return value * factor;
+  }
+  final raw = value is String ? foldArabicDigits(value.trim()) : value;
+  final n = raw is num ? raw : jsNumOr0(raw);
+  if (!n.isFinite || n == 0) return 0;
+  if (n.abs() <= 9007199254740991 ~/ factor.abs() && n == n.truncate()) {
+    final product = n.toInt() * factor;
+    final magnitude = product.abs() ~/ divisor +
+        (product.abs() % divisor * 2 >= divisor ? 1 : 0);
+    return product < 0 ? -magnitude : magnitude;
+  }
+  final text = raw is String && raw.length <= 64 && _decimal.hasMatch(raw)
+      ? raw
+      : n.toString();
+  final e = text.toLowerCase().indexOf('e');
+  final mantissa = e < 0 ? text : text.substring(0, e);
+  final dot = mantissa.indexOf('.');
+  final power = (e < 0 ? 0 : int.parse(text.substring(e + 1))) -
+      (dot < 0 ? 0 : mantissa.length - dot - 1);
+  var numerator = BigInt.parse(mantissa.replaceFirst('.', ''), radix: 10) *
+      BigInt.from(factor);
+  var denominator = BigInt.from(divisor);
+  if (power > 0) numerator *= BigInt.from(10).pow(power);
+  if (power < 0) denominator *= BigInt.from(10).pow(-power);
+  return _roundRatio(numerator, denominator);
+}
+
+final _decimal = RegExp(r'^[+-]?(?:[0-9]+[.]?[0-9]*|[.][0-9]+)(?:[eE][+-]?[0-9]{1,3})?$');
+
+int _roundRatio(BigInt numerator, BigInt denominator) {
+  final whole = (numerator.abs() + (denominator >> 1)) ~/ denominator;
+  final signed = numerator.isNegative ? -whole : whole;
+  if (!signed.isValidInt) throw RangeError('Amount outside ledger range');
+  return signed.toInt();
+}
+
+int wholeFromCents(int cents) =>
+    _roundRatio(BigInt.from(cents), BigInt.from(kMinorPerUnit));
 
 /// قروش صحيحة ⇒ دينار عشري للعرض والتخزين والإرسال.
 ///
@@ -62,14 +103,7 @@ num sumMoney(Iterable<Map<String, Object?>> rows, String key) {
 }
 
 /// نصيبٌ بنسبةٍ مئوية، محسوبٌ بالقروش الصحيحة ومقرَّبٌ لأقرب قرش.
-///
-/// `baseCents * pct` عددٌ صحيح كبير (‏bigint داخلياً في Dart للأعداد فوق
-/// 2^53؟ لا — لكن المبالغ العيادية أصغر من ذلك بمراحل)، والقسمة على 100
-/// بتقريبٍ نصفيّ صريح. لا كسورَ وسيطة تنجرف.
-int shareCents(int baseCents, num pct) {
-  final scaled = baseCents * pct; // pct قد تكون عشرية (40.5%)
-  return (scaled / 100).round();
-}
+int shareCents(int baseCents, num pct) => _scaled(pct, baseCents, 100);
 
 const Set<String> _threeDecimalCurrencies = {
   'د.ل',
@@ -96,7 +130,7 @@ int minorScaleForCurrency(String? currency) {
 /// تحويل مبلغ إلى وحدات صغرى صحيحة وفق معامل [scale] (افتراضياً 100).
 int toMinor(num amount, {int scale = kMinorPerUnit}) {
   final s = scale <= 0 ? kMinorPerUnit : scale;
-  return (amount * s).round();
+  return _scaled(amount, s, 1);
 }
 
 /// إعادة الوحدات الصغرى الصحيحة إلى مبلغٍ عشريّ وفق [scale].
@@ -122,7 +156,7 @@ num sumMinor(
 /// تنسيق مبلغٍ لحقول التحرير: عدد صحيح إن خلا من الكسر، وإلا كسر مقلَّم حتى 3 خانات.
 String formatEditableAmount(num v) {
   if (!v.isFinite) return '0';
-  final m = (v * 1000).round();
+  final m = toMinor(v, scale: 1000);
   if (m == 0) return '0';
   final neg = m < 0;
   final absM = m.abs();

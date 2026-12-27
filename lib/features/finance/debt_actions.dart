@@ -175,6 +175,7 @@ PayInstallmentResult payDebtInstallment(
   required String date,
   required String payment,
   String incomeDate = '',
+  String? requestId,
 }) {
   // ignore: parameter_assignments — تُضبَط على القرش مرّة واحدة (م85).
   // دفعة صفر/أ — منع تدمير دفعة مسجّلة (عيب اللقطة القديمة):
@@ -192,10 +193,13 @@ PayInstallmentResult payDebtInstallment(
   // وصلت ثالثة في النافذة الضيقة بين القراءة والكتابة.
   final debtId = '${debtRow['id'] ?? ''}';
   final stored = debtId.isEmpty ? null : repos.debts.getById(debtId);
-  final base = Map<String, Object?>.from(stored ?? debtRow);
+  if (stored == null || (requestId != null && requestId.trim().isEmpty)) {
+    throw ArgumentError('تعذر تحديد الدين أو الدفعة. أعد فتح الدين.');
+  }
+  final base = Map<String, Object?>.from(stored);
   // م85 — الدفعة مضبوطة على القرش عند الكتابة.
   amount = quantize(amount);
-  final debt = Map<String, Object?>.from(stored ?? debtRow);
+  final debt = Map<String, Object?>.from(stored);
   final amountC = toCents(amount);
   if (amount.isNaN || amountC <= 0) {
     throw ArgumentError('يرجى إدخال قيمة دفعة صحيحة');
@@ -203,8 +207,29 @@ PayInstallmentResult payDebtInstallment(
   if (date.isEmpty) {
     throw ArgumentError('يرجى اختيار تاريخ الدفعة');
   }
+  // The confirmation ID survives sync as the installment ID. Replay is
+  // checked before the balance limit, including replay of the final payment.
+  if (requestId != null) {
+    for (final item in (stored['installments'] as List? ?? const [])) {
+      if (item is! Map || item['id'] != requestId) continue;
+      final record = item['recordId'];
+      if (jsTruthy(item['_deleted']) || record is! String || record.isEmpty ||
+          toCents(item['amount']) != amountC || item['date'] != date ||
+          item['payment'] != payment ||
+          (item['incomeDate'] ?? date) != (incomeDate.isEmpty ? date : incomeDate)) {
+        throw ArgumentError('تغيّرت الدفعة أو أُلغيت. راجع سجل الدفعات.');
+      }
+      return PayInstallmentResult(
+        isFull: stored['status'] == 'paid', payRecordId: record,
+      );
+    }
+    if (toCents(debtRow['remaining']) != toCents(stored['remaining']) ||
+        debtRow['type'] != stored['type']) {
+      throw ArgumentError('تغيّر رصيد الدين. راجع الدفعات قبل إعادة التأكيد.');
+    }
+  }
   final remC = toCents(debt['remaining']);
-  if (amountC > remC + 1) {
+  if (amountC > remC) {
     throw ArgumentError(
       'الدفعة أكبر من المتبقي (${jsNumOr0(debt['remaining'])})',
     );
@@ -231,12 +256,12 @@ PayInstallmentResult payDebtInstallment(
       : null;
   return repos.db.transaction(() {
     final installments = [...?(debt['installments'] as List?)];
-    final instId = genId();
+    final instId = requestId ?? genId();
     final nowTs = jsNow();
     // متبقٍ متوقَّع لعنوان سجل الدفعة (كامل/جزئي) فقط — أما المبالغ المخزَّنة
     // فتشتقّها recomputeDebts من قائمة الأقساط الكاملة في النهاية.
     final predRemC = remC > amountC ? remC - amountC : 0;
-    final isFull = predRemC <= 1;
+    final isFull = predRemC == 0;
 
     final payRecId = genId();
     final service = '${debt['service'] ?? ''}';
@@ -536,7 +561,7 @@ bool cancelDebtInstallment(
   final matches = activeInstallments(
     debt,
   ).where((el) => '${el['id'] ?? ''}' == instId).toList();
-  if (matches.isEmpty) return false;
+  if (matches.length != 1) return false;
   final inst = matches.first;
   final instAmt = jsNumOr0(inst['amount']);
   final ip = debt['type'] == 'prosthetic';
@@ -552,18 +577,22 @@ bool cancelDebtInstallment(
   ];
   // دفعة صفر/ج — إلغاء الدفعة وحذف سجلها ذرّياً: لا دينَ عُكست دفعته بينما
   // سجل الخزينة باقٍ (أو العكس) عند انهيار بينهما.
+  // Never void an arbitrary same-day payment. With legacy rows accept a
+  // unique match only, and leave both sides intact if details are missing.
+  final rid = '${inst['recordId'] ?? ''}';
+  final linked = repos.records.getByDebtId(debtId).where((r) {
+    if (!jsTruthy(r['isDebtPayment'])) return false;
+    if (rid.isNotEmpty) return '${r['id']}' == rid;
+    return inst['date'] != null &&
+        r['date'] == inst['date'] &&
+        toCents(jsOr(r['_fullAmount'], r['amount'])) == toCents(instAmt) &&
+        (!jsTruthy(inst['payment']) || r['payment'] == inst['payment']);
+  }).toList();
+  if (linked.length != 1 || !jsTruthy(linked.single['id'])) return false;
   repos.db.transaction(() {
-    // سجل الدفعة المرتبط: بمعرّفه إن وُجد وإلا بتاريخه.
-    final rid = '${inst['recordId'] ?? ''}';
-    for (final r in repos.records.getByDebtId(debtId)) {
-      if (jsTruthy(r['isDebtPayment']) &&
-          (rid.isNotEmpty
-              ? '${r['id']}' == rid
-              : '${r['date'] ?? ''}' == '${inst['date'] ?? ''}')) {
-        _stampVoidAndDelete(repos.records, '${r['id']}', reason: 'إلغاء دفعة');
-        break;
-      }
-    }
+    _stampVoidAndDelete(
+      repos.records, '${linked.single['id']}', reason: 'إلغاء دفعة',
+    );
     debt = recomputeDebts(debt);
     final remActive = activeInstallments(debt);
     if (ip &&

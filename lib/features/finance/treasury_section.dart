@@ -15,6 +15,7 @@
 /// كله من treasury_logic النقية بلا أي تعديل.
 library;
 
+import 'financial_changes.dart';
 import 'treasury_overview.dart';
 import 'treasury_read.dart';
 
@@ -110,6 +111,7 @@ class _TreasurySectionState extends ConsumerState<TreasurySection> {
       key: const Key('treasury-main'),
       padding: const EdgeInsets.fromLTRB(14, 10, 14, 90),
       children: [
+        FinancialSourceNote(server: cloud != null),
         // ── الرأس: العنوان + مبدّل التفصيل/الإجمالي ─────────────────────
         Row(children: [
           Icon(Icons.account_balance_rounded,
