@@ -174,7 +174,9 @@ jobs:
           fi
           # لا تُقرأ نتيجةُ أمرٍ من أنبوب (درسُ م77: رمزُ الخروج من tail
           # أخفى 1,034 اختباراً ساقطاً). الأمرُ هنا مباشرٌ بلا أنبوب.
-          flutter test --reporter=expanded $(tr '\n' ' ' < /tmp/shard.txt)
+          # Flutter 3.44.8 crashes while adding debug widget source locations
+          # to this tree. Keep assertions, all tests and exit-code checks.
+          flutter test --no-track-widget-creation --reporter=expanded $(tr '\n' ' ' < /tmp/shard.txt)
 
   build-android:
     name: بناء أندرويد (إثبات ترجمة)

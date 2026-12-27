@@ -208,7 +208,7 @@ void main() {
     final records = rows('records'), pros = rows('prosthetics'), debts = rows('debts');
     final year = profits.yearReport('2025', records: records,
         prosthetics: pros, debts: debts, doctorPct: 50,
-        sourceFrom: '2025-01-01', sourceToExcl: '2026-01-01',
+        sourceFrom: '2025-01', sourceToExcl: '2026-01',
         expensesOf: (month) => month == '2025-01' ? 2.675 : 0);
     expect([year.revenue, year.doctor, year.clinic, year.lab,
         year.expenses, year.analyses].map(toCents).toList(),
