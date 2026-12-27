@@ -20,6 +20,7 @@ class PatientProfileExportFence {
        _name = scope.name,
        _clinic = scope.clinic,
        _identity = scope.identity,
+       _exactRegistry = scope.exactRegistry,
        _revision = scope.revision;
 
   final Repositories repositories;
@@ -27,6 +28,7 @@ class PatientProfileExportFence {
   final Object _databaseIdentity;
   final String _ownerUid, _patientId, _name, _clinic, _identity;
   final Object _revision;
+  final bool _exactRegistry;
 
   /// Fails closed for a changed snapshot or unavailable live authorization.
   bool permits({
@@ -45,6 +47,7 @@ class PatientProfileExportFence {
           scope.name != _name ||
           scope.clinic != _clinic ||
           scope.identity != _identity ||
+          scope.exactRegistry != _exactRegistry ||
           scope.revision != _revision ||
           targetKey != this.targetKey) {
         return false;

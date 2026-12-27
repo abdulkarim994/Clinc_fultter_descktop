@@ -17,6 +17,11 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../app/data_revision.dart' show bumpDataRevision;
 import '../../app/providers.dart';
+import '../../data/cloud/supabase_transport.dart' show SupabaseTransport;
+import 'profile_pages.dart';
+import 'profile_settings_identity.dart';
+import 'profile_history_review.dart';
+import '../staff/staff_session.dart' show currentStaffProvider, staffIsAdmin;
 import '../../widgets/app_skeleton.dart';
 import '../../data/license/clinic_access.dart';
 import '../../core/widgets/shiny_fab.dart' show ShinyFab;
@@ -37,7 +42,7 @@ import '../archive/month_stats.dart' show byDateNewestFirst;
 import '../finance/installment_dialog.dart'
     show showDebtPaymentsDialog, showInstallmentDialog;
 import '../finance/finance_screen.dart' show financeRevProvider;
-import 'clinic_scope.dart' show medicalScopedRead, medicalScopedWrite;
+import 'clinic_scope.dart' show medicalScopedWrite;
 import 'record_row_logic.dart';
 import 'treatment_plan_store.dart';
 import '../print/print_service.dart';
@@ -413,9 +418,12 @@ class ProfileRevCache {
 
   final Map<String,List<JMap>> raw = {};
   String? resolvedIdentity;
+  ProfileSettingsIdentity? settingsIdentity;
   PatientAgg? summary;
   List<TreatmentCardGroup>? treatment;
   int? visitCount;
+  ({int count, int unpaid, int gross, int paid, int remaining, bool dirty})?
+  exactHeader;
   num? analyses;
   final Map<String,List<JMap>> filtered = {};
   final Object key;
@@ -493,6 +501,136 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
   String get clinic => widget.clinic;
 
   /// م172 — متحكم قسم الأشعة: يربط زرَّي «رفع/تصوير» العائمين بمساره.
+  final _profileScroll = ScrollController();
+  ProfilePages? _pages;
+  int? _lastProfileMerge;
+  int _visibleLimit = 20;
+  bool _requestingMore = false;
+
+  void _onProfileScroll() {
+    final visits = _visitPageSession;
+    final remote = _pages?.section('visits');
+    if (!mounted ||
+        activeSection != 'visits' ||
+        !_profileScroll.hasClients ||
+        _profileScroll.position.extentAfter > 420 ||
+        visits == null ||
+        visits.pageError != null ||
+        visits.isLoading ||
+        visits.isLoadingMore ||
+        remote?.failed == true ||
+        remote?.busy == true ||
+        _requestingMore ||
+        !(visits.hasMore || remote?.more == true)) {
+      return;
+    }
+    unawaited(_loadMoreProfileVisits());
+  }
+
+  void _selectSection(String section) {
+    setState(() => activeSection = section);
+    if (section == 'visits' && _visitPageSession == null) {
+      unawaited(_loadMoreProfileVisits());
+    }
+    final pages = _pages;
+    if (pages == null || !const {'debts', 'appts', 'xrays'}.contains(section)) {
+      return;
+    }
+    final status = pages.section(section);
+    if (!status.started && !status.busy) unawaited(pages.next(section));
+  }
+
+  Widget _sectionProgress(ProfilePages pages, String key) {
+    final state = pages.section(key);
+    if (state.busy) {
+      return const AppSkeleton(
+        variant: AppSkeletonVariant.patientCard,
+        itemCount: 2,
+      );
+    }
+    if (!state.more) return const SizedBox.shrink();
+    return Center(
+      child: TextButton.icon(
+        key: Key('pp-cloud-$key'),
+        onPressed: () => unawaited(pages.next(key)),
+        icon: Icon(state.failed ? Icons.refresh : Icons.expand_more),
+        label: Text(state.failed ? 'إعادة تحميل' : 'عرض المزيد'),
+      ),
+    );
+  }
+
+  void _redrawPages() {
+    if (!mounted) return;
+    // A profile merge need not trigger a global projection (e.g. an
+    // embedded route). Invalidate only this route's derived data.
+    if (_pages?.mergedRevision != _lastProfileMerge) {
+      _lastProfileMerge = _pages?.mergedRevision;
+      _revCache = null;
+    }
+    setState(() {});
+  }
+
+  void _dropPages() {
+    _pages
+      ?..removeListener(_redrawPages)
+      ..dispose();
+    _pages = null;
+    _lastProfileMerge = null;
+    _visibleLimit = 20;
+    _requestingMore = false;
+  }
+
+  void _configurePages(Repositories repos, PatientReadScope scope) {
+    _dropPages();
+    if (!scope.exactRegistry) return;
+    final source = ref.read(syncContextProvider);
+    final transport = source.transport;
+    if (transport is! SupabaseTransport) return;
+    final auth = ref.read(authProvider);
+    if (auth is! SignedIn) return;
+    final actor = auth.user.uid;
+    final membership = ref.read(membershipProvider).membership;
+    final tenant = membership?.isMember == true ? membership!.tenantId : actor;
+    if (actor != scope.ownerUid || tenant.isEmpty) return;
+    final engine = ref.read(syncEngineProvider);
+    _pages = ProfilePages(
+      engine: engine,
+      transport: transport,
+      actor: actor,
+      id: scope.patientId,
+      clinic: scope.clinic,
+      owner: scope.ownerUid,
+      tenant: tenant,
+      current: () {
+        if (!mounted ||
+            !identical(source, ref.read(syncContextProvider)) ||
+            !identical(repos, ref.read(reposProvider))) {
+          return false;
+        }
+        final user = ref.read(authProvider);
+        final member = ref.read(membershipProvider);
+        final live = member.membership;
+        if (live?.tenantId != membership?.tenantId ||
+            live?.epoch != membership?.epoch ||
+            live?.permissionEpoch != membership?.permissionEpoch ||
+            (live?.isClinicScoped == true &&
+                (!live!.permissions.patientsRecords ||
+                    !live.clinics.contains(scope.clinic))) ||
+            user is! SignedIn ||
+            user.user.uid != actor ||
+            member.locked ||
+            member.permissionLeaseExpired) {
+          return false;
+        }
+        try {
+          return _samePatientReadTarget(scope, _patientProfileReadScope(repos));
+        } catch (_) {
+          return false;
+        }
+      },
+    )..addListener(_redrawPages);
+  }
+
   final _xrayCtl = XraySectionController();
 
   /// قسم الملف النشط — activeSection (visits|debts|xrays|plan).
@@ -509,7 +647,8 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
   // الشريط المضغوط يعرض خلاصة سطر واحد، واللمس يوسع للبطاقة الكاملة.
   bool summaryOpen = false;
 
-  bool _inClinic(JMap r) => clinic.isEmpty || r['clinic'] == clinic;
+  bool _inClinic(JMap r) =>
+      clinic.isEmpty || (r['clinic'] ?? r['clinic_id']) == clinic;
 
   /// م-عزل (قرار المالك أ/ب) — مريضٌ مخزَّنةٌ عيادتُه عند عيادةٍ أخرى وجهازُ
   /// المستخدم حسابُ عيادة ⇒ **صفُّ المريض للعرض فقط** (تعديل/حذف/دمج/رقم ملف).
@@ -571,11 +710,12 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     final repos = ref.read(reposProvider);
     final exact = widget.patientId.trim();
     final rows = exact.isNotEmpty
-        ? repos.records.getByExactPatientId(exact)
+        ? repos.records.getByPatientId(exact)
         : repos.records.getByPatient(name);
     return [
       for (final row in rows)
-        if (_inClinic(row)) row,
+        if (_inClinic(row) && (exact.isEmpty || row['patient_id'] == exact))
+          row,
     ];
   }
 
@@ -603,7 +743,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     final repos = ref.read(reposProvider);
     final exact = widget.patientId.trim();
     final rows = exact.isNotEmpty
-        ? repos.prosthetics.getByExactPatientId(exact)
+        ? repos.prosthetics.getByPatientId(exact)
         : [
             for (final row in prosByLegacyName(repos.prosthetics, name))
               if ('${row['patient_name'] ?? row['name'] ?? ''}' == name)
@@ -611,7 +751,8 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
           ];
     return [
       for (final row in rows)
-        if (_inClinic(row)) row,
+        if (_inClinic(row) && (exact.isEmpty || row['patient_id'] == exact))
+          row,
     ];
   }
 
@@ -620,11 +761,12 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     final repos = ref.read(reposProvider);
     final exact = widget.patientId.trim();
     final rows = exact.isNotEmpty
-        ? repos.debts.getByExactPatientId(exact)
+        ? repos.debts.getByPatientId(exact)
         : repos.debts.getDebtsByPatient(name);
     return [
       for (final row in rows)
-        if (_inClinic(row)) row,
+        if (_inClinic(row) && (exact.isEmpty || row['patient_id'] == exact))
+          row,
     ];
   }
 
@@ -667,6 +809,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
   /// (اسم|عيادة) منقسمة فعلاً (هاتفان مختلفان فأكثر بين كل صفوفها)؛ وإلا
   /// أُهملت — فتعديلُ بياناتٍ وحَّد الهواتف لا يُخفي صفوفاً من الملف.
   String _identityNow() {
+    if (widget.patientId.trim().isNotEmpty) return '';
     if (widget.identity.isEmpty) return '';
     final cache = _cache();
     if(cache.resolvedIdentity!=null)return cache.resolvedIdentity!;
@@ -731,6 +874,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
   @override
   void initState() {
     super.initState();
+    _profileScroll.addListener(_onProfileScroll);
     _profileSession = _createProfileSession()
       ?..addListener(_onProfileSessionChanged);
     _beginOpening();
@@ -764,7 +908,9 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
         // ولذلك لا يمرّ [entityId] عبر الحاجب، بخلاف [detail]. والحماية
         // تأتي من مكان آخر: الجدول مقيَّد بالمالك في RLS، وسياسته إدراج
         // فقط، فلا يقرؤه غير صاحبه ولا يعيد أحد كتابته.
-        entityId: widget.patientName,
+        entityId: widget.patientId.isEmpty
+            ? widget.patientName
+            : widget.patientId,
         detail: {
           'clinic': widget.clinic,
           'autoPrint': widget.autoPrint,
@@ -801,10 +947,12 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     try {
       scope = _patientProfileReadScope(repos);
     } catch (_) {
+      _dropPages();
       _historyRepositories = null;
       return null;
     }
     _historyRepositories = repos;
+    _configurePages(repos, scope);
     final patientId = scope.patientId;
     final patientName = widget.patientName;
     return PatientProfileSession(
@@ -813,6 +961,23 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
       historyOnly: true,
       fetchHistory: () async {
         final contextAtStart = ref.read(syncContextProvider);
+        if (contextAtStart.transport is SupabaseTransport) {
+          final pages = _pages;
+          if (pages == null || !pages.valid) {
+            return const PatientHistoryOutcome(
+              merged: 0,
+              ok: false,
+              capped: false,
+            );
+          }
+          unawaited(pages.readSummary());
+          await pages.next('visits');
+          return PatientHistoryOutcome(
+            merged: 0,
+            ok: pages.valid && !pages.section('visits').failed,
+            capped: false,
+          );
+        }
         final outcome = await ref.read(patientProfileHistoryFetcherProvider)(
           patientId, patientName,
         );
@@ -939,10 +1104,44 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
       await session.loadInitial();
       return;
     }
+    final pages = _pages;
+    if (pages != null &&
+        pages.section('visits').more &&
+        session.pageError == null) {
+      if (_requestingMore || pages.section('visits').busy) return;
+      if (pages.section('visits').failed) unawaited(pages.readSummary());
+      _requestingMore = true;
+      final before = _visibleLimit;
+      if (pages.section('visits').started) _visibleLimit += 20;
+      try {
+        await pages.next('visits');
+        if (!mounted || !identical(pages, _pages) || !pages.valid) return;
+        if (pages.section('visits').failed) {
+          _visibleLimit = before;
+          if (session.hasMore) {
+            await session.loadMore();
+            _visibleLimit = math.max(before, session.items.length);
+          }
+          return;
+        }
+        _historyLimited = false;
+        final latest = _patientProfileReadScope(repos);
+        if (!_samePatientReadScope(session.scope, latest)) {
+          session.replaceScope(latest);
+          await session.loadInitial(limit: _visibleLimit);
+        } else if (session.hasMore) {
+          await session.loadMore();
+        }
+      } finally {
+        if (identical(pages, _pages)) _requestingMore = false;
+      }
+      return;
+    }
     if (session.pageError != null || session.items.isEmpty) {
       await session.retryPage();
     } else {
       await session.loadMore();
+      _visibleLimit = math.max(_visibleLimit, session.items.length);
     }
   }
 
@@ -978,7 +1177,9 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
           await replacement.loadInitial();
         } else if (!_samePatientReadScope(session.scope, scope)) {
           session.replaceScope(scope);
-          await session.loadInitial();
+          await session.loadInitial(
+            limit: scope.exactRegistry ? _visibleLimit : 20,
+          );
         }
       } catch (_) {
         _invalidateVisitPageSession(session);
@@ -1016,6 +1217,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
       identical(a.databaseIdentity, b.databaseIdentity) &&
       a.ownerUid == b.ownerUid &&
       a.patientId == b.patientId &&
+      a.exactRegistry == b.exactRegistry &&
       a.name == b.name &&
       a.clinic == b.clinic &&
       a.identity == b.identity;
@@ -1031,6 +1233,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     if (!targetChanged) return;
     _printRequestGeneration++;
     activeSection = 'visits';
+    if (_profileScroll.hasClients) _profileScroll.jumpTo(0);
     _profileSession
       ?..removeListener(_onProfileSessionChanged)
       ..dispose();
@@ -1049,6 +1252,8 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
 
   @override
   void dispose() {
+    _profileScroll.dispose();
+    _dropPages();
     _profileSession
       ?..removeListener(_onProfileSessionChanged)
       ..dispose();
@@ -1078,6 +1283,8 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
       clinic: widget.clinic,
       identity: widget.identity,
       revision: repos.patientReads.revision,
+      exactRegistry:
+          widget.patientId.trim().isNotEmpty && widget.clinic.trim().isNotEmpty,
     );
     assertPatientProfileReadScope(repos, scope);
     return scope;
@@ -1090,13 +1297,55 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
   TreatmentPlanStore get _planStore =>
       TreatmentPlanStore(ref.read(reposProvider).settings);
 
-  List<JMap> _stagesFrom(Map<String, Object?> cfg) => [
-    // م97 — مفتاح الهوية (عيادة + هاتف): عزل الخطة عن مشابهي الاسم.
+  ProfileSettingsIdentity get _settingsAddress =>
+      _cache().settingsIdentity ??= ProfileSettingsIdentity.resolve(
+        ref.read(reposProvider),
+        widget.patientId,
+        name,
+        _medPhone(),
+      );
+
+  ProfileSettingsIdentity get _byId =>
+      ProfileSettingsIdentity.byId(widget.patientId);
+
+  Object? _medical(Map<String, Object?> cfg) {
+    final map = cfg['patientMedical'];
+    if (widget.patientId.isNotEmpty) {
+      final exact = _byId.readMedical(map, clinic);
+      if (exact != null) return exact;
+    }
+    return _settingsAddress.readMedical(map, clinic);
+  }
+
+  ProfileSettingsIdentity _planAddress() {
+    if (widget.patientId.isNotEmpty &&
+        _planStore.preview(_byId.name, clinic, exactOnly: true).isNotEmpty) {
+      return _byId;
+    }
+    return _settingsAddress;
+  }
+
+  void _preparePlan(ProfileSettingsIdentity address) {
+    if (!address.exactOnly) {
+      _planStore.read(
+        address.name,
+        clinic,
+        phone: address.phone,
+        legacyConfig: ref.read(appConfigProvider),
+      );
+    }
+  }
+
+  List<JMap> _stagesFrom(
+    Map<String, Object?> cfg,
+    ProfileSettingsIdentity address,
+  ) => [
     for (final st in _planStore.preview(
-      name,
+      address.name,
       clinic,
-      phone: _medPhone(),
+      phone: address.phone,
       legacyConfig: cfg,
+      exactOnly: address.exactOnly,
     ))
       st.toJson(),
   ];
@@ -1898,7 +2147,20 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     // م453 — حجز الدور يكتب في queue_patients لا appointments.
     ref.watch(queueRevProvider);
     final repos = ref.watch(reposProvider);
-    ref.watch(membershipProvider);
+    final membership = ref.watch(membershipProvider);
+    if (membership.locked ||
+        (membership.membership?.isClinicScoped == true &&
+            (!ref.watch(
+                  clinicSectionAllowedProvider(ClinicSection.patientsRecords),
+                ) ||
+                !membership.membership!.clinics.contains(clinic)))) {
+      return const Scaffold(
+        body: SafeArea(child: Center(child: BackButton())),
+      );
+    }
+    final financeAllowed =
+        membership.membership?.isClinicScoped != true ||
+        ref.watch(clinicSectionAllowedProvider(ClinicSection.finance));
     _refreshHistoryOwnership(repos);
     _refreshVisitPageIfStale(repos);
     // ══════════════════════════════════════════════════════════════
@@ -1918,17 +2180,68 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     // On a registered profile the first frame needs just the registry row.
     // Never materialize histories, calculate totals or show placeholder zeros.
     final opening = _initialVisitPending && _profileSession != null;
-    final records = opening ? const <JMap>[] : _records;
-    final pros = opening ? const <JMap>[] : _pros;
-    final debts = opening ? const <JMap>[] : _debts;
+    final exact =
+        widget.patientId.trim().isNotEmpty && clinic.trim().isNotEmpty;
+    PatientReadScope? headerScope;
+    if (exact && _profileSession != null && !opening) {
+      try {
+        headerScope = _patientProfileReadScope(repos);
+      } on StateError {
+        // The route is being retired. Never reuse the previous owner's header.
+      }
+    }
+    final cache = _cache();
+    final localHeader = headerScope != null
+        ? cache.exactHeader ??= repos.patientReads.readExactHeader(headerScope)
+        : null;
+    final compact = exact && (!summaryOpen || headerScope == null);
+    final records = opening || compact ? const <JMap>[] : _records;
+    final pros = opening || compact ? const <JMap>[] : _pros;
+    final debts =
+        opening ||
+            !financeAllowed ||
+            (exact && headerScope == null) ||
+            (compact && activeSection != 'debts')
+        ? const <JMap>[]
+        : _debts;
     // v55 — المسددة تختفي تلقائياً من قسم الدين وعدّاده (تبقى صفوفها
     // في القاعدة تاريخاً صامتاً فلا تختل الإجماليات ولا سجل الدفعات).
     final activeDebts = [
       for (final d in debts)
         if (d['status'] != 'paid') d,
     ];
-    final stages = activeSection == 'plan' || summaryOpen
-        ? _stagesFrom(cfg) : const <JMap>[];
+    final openingTarget = (
+      widget.patientId,
+      clinic,
+      ref.read(accountEpochProvider),
+      repos,
+    );
+    bool canWritePlan(ProfileSettingsIdentity? selected) {
+      if (!mounted ||
+          selected == null ||
+          openingTarget !=
+              (
+                widget.patientId,
+                clinic,
+                ref.read(accountEpochProvider),
+                ref.read(reposProvider),
+              )) {
+        return false;
+      }
+      final current = _planAddress();
+      return current.name == selected.name &&
+          current.phone == selected.phone &&
+          current.exactOnly == selected.exactOnly;
+    }
+
+    final planAddress =
+        (activeSection == 'plan' || summaryOpen) &&
+            (!exact || headerScope != null)
+        ? _planAddress()
+        : null;
+    final stages = planAddress == null
+        ? const <JMap>[]
+        : _stagesFrom(cfg, planAddress);
     final cur = ref.watch(currencyProvider);
     final n = formatNumber;
 
@@ -1966,9 +2279,25 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     final scopedDebts = legacy?.debts ?? debts;
     // م235 — قيمةُ التحاليل تُحسب مرةً واحدةً لكلِّ بناء (لا خاصّةً تُنادى
     // في أربعة مواضعَ، وهو درسُ م234 مباشرةً).
-    final cache = _cache();
-    final anal = opening ? 0 : (cache.analyses ??= _analysesTotal);
-    final agg = opening ? PatientAgg(readName) : cache.summary ??=
+    final cents = localHeader?.dirty == false ? _pages?.totals : null;
+    final partialTotals =
+        _pages != null &&
+        cents == null &&
+        (_pages!.section('visits').more || _pages!.section('debts').more);
+    final anal = opening || compact || cents != null
+        ? 0
+        : (cache.analyses ??= _analysesTotal);
+    final agg = opening
+        ? PatientAgg(readName)
+        : compact
+        ? (PatientAgg(readName)
+            ..grossTotal =
+                ((cents?['gross'] as int?) ?? localHeader?.gross ?? 0) / 100
+            ..total = ((cents?['paid'] as int?) ?? localHeader?.paid ?? 0) / 100
+            ..debtRemaining =
+                ((cents?['remaining'] as int?) ?? localHeader?.remaining ?? 0) /
+                100)
+        : cache.summary ??=
         patientForClinic(
           readName,
           clinic,
@@ -1978,6 +2307,11 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
           identity: idNow,
         ) ??
         PatientAgg(readName);
+    if (summaryOpen && cents != null) {
+      agg.grossTotal = (cents['gross'] as int) / 100;
+      agg.total = (cents['paid'] as int) / 100;
+      agg.debtRemaining = (cents['remaining'] as int) / 100;
+    }
     final cards = !summaryOpen ? const <TreatmentCardGroup>[] :
         cache.treatment ??= treatmentCards(
       patient: agg,
@@ -1992,7 +2326,9 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
 
     // Keep the established full local count for the legacy header, but do not
     // construct a full visit list. Display rows come only from the page session.
-    final visibleVisitCount = opening ? 0 : cache.visitCount ??=
+    final remoteVisits=_pages?.section('visits');
+    final visibleVisitCount = opening ? 0 : localHeader!=null
+        ? math.max(localHeader.count,remoteVisits?.count??0) : cache.visitCount ??=
         records
             .where((r) => !jsTruthy(r['isDebt']) && !jsTruthy(r['isAnalysis']))
             .length +
@@ -2003,7 +2339,9 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     final loadedVisits = activeSection == 'visits'
         ? visitPageSession?.items ?? const <JMap>[]
         : const <JMap>[];
-    final awaitingRemoteVisits = _profileSession?.isHistoryLoading == true &&
+    final awaitingRemoteVisits =
+        (_profileSession?.isHistoryLoading == true ||
+            remoteVisits?.busy == true) &&
         visibleVisitCount == 0 &&
         visitPageSession != null &&
         loadedVisits.isEmpty &&
@@ -2020,13 +2358,12 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     }();
     // المعلومات الطبية تُقرأ بنفس مفتاح العزل المستعمل في محررها؛ لا حساب
     // جديد للعمر ولا كشفٌ لبياناته خارج ما خزّنه المحرر.
-    final medical = opening ? null : medicalScopedRead(
-      cfg['patientMedical'],
-      name,
-      clinic,
-      _medPhone(),
-      rowPhone: _rowPhone(),
-    );
+    final medical =
+        opening ||
+            (exact && headerScope == null) ||
+            !staffAllowed('patients.medical')
+        ? null
+        : _medical(cfg);
     final headerAge = medical is Map ? '${medical['age'] ?? ''}'.trim() : '';
 
     return _profileSystemOverlay(
@@ -2052,6 +2389,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
               child: SafeArea(
                 top: false,
                 child: CustomScrollView(
+                  controller: _profileScroll,
                   // v48 — هوامش جانبية مقلصة (14←9) كي تتسع بطاقة السجل إلى
                   // ~95% من عرض الشاشة (طلب المالك) مع بقاء الأقسام كلها
                   // محاذاةً للحواف نفسها — تناسق عام.
@@ -2466,7 +2804,9 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                           // ── بطاقة الملخص القابلة للطي (م65) — توفير مساحة: الشريط
                           // المضغوط يعرض الخلاصة بسطر واحد، واللمس يوسع للبطاقة الكاملة
                           // بترتيب PatientProfile.vue الحرفي. ──
-                          if (opening || (awaitingRemoteVisits &&
+                          if (!financeAllowed)
+                            const SizedBox.shrink()
+                          else if (opening || (awaitingRemoteVisits &&
                               records.isEmpty && pros.isEmpty && debts.isEmpty))
                             const SizedBox(
                               height: 54,
@@ -2480,6 +2820,12 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                             clipBehavior: Clip.antiAlias,
                             child: Column(
                               children: [
+                                if (partialTotals && financeAllowed)
+                                  const Padding(
+                                    padding: EdgeInsets.only(top: 5),
+                                    child: Text('إجمالي البيانات المتاحة',
+                                      style:TextStyle(fontSize:11)),
+                                  ),
                                 InkWell(
                                   key: const Key('pp-summary-toggle'),
                                   onTap: () => setState(
@@ -2815,11 +3161,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                                                         onTap:
                                                             agg.debtRemaining >
                                                                 0
-                                                            ? () => setState(
-                                                                () =>
-                                                                    activeSection =
-                                                                        'debts',
-                                                              )
+                                                            ? () => _selectSection('debts')
                                                             : null,
                                                       ),
                                                       // خطةُ العلاج في السطر نفسه على
@@ -2969,11 +3311,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                                                         onTap:
                                                             agg.debtRemaining >
                                                                 0
-                                                            ? () => setState(
-                                                                () =>
-                                                                    activeSection =
-                                                                        'debts',
-                                                              )
+                                                            ? () => _selectSection('debts')
                                                             : null,
                                                       ),
                                                     ],
@@ -3073,7 +3411,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                                 'الزيارات',
                                 Icons.description_rounded,
                               ),
-                              _secTab(
+                              if (financeAllowed) _secTab(
                                 'debts',
                                 'الديون${activeDebts.isNotEmpty ? ' (${activeDebts.length})' : ''}',
                                 Icons.add_circle_outline_rounded,
@@ -3104,6 +3442,13 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                           const SizedBox(height: 10),
 
                           // ── الخطة العلاجية ──
+                          if (_pages case final pages?
+                              when const {
+                                'appts',
+                                'debts',
+                                'xrays',
+                              }.contains(activeSection))
+                            _sectionProgress(pages, activeSection),
                           if (activeSection == 'plan')
                             _Section(
                               title: 'خطة العلاج',
@@ -3155,13 +3500,19 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                                         )) {
                                       return;
                                     }
-                                    if (ref.read(initialDataPendingProvider)) return;
-                                    _planStore.read(name, clinic, phone: _medPhone(), legacyConfig: ref.read(appConfigProvider));
+                                    if (ref.read(initialDataPendingProvider)) {
+                                      return;
+                                    }
+                                    if (planAddress == null ||
+                                        !canWritePlan(planAddress)) {
+                                      return;
+                                    }
+                                    _preparePlan(planAddress);
                                     _planStore.add(
-                                      name,
+                                      planAddress.name,
                                       clinic,
                                       desc,
-                                      phone: _medPhone(),
+                                      phone: planAddress.phone,
                                     );
                                     _planChanged();
                                   }
@@ -3231,13 +3582,21 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                                                 )) {
                                                   return;
                                                 }
-                                                if (ref.read(initialDataPendingProvider)) return;
-                                                _planStore.read(name, clinic, phone: _medPhone(), legacyConfig: ref.read(appConfigProvider));
+                                                if (ref.read(
+                                                  initialDataPendingProvider,
+                                                )) {
+                                                  return;
+                                                }
+                                                if (planAddress == null ||
+                                                    !canWritePlan(planAddress)) {
+                                                  return;
+                                                }
+                                                _preparePlan(planAddress);
                                                 _planStore.remove(
-                                                  name,
+                                                  planAddress.name,
                                                   clinic,
                                                   '${stages[i]['id']}',
-                                                  phone: _medPhone(),
+                                                  phone: planAddress.phone,
                                                 );
                                                 _planChanged();
                                               },
@@ -3250,15 +3609,23 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                                               )) {
                                                 return;
                                               }
-                                              if (ref.read(initialDataPendingProvider)) return;
-                                              _planStore.read(name, clinic, phone: _medPhone(), legacyConfig: ref.read(appConfigProvider));
+                                              if (ref.read(
+                                                initialDataPendingProvider,
+                                              )) {
+                                                return;
+                                              }
+                                              if (planAddress == null ||
+                                                  !canWritePlan(planAddress)) {
+                                                return;
+                                              }
+                                              _preparePlan(planAddress);
                                               _planStore.setDone(
-                                                name,
+                                                planAddress.name,
                                                 clinic,
                                                 '${stages[i]['id']}',
                                                 v == true,
                                                 doneDate: getCurrentDate(),
-                                                phone: _medPhone(),
+                                                phone: planAddress.phone,
                                               );
                                               _planChanged();
                                             },
@@ -3272,7 +3639,8 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                           if (activeSection == 'debts') ...[
                             // م43/v55 — بطاقة الدين المطوية (نمط v54) والمسددة مختفية
                             // تلقائياً من القسم.
-                            if (activeDebts.isEmpty)
+                            if (activeDebts.isEmpty &&
+                                _pages?.section('debts').busy != true)
                               Padding(
                                 padding: const EdgeInsets.symmetric(
                                   vertical: 34,
@@ -3315,7 +3683,12 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                         items: loadedVisits,
                         contexts: visitPageSession?.contexts ?? const {},
                         fullCount: visibleVisitCount,
-                        pageError: visitPageSession?.pageError,
+                        pageError:
+                            visitPageSession?.pageError ??
+                            (remoteVisits?.failed == true &&
+                                    !(visitPageSession?.hasMore ?? false)
+                                ? StateError('Visit page unavailable')
+                                : null),
                         contextError: visitPageSession?.contextError,
                         isLoadingContexts: visitPageSession?.isLoadingContexts ?? false,
                         onRetryContexts: visitPageSession?.retryContexts,
@@ -3323,8 +3696,13 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                         isLoading: awaitingRemoteVisits ||
                             (visitPageSession?.isLoading ?? _awaitingVisitPage),
                         localOnly: _historyLimited,
-                        isLoadingMore: visitPageSession?.isLoadingMore ?? false,
-                        hasMore: visitPageSession?.hasMore ?? false,
+                        isLoadingMore:
+                            (visitPageSession?.isLoadingMore ?? false) ||
+                            (remoteVisits?.busy == true &&
+                                loadedVisits.isNotEmpty),
+                        hasMore:
+                            (visitPageSession?.hasMore ?? false) ||
+                            remoteVisits?.more == true,
                         onMore: _loadMoreProfileVisits,
                         accentColor: GlassColors.of(context).gold,
                         titleColor: GlassColors.of(context).brandText,
@@ -3361,6 +3739,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                               // م-عزل الهوية — الهاتف (هوية الفتح إن انقسمت، وإلا
                               // هاتف الصف/السجلات) يعزل معرض السميّ.
                               child: XraySection(
+                                patientId: widget.patientId,
                                 patientName: name,
                                 clinic: widget.clinic,
                                 phone: _medPhone(),
@@ -3956,6 +4335,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
   /// هاتف مفتاح المعلومات الطبية: هوية الفتح ← هاتف الصف ← هاتف السجلات.
   String _medPhone() {
     final idp = _identityPhone();
+    if (widget.patientId.isNotEmpty) return _rowPhone().trim();
     if (idp.isNotEmpty) return idp;
     final r = _rowPhone().trim();
     return r.isNotEmpty ? r : _knownPhone();
@@ -3993,6 +4373,46 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
   }
 
   /// لوحة إجراءات الهيدر — Actions Bottom Sheet حرفياً.
+  bool _canReviewHistory() {
+    if (!mounted || widget.patientId.isEmpty || clinic.isEmpty) return false;
+    final user = ref.read(authProvider);
+    final member = ref.read(membershipProvider);
+    final staff = ref.read(currentStaffProvider);
+    return user is SignedIn &&
+        member.isOwner &&
+        !member.locked &&
+        !member.permissionLeaseExpired &&
+        member.membership?.active == true &&
+        member.membership?.tenantId == user.user.uid &&
+        ref.read(reposProvider).db.getOwnerUid() == user.user.uid &&
+        ref.read(clinicsProvider).contains(clinic) &&
+        (staff == null || staffIsAdmin(staff)) &&
+        staffAllowed('records.edit') &&
+        staffAllowed('patients.phones');
+  }
+
+  Future<void> _reviewHistory() async {
+    if (!_canReviewHistory()) return;
+    final repos = ref.read(reposProvider);
+    final epoch = ref.read(accountEpochProvider);
+    try {
+      final scope = _patientProfileReadScope(repos);
+      final review = ProfileHistoryReview(
+        repos,
+        scope,
+        () =>
+            _canReviewHistory() &&
+            widget.patientId == scope.patientId &&
+            clinic == scope.clinic &&
+            epoch == ref.read(accountEpochProvider) &&
+            identical(repos, ref.read(reposProvider)),
+      );
+      await showHistoryReview(context, review, () => bumpDataRevision(ref));
+    } catch (_) {
+      if (mounted) _snackMsg('تعذّر التحقق من الملف');
+    }
+  }
+
   void _openActionsSheet() {
     // م150 — إغلاق الورقة/الحوار بسياق **الورقة نفسها** لا بسياق الشاشة:
     // على الكمبيوتر الملف داخل ملاّح DetailHost المتداخل والحوار على الملاّح
@@ -4079,6 +4499,14 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
               _openWhatsApp,
               color: const Color(0xFF25D366),
             ),
+            if (_canReviewHistory())
+              action(
+                sheetCtx,
+                const Key('pp-review-history'),
+                Icons.manage_search,
+                'مراجعة السجلات المحلية',
+                _reviewHistory,
+              ),
             action(
               sheetCtx,
               const Key('pp-act-print'),
@@ -4164,7 +4592,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     final repos = ref.read(reposProvider);
     final exact = widget.patientId.trim();
     final rows = exact.isNotEmpty
-        ? repos.appointments.getByExactPatientId(exact)
+        ? repos.appointments.getByPatientId(exact)
         : repos.appointments.getByPatient(name);
     // م453 — الدور حجز أيضاً لكنه محفوظ بكيان مستقل. نطابقه بهوية الملف
     // ونحوّله لشكل الموعد كي يستفيد من فرز/استبعاد المواعيد المنتهية نفسه.
@@ -4172,6 +4600,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     final queueRows = <JMap>[
       for (final q in repos.queue.getByPatient(name).cast<JMap>())
         if (_inClinic(q) &&
+            (exact.isEmpty || q['patient_id'] == exact) &&
             (phone.isEmpty ||
                 '${q['phone'] ?? ''}'.isEmpty ||
                 '${q['phone']}' == phone))
@@ -4185,7 +4614,11 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
           },
     ];
     return patientUpcomingAppointments(
-      [...rows.cast<JMap>(), ...queueRows],
+      [
+        for (final r in rows)
+          if (_inClinic(r) && (exact.isEmpty || r['patient_id'] == exact)) r,
+        ...queueRows,
+      ],
       name,
       phone: phone,
     ).cast<JMap>();
@@ -4654,14 +5087,15 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     // والتركيباتُ بلا قراءةٍ مفهرسةٍ بالاسم، فتأتي من المصدر المذكَّر.
     // م470 — صار لها فهرسُ `data.name`: مساواةٌ خامّةٌ بترتيب الجدول، والمسندُ
     // أدناه (`r['name'] == name`) يحكم كما كان.
-    final all =
-        [
+    final all = widget.patientId.trim().isNotEmpty
+        ? const <JMap>[]
+        : ([
           ...repos.records.getByPatient(name),
           ...rowsByExactBlobName(repos.prosthetics, name),
           ...repos.debts.getDebtsByPatient(name),
         ].where((r) => r['name'] == name && _inClinic(r)).toList()..sort(
           (a, b) => '${b['date'] ?? ''}'.compareTo('${a['date'] ?? ''}'),
-        );
+        ));
     String firstWith(String key) {
       for (final r in all) {
         if (jsTruthy(r[key])) return '${r[key]}';
@@ -4744,7 +5178,15 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
         ],
       ),
     );
-    if (ok != true || !mounted) return;
+    final editedName = nameCtl.text;
+    final editedPhone = phoneCtl.text;
+    final editedSecond = phone2Ctl.text;
+    if (ok != true ||
+        !mounted ||
+        !identical(repos, ref.read(reposProvider)) ||
+        (widget.patientId.isNotEmpty && widget.patientId != sourcePatientId)) {
+      return;
+    }
     final freshSource = patientRenameSource(
       repos,
       name: name,
@@ -4769,9 +5211,9 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
         sourcePhone: originalSourcePhone,
         sourcePhone2: source.phone2,
         origName: name,
-        newName: nameCtl.text,
-        phone: phoneCtl.text.trim(),
-        phone2: phone2Ctl.text.trim(),
+        newName: editedName,
+        phone: editedPhone.trim(),
+        phone2: editedSecond.trim(),
         clinic: clinic, // م35 — الاكتساح محصور بعيادة الملف.
         // م181 — كان الاكتساح بلا حصر هوية: تعديلُ بيانات سميٍّ كان يكتب
         // اسمه وهاتفه فوق **كل** صفوف الاسم في العيادة (صفوف سميّه معه!).
@@ -4792,10 +5234,10 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     // The writer returns the canonical identity (Arabic digits, prefixes,
     // retained original phone and no-phone cases), not digits-only UI guesses.
     final nextIdentity = res.destinationIdentity;
-    if ((nameCtl.text.trim() != name || nextIdentity != widget.identity) &&
+    if ((editedName.trim() != name || nextIdentity != widget.identity) &&
         mounted) {
       // الاسم أو الهوية تغيّرا — أعد فتح الملف بهما.
-      final nn = nameCtl.text.trim();
+      final nn = editedName.trim();
       final target = resolvePatientProfileTarget(
         repos,
         name: nn,
@@ -5191,7 +5633,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
           child: InkWell(
             key: Key('psec-$id'),
             borderRadius: BorderRadius.circular(24),
-            onTap: () => setState(() => activeSection = id),
+            onTap: () => _selectSection(id),
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 9),
               child: Row(
@@ -5951,12 +6393,18 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     if (!gateStaff(context, 'patients.medical')) return;
     final cfg = ref.read(appConfigProvider);
     // م96 — عزل هوياتي كامل: عيادة + هاتف (لا قراءة عارية بالاسم).
-    final saved = medicalScopedRead(
-      cfg['patientMedical'],
+    final saved = _medical(cfg);
+    final address =
+        widget.patientId.isNotEmpty &&
+            _byId.readMedical(cfg['patientMedical'], clinic) != null
+        ? _byId
+        : _settingsAddress;
+    final target = (
+      widget.patientId,
       name,
       clinic,
-      _medPhone(),
-      rowPhone: _rowPhone(),
+      ref.read(accountEpochProvider),
+      ref.read(reposProvider),
     );
     final result = await showMedicalInfoDialog(
       context,
@@ -5964,7 +6412,19 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
       initial: saved is Map ? Map<String, Object?>.from(saved) : const {},
       conditions: medConditionsOf(cfg),
     );
-    if (result == null || !mounted) return;
+    if (result == null ||
+        !mounted ||
+        target !=
+            (
+              widget.patientId,
+              name,
+              clinic,
+              ref.read(accountEpochProvider),
+              ref.read(reposProvider),
+            ) ||
+        !gateStaff(context, 'patients.medical')) {
+      return;
+    }
     final repos = ref.read(reposProvider);
     final cur = Map<String, Object?>.from(ref.read(appConfigProvider));
     // م96 — الكتابة لمفتاح الهوية (اسم|عيادة|هاتف) وحده.
@@ -5972,11 +6432,11 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
       ...cur,
       'patientMedical': medicalScopedWrite(
         cur['patientMedical'],
-        name,
+        address.name,
         clinic,
-        _medPhone(),
+        address.phone,
         result,
-        rowPhone: _rowPhone(),
+        rowPhone: address.phone,
       ),
     });
     ref.read(configRevProvider.notifier).state++;
@@ -5989,7 +6449,27 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
   /// وبلا صندوقِ «الرصيد المتبقي». لا مسارَ حسابٍ ثانياً: نفسُ الصفوف
   /// ونفسُ المجاميع، والفرقُ في العرض وحدَه.
   Future<void> _printPatientSummary({bool hideRemaining = false}) async {
+    if (ref.read(membershipProvider).membership?.isClinicScoped == true &&
+        !ref.read(clinicSectionAllowedProvider(ClinicSection.finance))) {
+      _snackMsg('طباعة التقرير المالي تحتاج صلاحية الحسابات');
+      return;
+    }
     final printGeneration = ++_printRequestGeneration;
+    final pages = _pages;
+    if (pages != null) {
+      final complete = await pages.preparePrint();
+      if (!mounted ||
+          printGeneration != _printRequestGeneration ||
+          !identical(pages, _pages)) {
+        return;
+      }
+      if (!complete) {
+        _snackMsg(
+          'تعذّر التحقق من جميع صفحات الملف للطباعة. تحقق من الاتصال ثم أعد المحاولة.',
+        );
+        return;
+      }
+    }
     final cfg = ref.read(appConfigProvider);
     final cur = ref.read(currencyProvider);
     final repos = ref.read(reposProvider);
@@ -6217,13 +6697,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     pdfLogoBytes = await grayscalePngBytes(pdfLogoBytes);
     if (!_permitsPrint(fence, printGeneration)) return;
     // v50 — المعلومات الطبية المحفوظة تُطبع فوق الجدول (م96: مفتاح الهوية).
-    final med = medicalScopedRead(
-      cfg['patientMedical'],
-      name,
-      clinic,
-      _medPhone(),
-      rowPhone: _rowPhone(),
-    );
+    final med = !staffAllowed('patients.medical') ? null : _medical(cfg);
     final bytes = await patientFilePdf(
       fonts,
       centerName: '${jsOr(cfg['centerName'], 'عيادة الأسنان')}',

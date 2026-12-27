@@ -22,9 +22,26 @@ List<String> galleryXrayKeys({
   required LocalDb db,
   required Map<String, Object?> cfg,
   required String patient,
+  String patientId = '',
   Object? phone,
   String clinic = '',
 }) {
+  if (patientId.trim().isNotEmpty) {
+    final owner = db.getOwnerUid();
+    if (owner == null || owner.isEmpty || clinic.trim().isEmpty) {
+      return const [];
+    }
+    final rows = db.query(
+      "SELECT id,file_key FROM xrays WHERE _deleted=0 AND patient_id=? "
+      "AND clinic_id=? AND owner_uid=? ORDER BY created_at,id",
+      [patientId.trim(), clinic.trim(), owner],
+    );
+    return filterDeletedKeys(
+      db,
+      [for (final row in rows) '${row['file_key'] ?? row['id'] ?? ''}']
+        ..removeWhere((k) => k.isEmpty),
+    );
+  }
   if (xrayRowsSourceEnabled(cfg)) {
     final rows = xrays.galleryRows(
       isClinicXrayIsolationEnabled() ? clinic : '',

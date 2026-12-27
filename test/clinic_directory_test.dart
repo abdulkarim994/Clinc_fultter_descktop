@@ -24,6 +24,39 @@ List<PatientSearchRow> page(int start, [int count = 20]) => List.generate(
 
 void main() {
   test(
+    'disconnect during page 2 preserves page 1 and resumes the same cursor',
+    () async {
+      final blocked = Completer<List<PatientSearchRow>>();
+      final cursors = <String?>[];
+      final directory = ClinicDirectory('A', (clinic, after, cancel) async {
+        cursors.add(after?.id);
+        if (cursors.length == 2) return blocked.future;
+        return page(
+          after == null
+              ? 0
+              : after.id == 'p19'
+              ? 20
+              : 40,
+        );
+      });
+      addTearDown(directory.dispose);
+      await directory.load();
+      final interrupted = directory.load();
+      directory.connectivity(false);
+      expect(directory.hits, hasLength(20));
+      directory.connectivity(true);
+      await Future<void>.delayed(Duration.zero);
+      expect(directory.hits, hasLength(40));
+      blocked.complete(page(90));
+      await interrupted;
+      await directory.load();
+      expect(cursors, [null, 'p19', 'p19', 'p39']);
+      expect(directory.hits.map((e) => e.id).toSet(), hasLength(60));
+      expect(directory.hits.last.id, 'p59');
+    },
+  );
+
+  test(
     'directory sends clinic + full cursor and rejects another clinic',
     () async {
       var other = false;

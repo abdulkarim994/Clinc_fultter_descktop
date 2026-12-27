@@ -678,6 +678,7 @@ class MembershipController extends Notifier<MembershipState> {
     _lastAttemptAt = now;
     final epoch = currentAccountEpoch;
     final db = ref.read(localDbProvider);
+    final actorUid = db.getOwnerUid();
     Membership m;
     try {
       m = await t.renewMembership().timeout(const Duration(seconds: 10));
@@ -693,6 +694,7 @@ class MembershipController extends Notifier<MembershipState> {
     }
     // خروجٌ/تبديلُ حسابٍ أثناء الانتظار: لا نكتب فوق حسابٍ جديد.
     if (!ref.mounted || generation != _generation || epoch != currentAccountEpoch) return false;
+    if (db.getOwnerUid() != actorUid) return false;
     if (!m.active) {
       markRevoked();
       return false;
@@ -741,7 +743,12 @@ class MembershipController extends Notifier<MembershipState> {
     _permissionGrantedAt = ref.read(membershipMonotonicClockProvider)();
     final nowMs = now.millisecondsSinceEpoch;
     try {
-      setMetaValue(db, kMembershipCacheKey, jsonEncode(m.toJson()));
+      // SQLite belongs to the authenticated actor, even when sync_rows
+      // belongs to the clinic owner's tenant. Bind only a verified renewal.
+      setMetaValue(db, kMembershipCacheKey, jsonEncode({
+        ...m.toJson(),
+        if (actorUid != null && actorUid.isNotEmpty) 'local_actor_uid': actorUid,
+      }));
       setMetaValue(db, kMembershipRenewedKey, '$nowMs');
       setMetaValue(db, kMembershipRevokedKey, '');
     } catch (_) {

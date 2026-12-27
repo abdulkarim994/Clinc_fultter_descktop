@@ -547,7 +547,7 @@ class XrayThumbRestorer {
           (isFallbackSource || thumb.length > 128 * 1024)) {
         // الخادم أعاد النسخة الكاملة تراجعاً — نحفظ الأصل في الخزنة ونولّد
         // مصغّرة ≤240px في عزلة (ممنوع حفظ 5MB في .thumb.jpg أو _thumbCache).
-        store.writeFileBytes(key, thumb);
+        store.cacheDownload(key, thumb);
         thumb = await generateXrayThumbAsync(thumb);
       }
       if (thumb == null || thumb.isEmpty) {
@@ -556,7 +556,7 @@ class XrayThumbRestorer {
           throw Exception('empty');
         }
         // النسخة الكاملة تُحفظ للملف المحلي وتُولَّد منها مصغرة ≤240px في عزلة.
-        store.writeFileBytes(key, full);
+        store.cacheDownload(key, full);
         thumb = await generateXrayThumbAsync(full);
       }
       store.writeThumbBytes(key, thumb);

@@ -250,14 +250,29 @@ void main() {
 
     expect(find.text('السجلات (100)'), findsOneWidget);
     expect(find.text('المحمّل: 20'), findsOneWidget);
-    // The existing list has no paging sentinel; bounded display must offer an
-    // explicit request for the next page.
-    await tester.scrollUntilVisible(
-      find.byKey(const Key('pp-visit-more')),
-      500,
-      scrollable: find.byType(Scrollable).first,
-    );
-    expect(find.byKey(const Key('pp-visit-more')), findsOneWidget);
+    // Real profile routes prefetch near the end. The explicit action remains
+    // available for keyboard users and is covered by the page harness.
+    for (final count in [40, 60]) {
+      for (var step = 0; step < 15; step++) {
+        if (tester
+                .widget<PatientVisitsList>(find.byType(PatientVisitsList))
+                .items
+                .length >=
+            count) {
+          break;
+        }
+        await tester.drag(
+          find.byType(CustomScrollView).first,
+          const Offset(0, -400),
+        );
+        await tester.pumpAndSettle();
+      }
+      final list = tester.widget<PatientVisitsList>(
+        find.byType(PatientVisitsList),
+      );
+      expect(list.items, hasLength(count));
+      expect(list.items.map((v) => v['id']).toSet(), hasLength(count));
+    }
   });
 
   testWidgets(

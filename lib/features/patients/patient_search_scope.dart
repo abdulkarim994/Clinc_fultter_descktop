@@ -156,10 +156,11 @@ PatientSearchScopeSnapshot readPatientSearchScope(
   Set<String>? allowed;
   DateTime? expiry;
 
+  Object? cached;
   void applyMembership(Membership value, DateTime? renewed) {
     if (owner == null ||
         !value.active ||
-        (value.isMember && value.tenantId != owner) ||
+        !value.permitsPatientActor(owner,cached) ||
         membershipLeaseExpired(
           membership: value,
           lastRenewed: renewed,
@@ -185,8 +186,9 @@ PatientSearchScopeSnapshot readPatientSearchScope(
 
   if (raw != null && raw != '') {
     try {
+      cached = jsonDecode(raw as String);
       applyMembership(
-        Membership.parse(jsonDecode(raw as String)),
+        Membership.parse(cached),
         cachedRenewed,
       );
     } catch (_) {

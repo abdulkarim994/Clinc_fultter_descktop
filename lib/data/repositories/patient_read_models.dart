@@ -10,10 +10,12 @@ class PatientReadScope {
     required this.clinic,
     required this.identity,
     required this.revision,
+    this.exactRegistry = false,
   });
   final Object databaseIdentity;
   final String ownerUid, patientId, name, clinic, identity;
   final Object revision;
+  final bool exactRegistry;
 }
 
 class PatientReadTotals {

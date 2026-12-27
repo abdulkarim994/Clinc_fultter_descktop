@@ -374,7 +374,8 @@ class PatientProfileSession extends ChangeNotifier {
     }
     final raw = values['membership.cache'] as String?;
     if (raw == null || raw.isEmpty) return raw; // Existing local/owner mode.
-    final membership = Membership.parse(jsonDecode(raw));
+    final cached = jsonDecode(raw);
+    final membership = Membership.parse(cached);
     final renewed = int.tryParse(
       '${values['membership.last_renewed_ms'] ?? ''}',
     );
@@ -386,7 +387,7 @@ class PatientProfileSession extends ChangeNotifier {
               : DateTime.fromMillisecondsSinceEpoch(renewed),
           now: DateTime.now(),
         ) ||
-        (membership.isMember && membership.tenantId != scope.ownerUid) ||
+        !membership.permitsPatientActor(scope.ownerUid,cached) ||
         (membership.isClinicScoped &&
             scope.clinic.isNotEmpty &&
             !membership.clinics.contains(scope.clinic.trim()))) {
@@ -438,6 +439,7 @@ class PatientProfileSession extends ChangeNotifier {
       identical(a.databaseIdentity, b.databaseIdentity) &&
       a.ownerUid == b.ownerUid &&
       a.patientId == b.patientId &&
+      a.exactRegistry == b.exactRegistry &&
       a.name == b.name &&
       a.clinic == b.clinic &&
       a.identity == b.identity;
@@ -453,6 +455,7 @@ class PatientProfileSession extends ChangeNotifier {
     databaseIdentity: source.databaseIdentity,
     ownerUid: source.ownerUid,
     patientId: source.patientId,
+    exactRegistry: source.exactRegistry,
     name: source.name,
     clinic: source.clinic,
     identity: identity ?? source.identity,

@@ -8,6 +8,8 @@ const retainedPreviousMonths = 1;
 
 // Local metadata only. The owner is checked again before any cache removal.
 const _edit = 'patient.edit.v1:';
+const _ownerEdit = 'patient.edit.v2:';
+String _editPrefix(String owner) => '$_ownerEdit${Uri.encodeComponent(owner)}:';
 const _read = 'patient.read.v1:';
 const _tables = {'records', 'prosthetics'};
 
@@ -25,24 +27,27 @@ void retainPatientEdit(LocalDb db, String entity, Map row, {DateTime? now}) {
   if (id == null || id.isEmpty) return;
   db.execute(
     'INSERT OR REPLACE INTO sync_meta(key,value,user_id) VALUES(?,?,?)',
-    ['$_edit$id', _month(now ?? DateTime.now()), owner],
+    ['${_editPrefix(owner)}$id', _month(now ?? DateTime.now()), owner],
   );
 }
 
 Set<String> editedPatients(LocalDb db, String windowStart) {
   final owner = db.getOwnerUid();
   if (owner == null) return const {};
-  db.execute(
-    'DELETE FROM sync_meta WHERE key GLOB ? AND value < ? AND user_id=?',
-    ['$_edit*', windowStart, owner],
-  );
-  return {
+  final active = <String>{};
+  for (final prefix in [_edit, _editPrefix(owner)]) {
+    db.execute(
+      'DELETE FROM sync_meta WHERE key GLOB ? AND value < ? AND user_id=?',
+      ['$prefix*', windowStart, owner],
+    );
     for (final row in db.query(
       'SELECT key FROM sync_meta WHERE key GLOB ? AND user_id=?',
-      ['$_edit*', owner],
-    ))
-      (row['key'] as String).substring(_edit.length),
-  };
+      ['$prefix*', owner],
+    )) {
+      active.add((row['key'] as String).substring(prefix.length));
+    }
+  }
+  return active;
 }
 
 /// Tag only copies that were absent before a bounded history read. A later
@@ -111,7 +116,7 @@ Set<String> expiredCopies(
     for (final r in db.query(
       '''
       SELECT r.id FROM $table r JOIN sync_meta m ON m.key=? || r.id
-      WHERE r.owner_uid=? AND m.user_id=? AND r.server_seq>0
+      WHERE r.owner_uid=? AND m.user_id=? AND r.server_seq>0 AND r._dirty=0 AND r._deleted=0
         AND CAST(r.server_seq AS TEXT)=m.value AND m.updated_at<?
         AND r.date>=? AND r.date<?
     ''',

@@ -1,0 +1,396 @@
+import 'dart:convert';
+
+import 'package:flutter/material.dart';
+import '../../core/search/normalize.dart';
+import '../../data/repositories/legacy_history_search_repository.dart';
+import '../../data/repositories/repositories.dart';
+import 'patient_profile_reads.dart';
+
+typedef ReviewEntry = ({String key, String entity, String id, bool undone});
+
+/// Owner-only, explicit correction of one local history row. A name match
+/// creates a candidate, never a patient association.
+class ProfileHistoryReview {
+  ProfileHistoryReview(this.repos, this.scope, this.authorized)
+    : legacy = LegacyHistorySearchRepository(repos);
+  final Repositories repos;
+  final PatientReadScope scope;
+  final bool Function() authorized;
+  final LegacyHistorySearchRepository legacy;
+  String get _prefix =>
+      'profile.link.v1:${Uri.encodeComponent(scope.ownerUid)}:${Uri.encodeComponent(scope.clinic)}:${Uri.encodeComponent(scope.patientId)}:';
+
+  Map<String, Object?> _check() {
+    if (!authorized() ||
+        !scope.exactRegistry ||
+        scope.clinic.trim().isEmpty ||
+        repos.db.getOwnerUid() != scope.ownerUid) {
+      throw StateError('Review unavailable');
+    }
+    final current = PatientReadScope(
+      databaseIdentity: scope.databaseIdentity,
+      ownerUid: scope.ownerUid,
+      patientId: scope.patientId,
+      name: scope.name,
+      clinic: scope.clinic,
+      identity: scope.identity,
+      revision: repos.patientReads.revision,
+      exactRegistry: true,
+    );
+    assertPatientProfileReadScope(repos, current);
+    final target = repos.patients.getById(scope.patientId)!;
+    if (target['owner_uid'] != scope.ownerUid ||
+        target['id'] != scope.patientId ||
+        normalizeSearchName('${target['name']}') !=
+            normalizeSearchName(scope.name)) {
+      throw StateError('Patient changed');
+    }
+    return target;
+  }
+
+  LegacyHistoryPage candidates({LegacyHistoryCursor? after}) {
+    _check();
+    return legacy.searchPage(
+      scope.name,
+      clinic: scope.clinic,
+      allowedClinics: {scope.clinic},
+      exactName: true,
+      after: after,
+    );
+  }
+
+  // The journal contains IDs and concurrency tokens only, never notes.
+  List<ReviewEntry> journal({String? before}) {
+    _check();
+    final rows = repos.db.query(
+      "SELECT key,value FROM sync_meta WHERE user_id=? AND key GLOB ? "
+      "${before == null ? '' : 'AND key<?'} ORDER BY key DESC LIMIT 20",
+      [scope.ownerUid, '$_prefix*', ?before],
+    );
+    return [
+      for (final row in rows)
+        _entry(row['key'] as String, jsonDecode(row['value'] as String)),
+    ];
+  }
+
+  ReviewEntry _entry(String key, Map data) => (
+    key: key,
+    entity: data['table'] as String,
+    id: data['id'] as String,
+    undone: data['undo'] != null,
+  );
+
+  BaseRepository _repo(String entity) => switch (entity) {
+    'records' => repos.records,
+    'prosthetics' => repos.prosthetics,
+    _ => throw StateError('Unsupported history source'),
+  };
+
+  Map<String, Object?> _row(String entity, String id) {
+    final row = _repo(entity).getById(id);
+    if (row == null ||
+        row['id'] != id ||
+        row['owner_uid'] != scope.ownerUid ||
+        (row['clinic'] ?? row['clinic_id']) != scope.clinic ||
+        normalizeSearchName('${row['name'] ?? row['patient_name']}') !=
+            normalizeSearchName(scope.name)) {
+      throw StateError('History row changed');
+    }
+    return row;
+  }
+
+  void link(LegacyHistoryCard card) => repos.db.transaction(() {
+    final target = _check();
+    if (legacy.readSelected(
+              card,
+              allowedClinics: {scope.clinic},
+              clinic: scope.clinic,
+            ) ==
+            null ||
+        card.name != scope.name ||
+        card.clinic != scope.clinic) {
+      throw StateError('Refresh candidates');
+    }
+    final row = _row(card.table, card.storageId);
+    Set<String> phones(Map r) => {
+      for (final key in ['phone', 'phone2'])
+        if (normalizeSearchPhone(r[key]).isNotEmpty)
+          normalizeSearchPhone(r[key]),
+    };
+    final sourcePhones = phones(row), targetPhones = phones(target);
+    final code = '${row['file_code'] ?? row['fileCode'] ?? ''}'.trim();
+    final previous = row['patient_id'];
+    if ((sourcePhones.isNotEmpty &&
+            targetPhones.isNotEmpty &&
+            sourcePhones.intersection(targetPhones).isEmpty) ||
+        (code.isNotEmpty && code != target['file_code']) ||
+        (previous != null &&
+            previous != '' &&
+            previous != card.name &&
+            previous != 'n:${normalizeSearchName(card.name)}') ||
+        [
+          'isDebt',
+          'isDebtPayment',
+          'isAnalysis',
+          'debtId',
+          'analysisOf',
+          'prostheticId',
+        ].any((k) => !const {null, '', 0, false}.contains(row[k])) ||
+        repos.db
+            .query(
+              """SELECT 1 FROM debts WHERE _deleted=0 AND owner_uid=? AND json_valid(data)
+          AND (json_extract(data,'\$.recordId')=? OR json_extract(data,'\$.prostheticId')=?) LIMIT 1""",
+              [scope.ownerUid, card.storageId, card.storageId],
+            )
+            .isNotEmpty) {
+      throw StateError('Conflicting identity or dependent history');
+    }
+    _repo(
+      card.table,
+    ).updateLocal(card.storageId, {'patient_id': scope.patientId});
+    final saved = _row(card.table, card.storageId);
+    if (saved['patient_id'] != scope.patientId || saved['_hlc'] == null) {
+      throw StateError('Link failed');
+    }
+    final stamp = DateTime.now().microsecondsSinceEpoch;
+    repos.db.execute('INSERT INTO sync_meta(key,value,user_id) VALUES(?,?,?)', [
+      '$_prefix$stamp:${saved['_hlc']}',
+      jsonEncode({
+        'table': card.table,
+        'id': card.storageId,
+        'prior': previous,
+        'hlc': saved['_hlc'],
+      }),
+      scope.ownerUid,
+    ]);
+  });
+
+  void undo(String key) => repos.db.transaction(() {
+    _check();
+    if (!key.startsWith(_prefix)) throw StateError('Wrong review scope');
+    final data =
+        jsonDecode(
+              repos.db.query(
+                    'SELECT value FROM sync_meta WHERE key=? AND user_id=?',
+                    [key, scope.ownerUid],
+                  ).single['value']
+                  as String,
+            )
+            as Map;
+    final entry = _entry(key, data);
+    final row = _row(entry.entity, entry.id);
+    if (entry.undone ||
+        row['patient_id'] != scope.patientId ||
+        row['_hlc'] != data['hlc'] ||
+        (data['prior'] != null &&
+            repos.patients.getById(data['prior'] as String) != null)) {
+      throw StateError('A later edit prevents undo');
+    }
+    _repo(entry.entity).upsertLocal(
+      {...row, 'patient_id': data['prior']},
+      base: row,
+      inferPatientId: false,
+    );
+    data['undo'] = _row(entry.entity, entry.id)['_hlc'];
+    repos.db.execute('UPDATE sync_meta SET value=? WHERE key=? AND user_id=?', [
+      jsonEncode(data),
+      key,
+      scope.ownerUid,
+    ]);
+  });
+}
+
+Future<void> showHistoryReview(
+  BuildContext context,
+  ProfileHistoryReview review,
+  VoidCallback changed,
+) async {
+  final cursors = <LegacyHistoryCursor?>[null];
+  final journalPages = <String?>[null];
+  String? error;
+  var history = false;
+  await showDialog<void>(
+    context: context,
+    builder: (ctx) => StatefulBuilder(
+      builder: (ctx, refresh) {
+        late final LegacyHistoryPage candidates;
+        late final List<ReviewEntry> entries;
+        late final Map<String, Object?> target;
+        late final int confirmed;
+        try {
+          target = review._check();
+          candidates = history
+              ? const LegacyHistoryPage([])
+              : review.candidates(after: cursors.last);
+          entries = history
+              ? review.journal(before: journalPages.last)
+              : const [];
+          confirmed =
+              review.repos.db
+                      .query(
+                        """SELECT sum(n) AS n FROM (
+        SELECT count(*) n FROM records WHERE _deleted=0 AND owner_uid=? AND patient_id=?
+          AND coalesce(nullif(clinic,''),clinic_id)=?
+        UNION ALL SELECT count(*) FROM prosthetics WHERE _deleted=0 AND owner_uid=? AND patient_id=?
+          AND coalesce(json_extract(data,'\$.clinic'),clinic_id)=?)""",
+                        [
+                          for (int i = 0; i < 2; i++) ...[
+                            review.scope.ownerUid,
+                            review.scope.patientId,
+                            review.scope.clinic,
+                          ],
+                        ],
+                      )
+                      .single['n']
+                  as int;
+        } catch (_) {
+          return AlertDialog(
+            title: const Text('تعذّر التحقق من صلاحية الملف'),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('إغلاق'),
+              ),
+            ],
+          );
+        }
+        final description =
+            '${review.scope.name} · ${review.scope.clinic} · ملف ${target['file_code'] ?? '—'}';
+        Future<void> run(String label, VoidCallback action) async {
+          final ok = await showDialog<bool>(
+            context: ctx,
+            builder: (d) => AlertDialog(
+              title: Text(label),
+              content: Text(
+                '$description\nتأكد من هوية صاحب السجل من مصدر مستقل قبل التأكيد.',
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(d),
+                  child: const Text('إلغاء'),
+                ),
+                FilledButton(
+                  onPressed: () => Navigator.pop(d, true),
+                  child: const Text('تأكيد'),
+                ),
+              ],
+            ),
+          );
+          if (!ctx.mounted || ok != true) return;
+          try {
+            action();
+            changed();
+            error = null;
+            journalPages.length = 1;
+            cursors.length = 1;
+            history = true;
+          } catch (_) {
+            error =
+                'تعذّر التغيير. راجع الهاتف والروابط المالية وأي تعديل أحدث.';
+          }
+          if (ctx.mounted) refresh(() {});
+        }
+
+        return AlertDialog(
+          title: const Text('مراجعة السجلات المحلية'),
+          content: SizedBox(
+            width: 480,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(description),
+                  Text('مرتبطة بمعرّف الملف · $confirmed'),
+                  TextButton(
+                    onPressed: () => refresh(() {
+                      history = !history;
+                      error = null;
+                    }),
+                    child: Text(
+                      history
+                          ? 'عرض السجلات غير المرتبطة'
+                          : 'سجل الربط والتراجع',
+                    ),
+                  ),
+                  if (error != null)
+                    Text(
+                      error!,
+                      style: TextStyle(color: Theme.of(ctx).colorScheme.error),
+                    ),
+                  if (!history && candidates.cards.isEmpty)
+                    const Text(
+                      'لا توجد سجلات محلية بالاسم نفسه تحتاج للمراجعة',
+                    ),
+                  if (history && entries.isEmpty)
+                    const Text('لا توجد عمليات ربط على هذا الجهاز'),
+                  for (final c in candidates.cards)
+                    ListTile(
+                      title: Text('${c.service} · ${c.date}'),
+                      subtitle: Text(
+                        c.phone.isEmpty ? 'لا يوجد هاتف' : c.phone,
+                      ),
+                      trailing: TextButton(
+                        onPressed: () => run(
+                          'ربط ${c.service} بتاريخ ${c.date}؟',
+                          () => review.link(c),
+                        ),
+                        child: const Text('ربط'),
+                      ),
+                    ),
+                  for (final e in entries)
+                    ListTile(
+                      title: Text(e.entity == 'records' ? 'زيارة' : 'تركيبة'),
+                      subtitle: Text(e.id),
+                      trailing: e.undone
+                          ? const Text('تم التراجع')
+                          : TextButton(
+                              onPressed: () => run(
+                                'التراجع عن الربط؟',
+                                () => review.undo(e.key),
+                              ),
+                              child: const Text('تراجع'),
+                            ),
+                    ),
+                  Wrap(
+                    children: [
+                      if (history
+                          ? journalPages.length > 1
+                          : cursors.length > 1)
+                        TextButton(
+                          onPressed: () => refresh(() {
+                            if (history) {
+                              journalPages.removeLast();
+                            } else {
+                              cursors.removeLast();
+                            }
+                          }),
+                          child: const Text('السابق'),
+                        ),
+                      if (history ? entries.length == 20 : candidates.hasMore)
+                        TextButton(
+                          onPressed: () => refresh(() {
+                            if (history) {
+                              journalPages.add(entries.last.key);
+                            } else {
+                              cursors.add(candidates.cards.last.cursor);
+                            }
+                          }),
+                          child: const Text('التالي'),
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('إغلاق'),
+            ),
+          ],
+        );
+      },
+    ),
+  );
+}

@@ -405,7 +405,7 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
       if (b == null && remote != null && online) {
         try {
           b = await remote.fetchBytes(it.key, thumb: false);
-          if (b != null && b.isNotEmpty) store.writeFileBytes(it.key, b);
+          if (b != null && b.isNotEmpty) store.cacheDownload(it.key, b);
         } catch (_) {
           b = null;
         }
@@ -531,7 +531,7 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
                       ? await remote.downloadFull(k)
                       : await remote.fetchBytes(k, thumb: false);
                   if (full == null || full.isEmpty) return null;
-                  store.writeFileBytes(k, full);
+                  store.cacheDownload(k, full);
                   return full;
                 },
           nameOf: (k) => itemOf(k)?.displayName ?? 'أشعة',

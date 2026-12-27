@@ -396,7 +396,36 @@ class XrayStore {
   Directory get _imagesDir => Directory(p.join(baseDir, 'xray_images'));
 
   /// يُغلق مقبض الخزنة. يستدعيه مزوّد Riverpod عند التخلّص.
-  void close() => _vault.close();
+  void close() {
+    _closed = true;
+    _downloads.clear();
+    _downloadBytes = 0;
+    _thumbCache.clear();
+    _vault.close();
+  }
+
+  // Full images restored for the viewer never enter the durable upload vault.
+  // Eviction is restricted to remote bytes in this account's store.
+  static const downloadBudget = 32 * 1024 * 1024;
+  final _downloads = <String, Uint8List>{};
+  int _downloadBytes = 0;
+  bool _closed = false;
+  int get downloadedBytes => _downloadBytes;
+  Uint8List? _takeDownload(String key) {
+    final bytes = _downloads.remove(key);
+    _downloadBytes -= bytes?.length ?? 0;
+    return bytes;
+  }
+
+  void cacheDownload(String key, Uint8List bytes) {
+    if (_closed || bytes.isEmpty || bytes.length > downloadBudget) return;
+    _takeDownload(key);
+    while (_downloadBytes + bytes.length > downloadBudget) {
+      _takeDownload(_downloads.keys.first);
+    }
+    _downloads[key] = bytes;
+    _downloadBytes += bytes.length;
+  }
 
   /// ينقل صور ما قبل التشفير إلى الخزنة مرّة واحدة (عمليةٌ عديمة الأثر).
   VaultMigrationResult migratePlainImages() => migratePlainImagesIntoVault(
@@ -514,6 +543,7 @@ class XrayStore {
     String fileName,
     Uint8List bytes, {
     String clinic = '',
+    String patientId = '',
     Object? phone,
   }) async {
     // الحُرّاس **قبل** أي عمل (نفسُ ترتيب [ingest]): لا عزلةَ تُشغَّل ولا
@@ -539,6 +569,7 @@ class XrayStore {
       thumbnailData: out.thumbDataUrl,
       clinic: clinic,
       phone: phone,
+      patientId: patientId,
       bytes: out.full.length,
       name: xrayDisplayName(fileName), // م355/أ
     );
@@ -552,17 +583,26 @@ class XrayStore {
   /// النسخة الكاملة (الملف المحلي)، أو المصغرة عند غيابه — نظير سلوك العارض
   /// حين لا تتوفر النسخة الكاملة أوفلاين.
   Uint8List? fullImageBytes(String key) =>
-      _vault.read(_nameOf(key)) ?? thumbnailBytes(key);
+      fileBytes(key) ?? thumbnailBytes(key);
 
   /// بايتات الملف المحلي فقط (بلا تراجع للمصغرة) — لخط أنابيب الرفع.
-  Uint8List? fileBytes(String key) => _vault.read(_nameOf(key));
+  Uint8List? fileBytes(String key) {
+    final local = _vault.read(_nameOf(key));
+    if (local != null) return local;
+    final bytes = _takeDownload(key);
+    if (bytes != null) cacheDownload(key, bytes);
+    return bytes;
+  }
 
   /// كتابة بايتات تحت مفتاح (إعادة تخطيط المفتاح المؤقت ← مفتاح الخادم).
   void writeFileBytes(String key, Uint8List bytes) =>
       _vault.write(_nameOf(key), bytes);
 
   /// حذف الملف المحلي لمفتاح.
-  void deleteFile(String key) => _vault.delete(_nameOf(key));
+  void deleteFile(String key) {
+    _takeDownload(key);
+    _vault.delete(_nameOf(key));
+  }
 
   /// مصغرة: الملف المحلي أولاً ثم صف xrays.
   ///

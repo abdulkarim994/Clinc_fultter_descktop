@@ -53,6 +53,7 @@ String readProfileEffectiveIdentity(
   MoneyTables? tables,
 }) {
   final allowed = _assertScope(repos, scope);
+  if (scope.exactRegistry) return '';
   final local = tables ?? _readProfileTables(repos, scope);
   final identity = _effectiveIdentity(scope.identity, [
     ...local.records,
@@ -170,7 +171,7 @@ class PatientVisitPageSession extends ChangeNotifier {
 
   /// Loads only the first bounded visit page. No network/history future is
   /// started or awaited here.
-  Future<void> loadInitial() {
+  Future<void> loadInitial({int limit = 20}) {
     if (_disposed) return Future<void>.value();
     if (!_accept(_scope, _generation)) return Future<void>.value();
     final running = _initialFlight;
@@ -182,7 +183,7 @@ class PatientVisitPageSession extends ChangeNotifier {
     _contextError = null;
     _isLoading = true;
     _notify();
-    final flight = _loadPage(_scope, _generation, null);
+    final flight = _loadPage(_scope, _generation, null, limit: limit);
     _initialFlight = flight;
     return flight.whenComplete(() {
       if (identical(_initialFlight, flight)) _initialFlight = null;
@@ -260,12 +261,23 @@ class PatientVisitPageSession extends ChangeNotifier {
   Future<void> _loadPage(
     PatientReadScope scopeAtStart,
     int generationAtStart,
-    PatientVisitCursor? cursor,
-  ) async {
+    PatientVisitCursor? cursor, {
+    int limit = 20,
+  }) async {
     try {
       if (!_accept(scopeAtStart, generationAtStart)) return;
-      final page = await _readWithRetry(scopeAtStart, generationAtStart,
-          () => _readPage(scopeAtStart, cursor));
+      final page = await _readWithRetry(
+        scopeAtStart,
+        generationAtStart,
+        () => limit == 20
+            ? _readPage(scopeAtStart, cursor)
+            : Future.sync(
+                () => reads.repos.patientReads.readVisitPage(
+                  scopeAtStart,
+                  limit: limit,
+                ),
+              ),
+      );
       if (!_accept(scopeAtStart, generationAtStart)) return;
       if (cursor == null) {
         _items.clear();
@@ -373,6 +385,7 @@ class PatientVisitPageSession extends ChangeNotifier {
       identical(a.databaseIdentity, b.databaseIdentity) &&
       a.ownerUid == b.ownerUid &&
       a.patientId == b.patientId &&
+      a.exactRegistry == b.exactRegistry &&
       a.name == b.name &&
       a.clinic == b.clinic &&
       a.identity == b.identity &&
@@ -473,6 +486,27 @@ List<TreatmentCardRec> _readTreatmentDetails(
 
 MoneyTables _readProfileTables(Repositories repos, PatientReadScope scope) {
   final allowed = _assertScope(repos, scope);
+  if (scope.exactRegistry) {
+    final result = (
+      records: _inScope(
+        repos.records.getByPatientId(scope.patientId),
+        scope,
+        allowed,
+      ),
+      prosthetics: _inScope(
+        repos.prosthetics.getByPatientId(scope.patientId),
+        scope,
+        allowed,
+      ),
+      debts: _inScope(
+        repos.debts.getByPatientId(scope.patientId),
+        scope,
+        allowed,
+      ),
+    );
+    _assertFresh(repos, scope);
+    return result;
+  }
   final records = _inScope(
     repos.records.getByExactPatientId(scope.patientId),
     scope,
@@ -522,8 +556,15 @@ List<Row> _inScope(
   Set<String>? allowed,
 ) => [
   for (final row in rows)
-    if ((scope.clinic.isEmpty || row['clinic'] == scope.clinic) &&
-        (allowed == null || allowed.contains('${row['clinic'] ?? ''}'.trim())))
+    if ((!scope.exactRegistry ||
+            (row['patient_id'] == scope.patientId &&
+                row['owner_uid'] == scope.ownerUid)) &&
+        (scope.clinic.isEmpty ||
+            (row['clinic'] ?? row['clinic_id']) == scope.clinic) &&
+        (allowed == null ||
+            allowed.contains(
+              '${row['clinic'] ?? row['clinic_id'] ?? ''}'.trim(),
+            )))
       row,
 ];
 
@@ -559,7 +600,8 @@ Set<String>? _assertScope(Repositories repos, PatientReadScope scope) {
   }
   final rawMembership = metadata['membership.cache'];
   if (rawMembership == null || rawMembership == '') return null;
-  final membership = Membership.parse(jsonDecode(rawMembership as String));
+  final cached = jsonDecode(rawMembership as String);
+  final membership = Membership.parse(cached);
   final renewedAt = int.tryParse(
     '${metadata['membership.last_renewed_ms'] ?? ''}',
   );
@@ -573,7 +615,7 @@ Set<String>? _assertScope(Repositories repos, PatientReadScope scope) {
       )) {
     throw StateError('Membership unavailable');
   }
-  if (membership.isMember && membership.tenantId != scope.ownerUid) {
+  if (!membership.permitsPatientActor(scope.ownerUid, cached)) {
     throw StateError('Membership owner changed');
   }
   if (!membership.isClinicScoped) return null;

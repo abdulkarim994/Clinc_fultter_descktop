@@ -179,6 +179,10 @@ class PatientVisitsList extends StatelessWidget {
             ),
           ),
         SliverToBoxAdapter(child: _control(context)),
+        if (isLoadingMore && items.isNotEmpty)
+          const SliverToBoxAdapter(child: AppSkeleton(
+            variant: AppSkeletonVariant.patientCard, itemCount: 2,
+          )),
       ],
     ),
   );

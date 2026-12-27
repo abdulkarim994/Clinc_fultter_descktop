@@ -54,16 +54,21 @@ class ClinicDirectory extends ChangeNotifier {
   bool _disposed = false;
   bool failed = false;
   bool online = true;
+  bool _resumePage = false;
   void connectivity(bool next) {
     if (online == next || _disposed) return;
     online = next;
     if (!online) {
+      _resumePage = busy || failed;
       _flight?.cancel();
       _flight = null;
       failed = false;
     }
     notifyListeners();
-    if (next && (hits.isEmpty || failed)) unawaited(load(retry: true));
+    if (next && (hits.isEmpty || failed || _resumePage)) {
+      _resumePage = false;
+      unawaited(load(retry: true));
+    }
   }
 
   bool more = true;

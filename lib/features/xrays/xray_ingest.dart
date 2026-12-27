@@ -90,6 +90,7 @@ Future<XrayIngestOutcome> ingestXrayBatch({
   required XrayPipeline? pipeline,
   required Map<String, Object?> config,
   required String patientName,
+  String patientId = '',
   required List<(String, Uint8List)> picked,
   String phone = '',
   String clinic = '',
@@ -136,7 +137,7 @@ Future<XrayIngestOutcome> ingestXrayBatch({
     try {
       // م217 — الضغطُ في عزلة فلا يتجمّد خيطُ الواجهة.
       final r = await store.ingestAsync(patientName, name, bytes,
-          clinic: clinic, phone: phone);
+          clinic: clinic, phone: phone, patientId: patientId);
       if (baseUsed + pending + r.storedBytes > quota) {
         store.deleteXray(r.key); // تراجعٌ كامل — لم يدخل المعرضَ أصلاً
         skippedFull++;

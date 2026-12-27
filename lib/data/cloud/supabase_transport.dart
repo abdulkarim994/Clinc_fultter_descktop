@@ -523,6 +523,102 @@ class SupabaseTransport
   ]);
 
   /// Read-only profile reads share the request abort machinery with search.
+  /// Each response belongs to one actor, tenant, clinic and registered patient.
+  /// A partial or cross-scope response must never enter the local merge path.
+  Future<ProfileSlice> profilePage({
+    required String id,
+    required String clinic,
+    required String actor,
+    required String owner,
+    required String section,
+    required PatientSearchCancellation cancel,
+    Map<String, dynamic>? after,
+  }) => _retryPatientRead(cancel, () async {
+    const groups = {
+      'visits': {'records', 'prosthetics'},
+      'debts': {'debts'},
+      'appts': {'appointments', 'queue_patients'},
+      'xrays': {'xrays'},
+      'print': {'records', 'prosthetics', 'debts'},
+    };
+    final allowed = groups[section];
+    if (allowed == null ||
+        id.isEmpty ||
+        clinic.isEmpty ||
+        actor.isEmpty ||
+        owner.isEmpty) {
+      throw const FormatException('Invalid profile scope');
+    }
+    final value = await _searchRpc(
+      {
+        'p_patient_id': id,
+        'p_clinic_id': clinic,
+        'p_section': section,
+        'p_after': after,
+      },
+      cancel,
+      endpoint: 'clinic_profile_page_v1',
+    );
+    bool same(Map v) =>
+        v['patient'] == id && v['clinic'] == clinic && v['section'] == section;
+    if (value is! Map ||
+        value['version'] != 1 ||
+        value['actor'] != actor ||
+        value['tenant'] != owner ||
+        !same(value) ||
+        value['rows'] is! List) {
+      throw const FormatException('Profile scope changed');
+    }
+    final raw = value['rows'] as List;
+    final limit = section == 'print' ? 200 : 20;
+    final count = value['count'];
+    final next = value['next'];
+    final seen = <(String, String)>{};
+    if (raw.length > limit ||
+        (after == null &&
+            (count is! int ||
+                count < raw.length ||
+                (count > raw.length) != (next != null))) ||
+        (next != null &&
+            (next is! Map<String, dynamic> ||
+                !same(next) ||
+                raw.length != limit ||
+                next['date'] is! String ||
+                next['activity'] is! num ||
+                next['entity'] != raw.last['entity'] ||
+                next['id'] != raw.last['id'] ||
+                (after != null &&
+                    next['entity'] == after['entity'] &&
+                    next['id'] == after['id'])))) {
+      throw const FormatException('Invalid profile cursor');
+    }
+    for (final r in raw) {
+      if (r is! Map ||
+          !allowed.contains(r['entity']) ||
+          r['user_id'] != owner ||
+          r['clinic_id'] != clinic ||
+          r['id'] is! String ||
+          (r['id'] as String).isEmpty ||
+          r['_deleted'] is! bool ||
+          (section != 'print' && r['_deleted'] == true) ||
+          r['server_seq'] is! int ||
+          r['server_seq'] <= 0 ||
+          r['payload'] is! Map ||
+          r['payload']['patient_id']?.toString().trim() != id ||
+          (r['payload']['id'] != null && r['payload']['id'] != r['id']) ||
+          (r['payload']['clinic'] != null &&
+              r['payload']['clinic'] != clinic) ||
+          !seen.add((r['entity'] as String, r['id'] as String))) {
+        throw const FormatException('Invalid patient page row');
+      }
+    }
+    return ProfileSlice(
+      _toPullRows(raw),
+      next as Map<String, dynamic>?,
+      count as int?,
+    );
+  });
+
   Future<Map<String,dynamic>> patientView({
     required String id, required String clinic, required PatientSearchCancellation cancel,
     String? section, int? txid, String? afterId,

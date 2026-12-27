@@ -19,6 +19,7 @@ import 'dart:math';
 import '../db/local_db.dart' show Row;
 import '../cloud/membership_transport.dart' show MembershipRevokedException;
 import 'context.dart';
+import 'conflict.dart' show mergeRemoteRow;
 import 'db_sync.dart';
 import 'patient_retention.dart' show HistoryCopies;
 import 'feature_flags.dart';
@@ -747,6 +748,25 @@ class SyncEngine {
 
   /// A directory hit is already ranked and authorized. The compatibility
   /// lookup can return namesakes. Never import them into the visit editor.
+  // A page is already authorized, bounded and validated by the transport.
+  // Don't advance the incremental cursor or mark the whole history as fresh.
+  int mergeProfileRows(List<PullRow> rows, bool Function() current) {
+    if (rows.isEmpty || ctx.isStaleEpoch || !current()) return 0;
+    final merged = ctx.db.transaction(() {
+      final copies = HistoryCopies.capture(ctx.db, rows);
+      for (final row in rows) {
+        mergeRemoteRow(ctx, row.entity, reconstruct(row));
+      }
+      copies?.mark(ctx.db);
+      return rows.length;
+    });
+    ctx.touchedEntities.addAll(rows.map((row) => row.entity));
+    if (merged > 0 && !ctx.isStaleEpoch && current()) {
+      _notifyProjection((merged: merged, reason: 'cold-history'));
+    }
+    return merged;
+  }
+
   Future<void> loadSelectedRegistryRow({
     required String id,
     required String name,

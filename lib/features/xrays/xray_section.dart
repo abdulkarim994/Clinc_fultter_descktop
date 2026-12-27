@@ -121,6 +121,7 @@ class XraySection extends ConsumerStatefulWidget {
   const XraySection({
     super.key,
     required this.patientName,
+    this.patientId = '',
     this.clinic = '',
     this.phone = '',
     this.controller, // م172 — ربط الزر العائم السياقي بالقسم.
@@ -130,6 +131,7 @@ class XraySection extends ConsumerStatefulWidget {
   final XraySectionController? controller;
 
   final String patientName;
+  final String patientId;
 
   /// عيادة الفتح — لوسم الصور الجديدة (دائم) وترشيح العزل (خلف العلم).
   final String clinic;
@@ -255,6 +257,7 @@ class _XraySectionState extends ConsumerState<XraySection> {
     db: ref.read(localDbProvider),
     cfg: cfg,
     patient: widget.patientName,
+    patientId: widget.patientId,
     phone: widget.phone,
     clinic: widget.clinic,
   );
@@ -383,6 +386,7 @@ class _XraySectionState extends ConsumerState<XraySection> {
       pipeline: pipeline,
       config: cfg,
       patientName: widget.patientName,
+      patientId: widget.patientId,
       picked: picked,
       clinic: widget.clinic,
       phone: widget.phone,
@@ -623,7 +627,7 @@ class _XraySectionState extends ConsumerState<XraySection> {
                       ? await remote.downloadFull(k)
                       : await remote.fetchBytes(k, thumb: false);
                   if (full == null || full.isEmpty) return null;
-                  store.writeFileBytes(k, full);
+                  store.cacheDownload(k, full);
                   return full;
                 },
           nameOf: (k) {

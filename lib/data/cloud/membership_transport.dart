@@ -106,6 +106,23 @@ class Membership {
 
   bool get isMember => !isOwner;
 
+  /// A legacy cache with no binding is usable only with the original
+  /// owner contract. A clinic employee needs a renewal on this device.
+  bool permitsPatientActor(String actor, Object? cached) {
+    final bound = cached is Map ? cached['local_actor_uid'] : null;
+    if (bound != null && bound != actor) return false;
+    if (isOwner) return tenantId.isEmpty || tenantId == actor;
+    if (bound == null) return tenantId == actor;
+    if (cached is! Map ||
+        cached['tenant_id'] != tenantId ||
+        cached['role'] != role ||
+        cached['epoch'] != epoch ||
+        cached['permission_epoch'] != permissionEpoch) {
+      return false;
+    }
+    return role == 'admin' || (isClinicScoped && permissions.patientsRecords);
+  }
+
   /// عضوٌ مقيَّد بعياداتٍ بعينها (دور clinic). أما admin فيرى كل العيادات.
   bool get isClinicScoped => isMember && role == 'clinic';
 

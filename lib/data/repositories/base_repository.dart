@@ -811,7 +811,7 @@ class BaseRepository {
   /// فقط فوق الصف المخزّن الآن. بدونها كانت الكتابة تُرسل الصف كاملاً
   /// بساعة جديدة، فأي حقل عدّله جهاز آخر ووصل بين القراءة والحفظ يعود
   /// لقيمته القديمة ⇒ «جهاز يمسح تعديل الآخر».
-  void upsertLocal(Row record, {Row? base}) {
+  void upsertLocal(Row record, {Row? base, bool inferPatientId = true}) {
     final id = record['id'];
     if (id == null || id == '') return;
     db.guardMemberWrite?.call(tableName, record);
@@ -901,7 +901,7 @@ class BaseRepository {
         t(stamped['name']).isNotEmpty) {
       stamped['patient_name'] = t(stamped['name']);
     }
-    if (knownColumns.contains('patient_id') &&
+    if (inferPatientId && knownColumns.contains('patient_id') &&
         t(stamped['patient_id']).isEmpty) {
       final link = knownColumns.contains('patient_name')
           ? t(stamped['patient_name'])

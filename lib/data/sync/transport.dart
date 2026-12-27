@@ -625,3 +625,10 @@ abstract interface class MoneyComputeTransport {
   Future<List<ServerSnapshotRow>?> computeMoneyMonth(
       String month, num doctorPct);
 }
+
+class ProfileSlice {
+  const ProfileSlice(this.rows, this.next, this.count);
+  final List<PullRow> rows;
+  final Map<String, dynamic>? next;
+  final int? count;
+}
