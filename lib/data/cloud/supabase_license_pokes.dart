@@ -23,11 +23,12 @@ class SupabaseLicensePokes implements LicensePokeSource {
   @override
   Stream<void> pokes(String uid) {
     late final StreamController<void> ctl;
+    late final SupabaseClient client;
     RealtimeChannel? ch;
     ctl = StreamController<void>(
       onListen: () {
-        final c = _client();
-        ch = c.channel('license:$uid');
+        client = _client();
+        ch = client.channel('license:$uid');
         for (final table in const ['subscriptions', 'storage_usage']) {
           ch!.onPostgresChanges(
             event: PostgresChangeEvent.all,
@@ -39,7 +40,7 @@ class SupabaseLicensePokes implements LicensePokeSource {
               value: uid,
             ),
             callback: (_) {
-              if (!ctl.isClosed) ctl.add(null);
+              if (ch != null && !ctl.isClosed) ctl.add(null);
             },
           );
         }
@@ -50,7 +51,7 @@ class SupabaseLicensePokes implements LicensePokeSource {
         ch = null;
         if (c != null) {
           try {
-            await _client().removeChannel(c);
+            await client.removeChannel(c);
           } catch (_) {
             /* أفضل جهد — العميلُ قد يكون مغلقاً أصلاً */
           }

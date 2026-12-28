@@ -8,8 +8,8 @@
 ///  المتقادمة، وتمييزُ «لا نتائج» من «تعذّر الاتصال بالخادم».
 ///
 ///  ## ما تفعله الجلسة — وما لا تفعله
-///   • **المحليُّ فوريّ**: [localSearch] (المسارُ المحليُّ القائم: FTS/trigram)
-///     يُنادى عند كلِّ تغييرٍ بلا مهلة، وصفوفُه موسومةٌ `isLocal`.
+///   • يجمع بحث التطبيق ضغطات المفاتيح قبل قراءة السجل المحلي.
+///     يبقى التنفيذ الصريح عبر [runNow] فورياً.
 ///   • **الخادمُ بعد المهلة**: `search_patients_v2` عبر
 ///     [UnifiedPatientSearchTransport] — صفوفٌ نحيفةٌ للعرض فقط، **لا دمجَ في
 ///     القاعدة ولا ملفَّ كاملاً** (فتحُ النتيجة هو ما يجلب الملفّ).
@@ -62,7 +62,8 @@ class PatientSearchHit {
 
   factory PatientSearchHit.fromRow(PatientSearchRow r) => PatientSearchHit(
     id: r.id,
-          registered: r.registered, lastActivity: r.lastActivity,
+    registered: r.registered,
+    lastActivity: r.lastActivity,
     name: r.name,
     fileCode: r.fileCode,
     clinicId: r.clinicId,
@@ -103,6 +104,8 @@ String clinicDisplayName(String clinicId, List<String> clinics) {
   return id;
 }
 
+typedef PatientRowProjector = PatientSearchRow? Function(PatientSearchRow);
+
 class PatientSearchSession extends ChangeNotifier {
   PatientSearchSession({
     required UnifiedPatientSearchTransport? Function() transport,
@@ -111,6 +114,9 @@ class PatientSearchSession extends ChangeNotifier {
     this.localSearch,
     this.localPageSearch,
     this.remoteRowProjection,
+    this.projectionForPage,
+    this.scopeSnapshot,
+    this.deferTypedLocal = false,
     Object? Function()? scopeKey,
     bool Function()? scopeValid,
     this.onDispose,
@@ -144,6 +150,11 @@ class PatientSearchSession extends ChangeNotifier {
   /// A projection may change presentation clinic only, not identity/raw fields
   /// or opaque rank keys. The source must retain its raw keyset ordering.
   final PatientSearchRow? Function(PatientSearchRow)? remoteRowProjection;
+  // A projection is bound synchronously to one raw page. Never reuse it
+  // across a network wait, permission change or a second page.
+  final PatientRowProjector Function()? projectionForPage;
+  final (Object?, bool) Function()? scopeSnapshot;
+  final bool deferTypedLocal;
   final Object? Function() _scopeKey;
   final bool Function() _scopeValid;
   final VoidCallback? onDispose;
@@ -174,6 +185,8 @@ class PatientSearchSession extends ChangeNotifier {
 
   (Object?, bool) _readScope() {
     try {
+      final snapshot = scopeSnapshot;
+      if (snapshot != null) return snapshot();
       return ((_scopeKey(), clinicFilter), _scopeValid());
     } catch (_) {
       return (null, false);
@@ -256,7 +269,9 @@ class PatientSearchSession extends ChangeNotifier {
 
   bool get loadingFirstPage {
     _refreshScope();
-    return _serverActive && !_firstPageDone;
+    return !_firstPageDone &&
+        (_serverActive ||
+            (deferTypedLocal && _local.more && _initialPages == 0));
   }
 
   void setQuery(String raw) {
@@ -266,13 +281,17 @@ class PatientSearchSession extends ChangeNotifier {
       _refreshScope(); // Same text can still have a different scope.
       return;
     }
-    final t = _begin(q);
-    if (!_current(t)) {
+    final t = _begin(q, typed: true);
+    if (!_current(t) || q.isEmpty) {
       _notify();
       return;
     }
     _timer = Timer(
-      _serverActive ? debounce : Duration.zero,
+      _serverActive
+          ? debounce
+          : (deferTypedLocal
+                ? const Duration(milliseconds: 120)
+                : Duration.zero),
       () => unawaited(_drive(t, usedPages: _initialPages)),
     );
     _notify();
@@ -314,7 +333,7 @@ class PatientSearchSession extends ChangeNotifier {
     await _drive(_token, usedPages: _firstPageDone ? 0 : _initialPages);
   }
 
-  int _begin(String q, {(Object?, bool)? scope}) {
+  int _begin(String q, {(Object?, bool)? scope, bool typed = false}) {
     final oldRequest = _request;
     _request = null;
     final t = ++_token; // Invalidate BEFORE any user cancellation callback.
@@ -347,7 +366,7 @@ class PatientSearchSession extends ChangeNotifier {
     if (!_current(t)) return t;
     _serverActive = enabled;
     _remote.more = _serverActive;
-    if (_local.more) {
+    if (_local.more && !(typed && deferTypedLocal)) {
       _readLocal(t);
       if (_current(t)) {
         _initialPages = 1;
@@ -371,7 +390,27 @@ class PatientSearchSession extends ChangeNotifier {
       // buffer when those speculative rows are subsequently displaced.
       if (usedPages < 4 && _needsPage(_remote)) {
         usedPages++;
-        await _readRemote(t);
+        final remote = _readRemote(t);
+        // Start the HTTP request before filtering local names. Preserve
+        // offline suggestions while a slow server is still responding.
+        if (deferTypedLocal &&
+            usedPages == 1 &&
+            !_firstPageDone &&
+            _current(t) &&
+            _needsPage(_local)) {
+          // Let token acquisition and already-ready HTTP work run first.
+          // A new keystroke or scope change can retire this page meanwhile.
+          await Future<void>(() {
+            if (!_current(t) || !_needsPage(_local)) return;
+            usedPages++;
+            _readLocal(t);
+            if (_current(t)) {
+              _mergeAvailable(provisional: true);
+              _notify();
+            }
+          });
+        }
+        await remote;
       } else if (usedPages < 4 && _needsPage(_local)) {
         usedPages++;
         _readLocal(t);
@@ -446,12 +485,22 @@ class PatientSearchSession extends ChangeNotifier {
       _request = signal;
       result = await (registeredOnly && transport is RegistrySearchTransport
           ? (transport as RegistrySearchTransport).searchPatientsV2Cancellable(
-              query: _query, after: source.cursor, limit: pageSize + 1,
-              cancellation: signal, clinic: clinicFilter, registeredOnly: true)
+              query: _query,
+              after: source.cursor,
+              limit: pageSize + 1,
+              cancellation: signal,
+              clinic: clinicFilter,
+              registeredOnly: true,
+            )
           : transport is ClinicPatientSearchTransport
-          ? (transport as ClinicPatientSearchTransport).searchPatientsV2Cancellable(
-              query:_query,after:source.cursor,limit:pageSize+1,
-              cancellation:signal,clinic:clinicFilter)
+          ? (transport as ClinicPatientSearchTransport)
+                .searchPatientsV2Cancellable(
+                  query: _query,
+                  after: source.cursor,
+                  limit: pageSize + 1,
+                  cancellation: signal,
+                  clinic: clinicFilter,
+                )
           : transport is CancellablePatientSearchTransport
           ? (transport as CancellablePatientSearchTransport)
                 .searchPatientsV2Cancellable(
@@ -514,8 +563,10 @@ class PatientSearchSession extends ChangeNotifier {
     final staged = <PatientSearchHit>[];
     try {
       final clinic = clinicFilter;
+      final project = local
+          ? null
+          : (projectionForPage?.call() ?? remoteRowProjection);
       for (final rawRow in page) {
-        final project = remoteRowProjection;
         final r = !local && project != null ? project(rawRow) : rawRow;
         if (r == null) continue;
         if (r.id != rawRow.id ||
@@ -528,7 +579,8 @@ class PatientSearchSession extends ChangeNotifier {
         if (clinic != null && r.clinicId.trim() != clinic) continue;
         final hit = PatientSearchHit(
           id: r.id,
-          registered: rawRow.registered, lastActivity: rawRow.lastActivity,
+          registered: rawRow.registered,
+          lastActivity: rawRow.lastActivity,
           name: r.name,
           fileCode: r.fileCode,
           clinicId: r.clinicId,

@@ -207,6 +207,8 @@ class SupabaseBookingAlertsTransport implements BookingAlertsRepository {
   }) {
     late final StreamController<void> controller;
     RealtimeChannel? channel;
+    late final SupabaseClient client;
+    var renewing = false;
     Timer? renew;
     String? lastToken;
     var cancelled = false;
@@ -220,7 +222,7 @@ class SupabaseBookingAlertsTransport implements BookingAlertsRepository {
           if (cancelled || controller.isClosed) return;
           _validateSessionToken(token);
           lastToken = token;
-          final client = Supabase.instance.client;
+          client = Supabase.instance.client;
           await client.realtime.setAuth(token);
           if (cancelled || controller.isClosed) return;
           channel = client.channel(topic, opts: const RealtimeChannelConfig(private: true));
@@ -228,28 +230,32 @@ class SupabaseBookingAlertsTransport implements BookingAlertsRepository {
               .onBroadcast(
                 event: event,
                 callback: (_) {
-                  if (!controller.isClosed) controller.add(null);
+                  if (!cancelled && !controller.isClosed) controller.add(null);
                 },
               )
               .subscribe();
           // Renew the realtime JWT before it expires and tell the consumer to
           // re-read once, so nothing missed while the socket was stale is lost.
           renew = Timer.periodic(realtimeTokenRefresh, (_) async {
+            if (renewing || cancelled) return;
+            renewing = true;
             try {
               final fresh = await accessToken();
               if (cancelled || controller.isClosed) return;
               _validateSessionToken(fresh);
               if (fresh != lastToken) {
+                await client.realtime.setAuth(fresh);
                 lastToken = fresh;
-                await Supabase.instance.client.realtime.setAuth(fresh);
-                if (!controller.isClosed) controller.add(null);
+                if (!cancelled && !controller.isClosed) controller.add(null);
               }
             } catch (_) {
               // Transient: the next tick retries; RPC polling still works.
+            } finally {
+              renewing = false;
             }
           });
         } catch (error, stack) {
-          if (!controller.isClosed) controller.addError(error, stack);
+          if (!cancelled && !controller.isClosed) controller.addError(error, stack);
         }
       },
       onCancel: () async {
@@ -259,7 +265,7 @@ class SupabaseBookingAlertsTransport implements BookingAlertsRepository {
         channel = null;
         if (current != null) {
           try {
-            await Supabase.instance.client.removeChannel(current);
+            await client.removeChannel(current);
           } catch (_) {
             // Removing a channel is best-effort during logout/disposal.
           }
@@ -277,15 +283,30 @@ class SupabaseBookingAlertsTransport implements BookingAlertsRepository {
   }) async {
     final lim = limit.clamp(1, 100);
     // `after` is the opaque cursor from the previous page: the last event_seq.
+    final before = after == null ? null : int.tryParse(after);
+    if (after != null && (before == null || before <= 0)) {
+      throw const FormatException('invalid booking cursor');
+    }
     final data = await _rpc('get_clinic_booking_inbox_v2', {
-      'p_before_seq': after == null ? null : int.tryParse(after),
+      'p_before_seq': before,
       'p_limit': lim,
     });
-    final events = _events(data['events']);
-    final lastSeq = events.isEmpty ? null : events.last.eventSeq;
+    final raw = data['events'];
+    final events = _events(raw);
+    // Advance by the raw page boundary, even if event IDs were repeated.
+    // A missing or non-decreasing sequence must never restart page one.
+    String? next;
+    if (raw is List && raw.length >= lim) {
+      final seq = (raw.last as Map)['event_seq'];
+      if (raw.length > lim || seq is! int || seq <= 0 ||
+          (before != null && seq >= before)) {
+        throw const FormatException('invalid booking page boundary');
+      }
+      next = '$seq';
+    }
     return BookingAlertPage(
       events: events,
-      nextCursor: events.length >= lim && lastSeq != null ? '$lastSeq' : null,
+      nextCursor: next,
       unread: (data['unread'] as num?)?.toInt(),
     );
   }
@@ -311,8 +332,8 @@ class SupabaseBookingAlertsTransport implements BookingAlertsRepository {
     final data = await _rpc('mark_booking_event_read_v2', {
       'p_event_id': eventId,
     });
-    if (data['ok'] != true) {
-      throw const FormatException('read acknowledgement missing');
+    if (data['ok'] != true || data['event_id'] != eventId) {
+      throw const FormatException('missing or mismatched read acknowledgement');
     }
     return BookingReadReceipt(
       eventId: eventId,

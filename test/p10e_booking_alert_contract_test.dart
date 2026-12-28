@@ -15,12 +15,13 @@ Map<String, Object?> event({String id = 'event-1', int revision = 10}) => {
   'read_by': <Object?>[],
 };
 
+String jwt(String uid) =>
+    'eyJhbGciOiJub25lIn0.${base64Url.encode(utf8.encode(jsonEncode({'sub': uid}))).replaceAll('=', '')}.signature';
+
 void main() {
   test(
     'bound transport never sends a new account token after account switch',
     () async {
-      String jwt(String uid) =>
-          'eyJhbGciOiJub25lIn0.${base64Url.encode(utf8.encode(jsonEncode({'sub': uid}))).replaceAll('=', '')}.signature';
       var calls = 0;
       final transport = SupabaseBookingAlertsTransport(
         baseUrl: 'https://example.test',
@@ -73,13 +74,15 @@ void main() {
         accessToken: () async => 'session',
         httpClient: MockClient((r) async {
           calls.add(r.url.path);
-          expect(jsonDecode(r.body), {'p_after': '50', 'p_limit': 2});
+          expect(jsonDecode(r.body), {'p_before_seq': 50, 'p_limit': 2});
           expect(r.headers['authorization'], 'Bearer session');
           return http.Response.bytes(
             utf8.encode(
               jsonEncode({
-                'events': [event(), event()],
-                'next_cursor': '49',
+                'events': [
+                  for (int i = 0; i < 2; i++) {...event(), 'event_seq': 49},
+                ],
+                'unread': 1,
               }),
             ),
             200,
@@ -89,7 +92,8 @@ void main() {
       final page = await repo.getClinicInbox(after: '50', limit: 2);
       expect(page.events, hasLength(1));
       expect(page.nextCursor, '49');
-      expect(calls, ['/rest/v1/rpc/get_clinic_booking_inbox']);
+      expect(page.unread, 1);
+      expect(calls, ['/rest/v1/rpc/get_clinic_booking_inbox_v2']);
     },
   );
 
@@ -100,7 +104,8 @@ void main() {
       final repo = SupabaseBookingAlertsTransport(
         baseUrl: 'https://example.test',
         anonKey: 'anon',
-        accessToken: () async => 'session',
+        expectedUserId: 'reader',
+        accessToken: () async => jwt('reader'),
         httpClient: MockClient((r) async {
           final fn = r.url.path.split('/').last;
           calls.add(fn);
@@ -116,17 +121,13 @@ void main() {
               200,
             );
           }
-          expect(jsonDecode(r.body), {
-            'p_event_id': 'event-1',
-            'p_revision': 10,
-          });
+          expect(fn, 'mark_booking_event_read_v2');
+          expect(jsonDecode(r.body), {'p_event_id': 'event-1'});
           return http.Response.bytes(
             utf8.encode(
               jsonEncode({
                 'event_id': 'event-1',
-                'revision': 10,
-                'user_id': 'reader',
-                'label': 'الحساب',
+                'ok': true,
                 'read_at': '2026-12-08T08:00:00Z',
               }),
             ),
@@ -145,13 +146,53 @@ void main() {
     },
   );
 
+  test(
+    'inbox rejects a repeating cursor and receipts for another event',
+    () async {
+      final repo = SupabaseBookingAlertsTransport(
+        baseUrl: 'https://example.test',
+        anonKey: 'anon',
+        accessToken: () async => 'session',
+        httpClient: MockClient(
+          (r) async => http.Response.bytes(
+            utf8.encode(
+              jsonEncode(
+                r.url.path.endsWith('get_clinic_booking_inbox_v2')
+                    ? {
+                        'events': [
+                          {...event(), 'event_seq': 50},
+                        ],
+                      }
+                    : {
+                        'ok': true,
+                        'event_id': 'event-2',
+                        'read_at': '2026-12-08T08:00:00Z',
+                      },
+              ),
+            ),
+            200,
+          ),
+        ),
+      );
+      await expectLater(
+        repo.getClinicInbox(after: '50', limit: 1),
+        throwsFormatException,
+      );
+      await expectLater(
+        repo.getClinicInbox(after: 'bad'),
+        throwsFormatException,
+      );
+      await expectLater(repo.markRead('event-1', 10), throwsFormatException);
+    },
+  );
+
   test('owner status and resend use narrow RPCs and typed errors', () async {
     final repo = SupabaseBookingAlertsTransport(
       baseUrl: 'https://example.test',
       anonKey: 'anon',
       accessToken: () async => 'session',
       httpClient: MockClient((r) async {
-        if (r.url.path.endsWith('get_owner_booking_alerts')) {
+        if (r.url.path.endsWith('get_owner_booking_alerts_v2')) {
           expect(jsonDecode(r.body), {
             'p_entity': 'queue_patients',
             'p_booking_ids': ['q1'],
@@ -165,6 +206,8 @@ void main() {
             200,
           );
         }
+        expect(r.url.path.split('/').last, 'resend_booking_event');
+        expect(jsonDecode(r.body), {'p_event_id': 'event-1'});
         return http.Response(
           '{"error":"resend_cooldown","retry_after_seconds":60}',
           200,

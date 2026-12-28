@@ -3,6 +3,7 @@ import '../../core/utils/ar_normalize.dart';
 import '../../core/utils/js_compat.dart' show jsTruthy;
 import '../cloud/membership_transport.dart';
 import '../db/local_db.dart';
+import '../db/visit_indexes.dart';
 import '../db/patient_read_functions.dart';
 import 'patient_card_sources.dart';
 import 'patient_read_models.dart';
@@ -681,24 +682,25 @@ class PatientReadRepository {
     for (final table in ['records', 'prosthetics']) {
       final kind = table == 'records' ? 'r' : 'p';
       params.addAll(_exactParams(scope));
-      parts.add("""SELECT id,'$kind' kind,rowid seq,
-        coalesce(CAST(strftime('%s',coalesce(json_extract(data,'\$.date'),date)) AS INTEGER)*1000,0) d,
-        coalesce(CAST(json_extract(data,'\$._activityAt') AS REAL),0) a
+      final after = cursor == null
+          ? ''
+          : ' AND ($visitEpochSql,$visitActivitySql,id) '
+                "${kind.compareTo(cursor.kind) < 0 ? '<=' : '<'} (?,?,?)";
+      if (cursor != null) {
+        params.addAll([cursor.dateKey, cursor.activityKey, cursor.id]);
+      }
+      // The source kind is constant in each seek. Keep the tied ID only
+      // when this source sorts after the previous cursor's source.
+      params.add(limit + 1);
+      parts.add("""SELECT id,kind,seq,d,a FROM (SELECT id,'$kind' kind,rowid seq,
+        $visitEpochSql d,$visitActivitySql a
         FROM $table WHERE ${_exactWhere(table)}
-        AND coalesce(json_extract(data,'\$.isDebt'),${table == 'records' ? 'isDebt,' : ''}0) IN (0,'')
-        AND coalesce(json_extract(data,'\$.isAnalysis'),0) IN (0,'')""");
-    }
-    if (cursor != null) {
-      params.addAll([
-        cursor.dateKey,
-        cursor.activityKey,
-        cursor.id,
-        cursor.kind,
-      ]);
+        AND ${visitVisibilitySql(table)} $after
+        ORDER BY d DESC,a DESC,id DESC LIMIT ?)""");
     }
     params.add(limit + 1);
     final keys = _query("""WITH v AS (${parts.join(' UNION ALL ')})
-      SELECT * FROM v ${cursor == null ? '' : 'WHERE (d,a,id,kind)<(?,?,?,?)'}
+      SELECT id,kind,seq,d,a FROM v
       ORDER BY d DESC,a DESC,id DESC,kind DESC LIMIT ?""", params);
     final more = keys.length > limit;
     final selected = keys.take(limit);
@@ -711,7 +713,7 @@ class PatientReadRepository {
           .toList();
       if (seqs.isEmpty) continue;
       for (final raw in _query(
-        'SELECT * FROM $table WHERE rowid IN (SELECT value FROM json_each(?)) AND ${_exactWhere(table)}',
+        'SELECT * FROM $table NOT INDEXED WHERE rowid IN (SELECT value FROM json_each(?)) AND ${_exactWhere(table)}',
         [jsonEncode(seqs), ..._exactParams(scope)],
       )) {
         final id = raw['id'] as String;
@@ -1131,10 +1133,17 @@ class PatientReadRepository {
                 '$.amount',amount,'$.isDebt',isDebt,'$.isDebtPayment',isDebtPayment,
                 '$.debtId',debtId)"""
             : r"""json_insert(coalesce(data,'{}'),'$.id',id)""";
+        // Probe the primary key for at most 20 IDs, then validate every
+        // selected row. SQLite otherwise prefers scanning all visits for
+        // patient_id and testing each one for membership in the short list.
+        final source = narrow ? '$table NOT INDEXED' : table;
+        final subset = narrow
+            ? 'AND rowid IN (SELECT rowid FROM $table WHERE id IN '
+                '(SELECT value FROM json_each(?)))'
+            : '';
         parts.add(
           """SELECT $kind kind,rowid seq,id id_text,pr_typed_key(id,'text') id_key,
-          $payload payload FROM $table WHERE ${_exactWhere(table)}
-          ${narrow ? 'AND id IN (SELECT value FROM json_each(?))' : ''}""",
+          $payload payload FROM $source WHERE ${_exactWhere(table)} $subset""",
         );
       }
       return "WITH scoped AS MATERIALIZED (${parts.join(' UNION ALL ')})";

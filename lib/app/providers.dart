@@ -1788,9 +1788,10 @@ class AuthController extends Notifier<AuthState> {
       if (gate) {
         final report = _wipeAccountForChange();
         if (report.blocked) throw AccountSwitchBlocked(report.pending);
+        if (!report.clean) throw const AccountSwitchBlocked.incomplete();
         setLastUid(db, uid);
         // المسح اكتمل وسُجّل الحساب الجديد ⇒ لا معنى للعلامة بعده.
-        if (report.clean) clearAccountWipeMarker(db);
+        clearAccountWipeMarker(db);
         return;
       }
       wipeAllAccountData(db);
@@ -1943,6 +1944,17 @@ class AuthController extends Notifier<AuthState> {
     if (wiping != null) {
       final pending = await wiping;
       if (!pending.isClean) throw AccountSwitchBlocked(pending);
+    }
+    // A previous logout may have closed its session but failed to finish
+    // removing files. Retry before the next login can write credentials.
+    if (ref.read(accountPendingGateProvider)) {
+      final db = ref.read(localDbProvider);
+      if (hasPendingAccountWipe(db)) {
+        final report = resumePendingAccountWipe(db, dataDir: ref.read(dbDirProvider));
+        if (report != null && !report.blocked && !report.clean) {
+          throw const AccountSwitchBlocked.incomplete();
+        }
+      }
     }
     if (state is! SignedIn || !ref.exists(androidBookingPushManagerProvider)) {
       return false;

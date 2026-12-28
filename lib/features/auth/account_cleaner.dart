@@ -230,10 +230,13 @@ String switchBlockedMessageAr(PendingCounts p) =>
 /// جاهزة للعرض (شاشة الدخول تعرض `'$e'`).
 class AccountSwitchBlocked implements Exception {
   const AccountSwitchBlocked(this.pending);
+  const AccountSwitchBlocked.incomplete() : pending = const PendingCounts();
 
   final PendingCounts pending;
 
-  String get message => switchBlockedMessageAr(pending);
+  String get message => pending.isClean
+      ? 'تعذر إكمال تنظيف بيانات الحساب السابق على هذا الجهاز. أعد المحاولة.'
+      : switchBlockedMessageAr(pending);
 
   @override
   String toString() => message;
@@ -413,23 +416,32 @@ AccountWipeReport wipeAccountLocalData(
 
   // ── ١) الجداول — معاملةٌ واحدة: إما كلّها أو لا شيء ──
   try {
-    final tables = accountTablesOf(db);
-    db.transaction(() {
-      for (final t in tables) {
-        try {
-          if (t == 'sync_meta') {
-            // علامة رفع سجل الأعطال جهازيةٌ (الملف نفسه يبقى) — ما عداها
-            // مؤشرٌ وحجرٌ ومحاولاتٌ وظلال تخصّ الحساب.
-            db.execute('DELETE FROM sync_meta WHERE key <> ?', [
-              kErrorPushMarkerKey,
-            ]);
-          } else {
-            db.execute('DELETE FROM "$t"');
-          }
-          cleared.add(t);
-        } catch (e) {
-          errors.add('table $t: $e');
+    final pending = db.transaction<PendingCounts?>(() {
+      // BEGIN IMMEDIATE also excludes a writer on a second connection.
+      // A mutation may have committed since the initial check.
+      if (requireClean) {
+        final pending = countAccountPending(db);
+        if (!pending.isClean) return pending;
+      }
+      final tables = accountTablesOf(db);
+      // Both AFTER DELETE triggers search an UNINDEXED pid in the two
+      // optional FTS tables. Empty those derived tables first, otherwise
+      // each deleted patient scans a shrinking copy of the entire registry.
+      const derived = {'patients_fts', 'patients_tri'};
+      for (final t in [
+        ...tables.where(derived.contains),
+        ...tables.where((name) => !derived.contains(name)),
+      ]) {
+        if (t == 'sync_meta') {
+          // Keep only the device-level error-upload watermark.
+          db.execute('DELETE FROM sync_meta WHERE key <> ?', [
+            kErrorPushMarkerKey,
+          ]);
+        } else {
+          final name = t.replaceAll('"', '""');
+          db.execute('DELETE FROM "$name"');
         }
+        cleared.add(t);
       }
       final keep = kDeviceMetaKeys.toList();
       db.execute(
@@ -438,9 +450,16 @@ AccountWipeReport wipeAccountLocalData(
         keep,
       );
       cleared.add('metadata');
+      return null;
     });
+    if (pending != null) {
+      clearAccountWipeMarker(db);
+      return AccountWipeReport(pending: pending);
+    }
   } catch (e) {
-    errors.add('tables: $e');
+    // COMMIT failed or one table could not be cleared. Roll back all
+    // derived and source rows together and leave the file vault intact.
+    return AccountWipeReport(errors: ['tables: ${e.runtimeType}']);
   }
 
   // ── ٢) مخابئ الذاكرة على القاعدة (الإعدادات المركّبة وعرض الأشعة) ──

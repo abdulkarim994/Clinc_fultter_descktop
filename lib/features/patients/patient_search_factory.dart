@@ -133,6 +133,7 @@ PatientSearchSession createAppPatientSearchSession(
   }
 
   session = PatientSearchSession(
+    deferTypedLocal: true,
     registeredOnly: registeredOnly,
     transport: () {
       final scope = readScope();
@@ -145,19 +146,22 @@ PatientSearchSession createAppPatientSearchSession(
     isOnline: () => canRead() && ref.read(syncContextProvider).isOnline(),
     serverEnabled: () => readScope()?.serverEnabled ?? false,
     clinicFilter: () => readScope()?.selectedClinic,
-    scopeKey: () => readScope() ?? retiredKey,
-    scopeValid: () => readScope()?.isValid ?? false,
-    remoteRowProjection: (row) {
+    scopeSnapshot: () {
       final scope = readScope();
-      if (scope == null) return null;
-      if (!row.registered) {
-        final staff = ref.read(currentStaffProvider);
-        if (!ref.read(membershipProvider).isOwner ||
-            (staff != null && !staffIsAdmin(staff))) {
-          return null;
-        }
-      }
-      return projectPatientSearchRemoteRow(ref.read(reposProvider), scope, row);
+      return (scope ?? retiredKey, scope?.isValid ?? false);
+    },
+    projectionForPage: () {
+      final scope = readScope();
+      if (scope == null || !scope.isValid) return (_) => null;
+      final repos = ref.read(reposProvider);
+      final staff = ref.read(currentStaffProvider);
+      final allowLegacy =
+          ref.read(membershipProvider).isOwner &&
+          (staff == null || staffIsAdmin(staff));
+      return (row) {
+        if (!row.registered && !allowLegacy) return null;
+        return projectPatientSearchRemoteRow(repos, scope, row);
+      };
     },
     localPageSearch: (query, after, limit) {
       final scope = readScope();

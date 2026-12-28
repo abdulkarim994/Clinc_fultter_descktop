@@ -3,12 +3,64 @@
 library;
 
 import 'dart:convert';
+import 'package:sqlite3/sqlite3.dart' show AllowedArgumentCount;
 
 import '../../core/search/normalize.dart';
 import '../db/local_db.dart';
 import '../sync/transport.dart';
 import 'patients_repository.dart';
 import 'repositories.dart' show Repositories;
+
+// One callback per candidate, with a query compiled once per statement.
+// No patient names, query strings or phone numbers stay on the connection.
+class _SearchRank {
+  _SearchRank(String text)
+    : name = normalizeSearchName(text),
+      phone = isPhoneLikeQuery(text) ? normalizeSearchPhone(text) : '',
+      code = normalizeLocalFileCodePrefix(text) {
+    if (name.runes.length >= 3) similar = SearchTrigrams(name);
+  }
+
+  final String name, phone, code;
+  SearchTrigrams? similar;
+
+  String? key(List<Object?> args) {
+    final nn = normalizeSearchName('${args[0] ?? ''}');
+    if (name.isNotEmpty && nn == name) return '0$nn';
+    final fc = normalizeLocalFileCodePrefix('${args[1] ?? ''}');
+    if (code.isNotEmpty && fc == code) return '0$nn';
+    var partialPhone = false;
+    if (phone.isNotEmpty) {
+      final a = normalizeSearchPhone(args[2]);
+      final b = normalizeSearchPhone(args[3]);
+      if (a == phone || b == phone) return '0$nn';
+      partialPhone = a.contains(phone) || b.contains(phone);
+    }
+    if ((name.isNotEmpty && (nn.startsWith(name) || nn.contains(' $name'))) ||
+        (code.isNotEmpty && fc.startsWith(code))) {
+      return '1$nn';
+    }
+    if ((name.isNotEmpty && nn.contains(name)) || partialPhone) return '2$nn';
+    final score = similar?.similarity(nn) ?? 0.0;
+    if (score < 0.3) return null;
+    final inverse = 1000000 - (score * 1000000).round().clamp(0, 1000000);
+    return '3${inverse.toString().padLeft(7, '0')}:$nn';
+  }
+}
+
+class _RankBinding {
+  _RankBinding(LocalDb db) {
+    db.db.createFunction(
+      functionName: 'p4_rank_local',
+      argumentCount: const AllowedArgumentCount(4),
+      deterministic: false,
+      function: (args) => current!.key(args),
+    );
+  }
+  _SearchRank? current;
+}
+
+final _rankBindings = Expando<_RankBinding>('patient-search-rank');
 
 class LocalPatientSearchRepository {
   LocalPatientSearchRepository(this.repos);
@@ -45,9 +97,14 @@ class LocalPatientSearchRepository {
             !permits.contains(selected))) {
       return const PatientSearchResult.ok([]);
     }
+    _RankBinding? binding;
+    _SearchRank? previous;
     try {
       final db = repos.db;
-      registerPatientSearchFunctions(db);
+      binding = _rankBindings[db.db] ??= _RankBinding(db);
+      previous = binding.current;
+      final rank = _SearchRank(query);
+      binding.current = rank;
       final uid = db.getOwnerUid();
       final owner = uid == null ? '' : ' AND ${LocalDb.ownerPredicate('p.')}';
       final childOwner = uid == null
@@ -87,52 +144,34 @@ class LocalPatientSearchRepository {
       final cursorSql = after == null
           ? ''
           : ' AND (bucket, sort_key, id) > (?, ?, ?)';
+      // Only a phone-like query needs secondary numbers from the JSON.
+      // Materialize just the opaque sort key and ID, never a list of visits.
+      final phones = rank.phone.isEmpty
+          ? 'NULL,NULL'
+          : """
+          p.phone,CASE WHEN json_valid(p.data) THEN
+            CASE WHEN json_type(p.data, '\$.phone2') IN ('text', 'integer', 'real')
+              THEN json_extract(p.data, '\$.phone2') END END""";
       final rows = db.query(
         '''
-        WITH input(nq, dq, cq, phone_mode, selected, permits) AS (
-          VALUES (?, ?, ?, ?, ?, ?)
-        ), normalized AS (
-          SELECT p.id, p.name, coalesce(p.file_code, '') AS file_code,
+        WITH input(selected, permits) AS (VALUES (?, ?)),
+        matches AS MATERIALIZED (
+          SELECT p.id,p4_rank_local(p.name,p.file_code,$phones) AS k
+          FROM patients p WHERE p._deleted = 0 AND trim(p.id) <> ''$owner
+        ), eligible AS MATERIALIZED (
+          SELECT p.id,p.name,coalesce(p.file_code,'') AS file_code,
             coalesce($effectiveClinic, '') AS clinic_id,
-            p4_search_name(p.name) AS nn,
-            p4_search_phone(p.phone) AS np,
-            p4_search_phone(CASE WHEN json_valid(p.data) THEN
-              CASE WHEN json_type(p.data, '\$.phone2') IN ('text', 'integer', 'real')
-                THEN json_extract(p.data, '\$.phone2') END END) AS np2,
-            p4_search_code(coalesce(p.file_code, '')) AS fc
-          FROM patients p CROSS JOIN input i
-          WHERE p._deleted = 0 AND trim(p.id) <> ''$owner
-        ), ranked AS (
-          SELECT n.id, n.name, n.file_code, n.clinic_id, n.nn,
-            CASE
-              WHEN (i.nq <> '' AND n.nn = i.nq)
-                OR (i.phone_mode AND (n.np = i.dq OR n.np2 = i.dq))
-                OR (i.cq <> '' AND n.fc = i.cq) THEN 0
-              WHEN (i.nq <> '' AND (instr(n.nn, i.nq) = 1
-                  OR instr(' ' || n.nn, ' ' || i.nq) > 0))
-                OR (i.cq <> '' AND instr(n.fc, i.cq) = 1) THEN 1
-              WHEN (i.nq <> '' AND instr(n.nn, i.nq) > 0)
-                OR (i.phone_mode AND (instr(n.np, i.dq) > 0
-                  OR instr(n.np2, i.dq) > 0)) THEN 2
-              WHEN length(i.nq) >= 3 AND p4_search_similarity(n.nn, i.nq) >= 0.3 THEN 3
-              ELSE -1 END AS bucket
-          FROM normalized n CROSS JOIN input i
-          WHERE (i.selected IS NULL AND i.permits IS NULL) OR n.clinic_id <> ''
-        ), keyed AS (
-          SELECT r.id, r.name, r.file_code, r.clinic_id, r.bucket,
-            CASE WHEN r.bucket = 3 THEN p4_search_simkey(r.nn, i.nq)
-              ELSE r.nn END AS sort_key
-          FROM ranked r CROSS JOIN input i WHERE r.bucket >= 0
+            CAST(substr(m.k,1,1) AS INTEGER) AS bucket,
+            substr(m.k,2) AS sort_key
+          FROM matches m JOIN patients p ON p.id=m.id CROSS JOIN input i
+          WHERE m.k IS NOT NULL
         )
         SELECT id, name, file_code, clinic_id, bucket, sort_key
-        FROM keyed WHERE 1 = 1$cursorSql
+        FROM eligible CROSS JOIN input i
+        WHERE ((i.selected IS NULL AND i.permits IS NULL) OR clinic_id <> '')$cursorSql
         ORDER BY bucket, sort_key COLLATE BINARY, id COLLATE BINARY LIMIT ?
       ''',
         [
-          normalizeSearchName(query),
-          normalizeSearchPhone(query),
-          normalizeLocalFileCodePrefix(query),
-          isPhoneLikeQuery(query) ? 1 : 0,
           selected == null || selected.isEmpty ? null : selected,
           permits == null ? null : jsonEncode(permits),
           if (uid != null) ...[uid, uid, uid, uid],
@@ -154,8 +193,10 @@ class LocalPatientSearchRepository {
     } catch (error) {
       return PatientSearchResult.failed(
         PatientSearchFailure.unreachable,
-        detail: 'local patient search: $error',
+        detail: 'local patient search: ${error.runtimeType}',
       );
+    } finally {
+      binding?.current = previous;
     }
   }
 }

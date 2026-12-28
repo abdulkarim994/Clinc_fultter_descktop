@@ -104,25 +104,42 @@ String escapeLikePattern(String s) =>
 
 final RegExp _trgmWord = RegExp(r'[\p{L}\p{N}]+', unicode: true);
 
-Set<String> _trigrams(String s) {
-  final out = <String>{};
+// A Unicode scalar uses at most 21 bits. A triple fits exactly in a
+// native 63-bit positive integer, without allocating substrings per triple.
+// JS bitwise operations truncate at 32 bits. Use the literal triple there.
+Object _triple(int a, int b, int c) => identical(1, 1.0)
+    ? String.fromCharCodes([a, b, c])
+    : (a << 42) | (b << 21) | c;
+
+Set<Object> _trigrams(String s) {
+  final out = <Object>{};
   for (final m in _trgmWord.allMatches(s.toLowerCase())) {
-    final w = '  ${m.group(0)!} ';
-    final cps = w.runes.toList();
-    for (var i = 0; i + 2 < cps.length; i++) {
-      out.add(String.fromCharCodes(cps.sublist(i, i + 3)));
+    var a = 32, b = 32;
+    for (final c in m.group(0)!.runes) {
+      out.add(_triple(a, b, c));
+      a = b;
+      b = c;
     }
+    out.add(_triple(a, b, 32));
   }
   return out;
+}
+
+class SearchTrigrams {
+  SearchTrigrams(String query) : _query = _trigrams(query);
+  final Set<Object> _query;
+  double similarity(String name) {
+    if (_query.isEmpty) return 0;
+    final terms = _trigrams(name);
+    var shared = 0;
+    for (final term in terms) {
+      if (_query.contains(term)) shared++;
+    }
+    return shared / (terms.length + _query.length - shared);
+  }
 }
 
 /// تقريبُ `similarity(a, b)` في pg_trgm: ثلاثياتُ كلِّ كلمةٍ (محارفُ حرفية/
 /// رقمية) مُبطَّنةً بفراغين قبلها وفراغٍ بعدها، ثم |A∩B| / |A∪B|.
 /// يُستعمل في توأم الاختبار (FakeSyncServer) للدلو 3 «مشابه» وحدَه.
-double trigramSimilarity(String a, String b) {
-  final ta = _trigrams(a);
-  final tb = _trigrams(b);
-  if (ta.isEmpty || tb.isEmpty) return 0;
-  final shared = ta.intersection(tb).length;
-  return shared / (ta.length + tb.length - shared);
-}
+double trigramSimilarity(String a, String b) => SearchTrigrams(b).similarity(a);

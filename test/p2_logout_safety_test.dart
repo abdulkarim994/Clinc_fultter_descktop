@@ -406,6 +406,38 @@ void main() {
       if (tmp.existsSync()) tmp.deleteSync(recursive: true);
     });
 
+    test('failed cleanup rolls back search and files and blocks the new account', () {
+      final db = c.read(localDbProvider);
+      final auth = c.read(authProvider.notifier);
+      setLastUid(db, 'acc-A');
+      _seedCleanAccount(db);
+      final dir = Directory('${tmp.path}/xray_images')..createSync(recursive: true);
+      final file = File('${dir.path}/test')..writeAsStringSync('synthetic');
+      db.execute("""CREATE TRIGGER fail_cleanup BEFORE DELETE ON records
+        BEGIN SELECT RAISE(ABORT, 'simulated storage failure'); END""");
+      expect(() => auth.handleAccountSwitchForTest('acc-B'),
+          throwsA(isA<AccountSwitchBlocked>()));
+      expect(lastUid(db), 'acc-A');
+      expect(hasPendingAccountWipe(db), isTrue);
+      expect(file.existsSync(), isTrue);
+      expect(_count(db, 'patients'), 1);
+      for (final t in ['patients_fts', 'patients_tri']) {
+        if (_tableExists(db, t)) expect(_count(db, t), 1);
+      }
+      db.execute('DROP TRIGGER fail_cleanup');
+      auth.handleAccountSwitchForTest('acc-B');
+      expect(lastUid(db), 'acc-B');
+      expect(hasPendingAccountWipe(db), isFalse);
+      expect(file.existsSync(), isFalse);
+      expect(_count(db, 'patients'), 0);
+      db.execute("INSERT INTO patients(id,name,_dirty) VALUES ('new','سارة',0)");
+      for (final t in ['patients_fts', 'patients_tri']) {
+        if (_tableExists(db, t)) {
+          expect(db.queryFirst('SELECT pid FROM $t')!['pid'], 'new');
+        }
+      }
+    });
+
     test('تبديل الحساب فوق تعديلٍ لم يُرفع: يُرفض بلا مسح؛ '
         'وبعد رفعه يمرّ ويمسح', () {
       final db = c.read(localDbProvider);

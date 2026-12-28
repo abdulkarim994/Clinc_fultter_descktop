@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 from time import perf_counter
+from statistics import median
 
 import psycopg2.extras
 
@@ -52,13 +53,34 @@ try:
       ('00000000-0000-0000-0000-000000000002','records','another','a','{"patient_id":"p"}');
     ANALYZE sync_rows;
     """)
-    cur.execute("""EXPLAIN (ANALYZE,BUFFERS,FORMAT JSON)
-        SELECT id FROM sync_rows WHERE user_id=auth.uid() AND entity IN ('records','prosthetics')
-        AND nullif(btrim(payload->>'patient_id'),'')='p' AND NOT _deleted AND clinic_id='a'
-        ORDER BY payload->>'date' DESC,id DESC LIMIT 21""")
-    plan = cur.fetchone()[0][0]
-    assert 'live_patient' in str(plan), 'patient index was not selected'
-    print('indexed lookup ms', plan['Execution Time'])
+    def report(label, samples):
+        print(label, 'n', len(samples), 'median_ms', round(median(samples), 3),
+              'p95_ms', round(sorted(samples)[28], 3))
+
+    # Only the synthetic index created above is varied, inside a savepoint.
+    for indexed in [False, True]:
+        cur.execute('savepoint measurement')
+        if not indexed:
+            cur.execute('drop index live_patient')
+        reads, writes = [], []
+        for _ in range(30):
+            cur.execute("""EXPLAIN (ANALYZE,BUFFERS,FORMAT JSON)
+                SELECT id FROM sync_rows WHERE user_id=auth.uid() AND entity IN ('records','prosthetics')
+                AND nullif(btrim(payload->>'patient_id'),'')='p' AND NOT _deleted AND clinic_id='a'
+                ORDER BY payload->>'date' DESC,id DESC LIMIT 21""")
+            plan = cur.fetchone()[0][0]
+            assert ('live_patient' in str(plan)) == indexed
+            reads.append(plan['Execution Time'])
+            cur.execute('savepoint batch')
+            cur.execute("""EXPLAIN (ANALYZE,BUFFERS,FORMAT JSON)
+                INSERT INTO sync_rows(user_id,entity,id,clinic_id,payload)
+                  SELECT auth.uid(),'records','write-'||i,'a','{"patient_id":"p"}'
+                  FROM generate_series(1,100) i""")
+            writes.append(cur.fetchone()[0][0]['Execution Time'])
+            cur.execute('rollback to batch; release batch')
+        report(f'lookup indexed={indexed}', reads)
+        report(f'write100 indexed={indexed}', writes)
+        cur.execute('rollback to measurement; release measurement')
     cur.execute(sql.read_text())
     cur.execute(sql.read_text())  # compatible repeat before exercising the caller role
     cur.execute("SET LOCAL ROLE authenticated")
@@ -66,6 +88,15 @@ try:
         cur.execute("select public.clinic_profile_page_v1(%s,%s,%s,%s)",
                     (patient, clinic, section, psycopg2.extras.Json(cursor) if cursor else None))
         return cur.fetchone()[0]
+
+    for key in [None, read('visits')['next']]:
+        times = []
+        for _ in range(30):
+            start = perf_counter()
+            data = read('visits', key)
+            times.append((perf_counter()-start)*1000)
+            assert len(data['rows']) == 20
+        report('rpc page 1' if key is None else 'rpc page 2', times)
 
     seen = []
     cursor = None
