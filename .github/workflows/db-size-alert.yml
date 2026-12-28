@@ -1,30 +1,6 @@
-# ============================================================================
-#  م338 — إنذارُ حجمِ الخادم قبل أن يتوقّف عن قبول البيانات
-# ============================================================================
-#
-#  🔴 العطلُ الذي يمنعه
-#  ────────────────────
-#  الخطةُ المجانيةُ سقفُها **500 م.ب**، وعند تجاوزه يدخل المشروعُ **وضعَ
-#  قراءةٍ فقط**: كلُّ `INSERT` يُرفض. فالعيادةُ تكتب سجلاً فلا يُحفظ على
-#  الخادم — **بلا إنذارٍ سابقٍ ولا رسالةٍ مفهومة**.
-#
-#  والمقيسُ اليوم (2026-09-03): **58 م.ب = 11.6%**. فالإنذارُ يُبنى الآن
-#  لأنّ بناءَه بعد الامتلاء لا معنى له.
-#
-#  🔴 ولماذا وظيفةٌ في CI لا فحصٌ داخلَ التطبيق
-#  ────────────────────────────────────────────
-#  الحجمُ خصيصةُ **المشروع** لا المستخدم، وقراءتُه تحتاج رمزَ إدارةٍ لا
-#  يصحّ أن يحمله عميلٌ يُوزَّع على أجهزة. ونظيرُ ذلك مُجرَّبٌ ويعمل:
-#  `error-digest.yml` — فهذا محاكاةٌ له لا نمطٌ جديد.
-#
-#  🔴 وحاجزٌ لا يكذب
-#  ─────────────────
-#  لو أخفقت القراءةُ (رمزٌ منتهٍ · مشروعٌ موقوف · شبكة) **تسقط الوظيفةُ
-#  صريحاً**. مراقبٌ يخرج أخضرَ وهو عاجزٌ عن القراءة أسوأُ من لا مراقب —
-#  فهو يُطمئن كذباً بينما القاعدةُ تمتلئ.
-#
-#  السرُّ المطلوب: SUPABASE_MGMT_TOKEN (نفسُه المستعملُ في النسخ والملخّص).
-
+# مراقبة حصة قاعدة البيانات بوحدات ميغابايت عشرية. مراقبة القرص وWAL مستقلة.
+# https://supabase.com/docs/guides/platform/database-size
+# مهمة Supabase اليومية تحفظ آخر قراءة حتى عند غياب رمز الإدارة في GitHub.
 name: إنذار حجم الخادم
 
 on:
@@ -55,8 +31,10 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: التحقق من السرّ
+        env:
+          SUPABASE_MGMT_TOKEN: ${{ secrets.SUPABASE_MGMT_TOKEN }}
         run: |
-          if [ -z "${{ secrets.SUPABASE_MGMT_TOKEN }}" ]; then
+          if [ -z "$SUPABASE_MGMT_TOKEN" ]; then
             echo "✖ أضف SUPABASE_MGMT_TOKEN في Settings → Secrets → Actions" >&2
             exit 1
           fi
@@ -70,7 +48,7 @@ jobs:
           # أكبرُ خمسةِ جداولَ معها الحجمُ الكلّيّ — فالإنذارُ يقول **أين**
           # ذهبت المساحةُ لا أنها نفدت فقط.
           cat > /tmp/q.json <<'JSON'
-          {"query":"select round(pg_database_size(current_database())/1048576.0) as total_mb, (select string_agg(t, ' · ') from (select relname || ' ' || round(pg_total_relation_size(c.oid)/1048576.0) || 'م.ب' as t from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = 'public' and c.relkind = 'r' order by pg_total_relation_size(c.oid) desc limit 5) s) as top_tables"}
+          {"query":"select pg_database_size(current_database())/1000000.0 as total_mb, (select string_agg(t, ' · ') from (select n.nspname || '.' || relname || ' ' || round(pg_total_relation_size(c.oid)/1000000.0) || 'م.ب' as t from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname in ('public','app_private','cron','net','storage') and c.relkind = 'r' order by pg_total_relation_size(c.oid) desc limit 5) s) as top_tables"}
           JSON
           code=$(curl -sS -o /tmp/size.json -w '%{http_code}' -X POST \
             "https://api.supabase.com/v1/projects/$REF/database/query" \
@@ -80,7 +58,7 @@ jobs:
           [ "$code" = "200" ] || [ "$code" = "201" ] || {
             echo "✖ تعذّرت قراءةُ حجم القاعدة (HTTP $code)" >&2
             echo "  الأرجح: رمزُ الإدارة منتهٍ، أو المشروعُ موقوفٌ لخمولِ أسبوع." >&2
-            cat /tmp/size.json >&2; exit 1; }
+            exit 1; }
 
           python3 - <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
           import json, os
@@ -93,8 +71,8 @@ jobs:
           mb = float(rows[0]['total_mb'])
           top = rows[0].get('top_tables') or ''
           pct = 100.0 * mb / LIMIT_MB
-          level = 'crit' if mb >= CRIT_MB else 'warn' if mb >= WARN_MB else 'ok'
-          icon = {'ok': '✅', 'warn': '🟠', 'crit': '🔴'}[level]
+          level = 'urgent' if pct >= 95 else 'crit' if mb >= CRIT_MB else 'warn' if mb >= WARN_MB else 'ok'
+          icon = {'ok': '✅', 'warn': '🟠', 'crit': '🔴', 'urgent': '🔴'}[level]
           with open(os.environ['GITHUB_ENV'], 'a') as env:
               env.write(f'DB_MB={mb:.0f}\nDB_PCT={pct:.1f}\nDB_LEVEL={level}\n')
           print(f'## {icon} حجمُ القاعدة: **{mb:.0f} م.ب** من {LIMIT_MB} '
@@ -107,8 +85,7 @@ jobs:
           if level == 'ok':
               print('لا إجراء. وعند التجاوز تُفتح مسألةٌ يصلك إشعارُها.')
           else:
-              print('**ماذا يعني التجاوز**: عند 500 م.ب يدخل المشروعُ وضعَ '
-                    '**قراءةٍ فقط** — العيادةُ تكتب فلا يُحفظ على الخادم.')
+              print('تتبع الحصة حجم قاعدة البيانات. راجع استخدام القرص وسجلات WAL في لوحة Supabase أيضًا.')
           PY
 
       - name: فتح مسألة أو تحديثها عند التجاوز
@@ -117,20 +94,17 @@ jobs:
         with:
           script: |
             const mb = process.env.DB_MB, pct = process.env.DB_PCT;
-            const crit = process.env.DB_LEVEL === 'crit';
+            const crit = ['crit', 'urgent'].includes(process.env.DB_LEVEL);
             const url = `${context.serverUrl}/${context.repo.owner}/` +
                         `${context.repo.repo}/actions/runs/${context.runId}`;
             const LABEL = 'حجم-الخادم';
             const body = [
               `${crit ? '🔴 **حرِج**' : '🟠 تنبيه'} — حجمُ القاعدة **${mb} م.ب** (${pct}% من 500).`,
               ``,
-              `**ماذا يحدث عند 500**: المشروعُ يدخل وضعَ **قراءةٍ فقط** —`,
-              `كلُّ حفظٍ جديدٍ يُرفض، والعيادةُ لا ترى سبباً مفهوماً.`,
-              ``,
-              `**الطرقُ الثلاث**: تشغيلُ الأرشيف البارد · أو الانتقالُ إلى`,
-              `خطة Pro (8 غ.ب) · أو حذفُ بياناتٍ تجريبيةٍ إن بقيت.`,
-              ``,
-              `التفصيلُ وأكبرُ الجداول: ${url}`,
+              `راجع نمو الجداول والفهارس والحصة المتاحة. افحص القرص وWAL أيضًا.`,
+              `https://supabase.com/docs/guides/platform/database-size`,
+              `[تفصيل الأحجام](${url})`,
+              `<!-- capacity-${process.env.DB_LEVEL} -->`,
             ].join('\n');
 
             // 🔴 لا مسألةٌ جديدةٌ كلَّ يوم: مسألةٌ واحدةٌ تُحدَّث بتعليق.
@@ -141,6 +115,14 @@ jobs:
               state: 'open', labels: LABEL, per_page: 5,
             });
             if (open.data.length > 0) {
+              const issue = open.data[0];
+              const marker = `<!-- capacity-${process.env.DB_LEVEL} -->`;
+              if (issue.body?.includes(marker)) return;
+              await github.rest.issues.update({
+                owner: context.repo.owner, repo: context.repo.repo,
+                issue_number: issue.number, body,
+                title: `${crit ? '🔴' : '🟠'} حجم القاعدة ${mb} م.ب (${pct}% من 500)`,
+              });
               await github.rest.issues.createComment({
                 owner: context.repo.owner, repo: context.repo.repo,
                 issue_number: open.data[0].number, body,
