@@ -9,7 +9,7 @@
 ///   ناجحة · لا معلّق للدفع · خمول · مرور [minUptime] على الإقلاع · التاريخ
 ///   مسحوبٌ كاملاً.
 /// * لا يُحذف أبداً: `_dirty=1` (عموداً أو كتلة) · ما في `sync_queue` · ما بلا
-///   `server_seq` · سجلٌّ/تركيبةٌ مرتبطةٌ بدينٍ **مفتوح** (متبقٍّ > 0.01 من
+///   `server_seq` · سجلٌّ/تركيبةٌ مرتبطةٌ بدينٍ **مفتوح** (متبقٍّ ≥ 0.01 من
 ///   `recomputeDebts`) · أصلُ الدين ودفعاتُه حين يفتقد دينُها محلياً · سجلُّ
 ///   تحليلٍ `incomeDate` له داخل النافذة · ما ثُبّت (pin) في 24 ساعة.
 /// * الديون نفسُها لا تُخلى إطلاقاً (مفتوحةً أو مسدّدة) — أكثرُ أماناً من
@@ -21,7 +21,8 @@ library;
 
 import 'dart:convert';
 
-import '../../core/utils/js_compat.dart' show jsNumOr0, jsTruthy;
+import '../../core/money.dart' show toCents;
+import '../../core/utils/js_compat.dart' show jsTruthy;
 import '../db/local_db.dart';
 import '../repositories/repositories.dart' show Repositories;
 import 'db_sync.dart' show getMetaValue, setMetaValue;
@@ -369,8 +370,8 @@ class LocalWindowEvictor {
       final id = '${d['id']}';
       all.add(id);
       final rc = recomputeDebts(Map<String, Object?>.from(d));
-      final rem = jsNumOr0(rc['remaining']);
-      if (rem > 0.01) {
+      final remC = toCents(rc['remaining']);
+      if (remC > 0) {
         open.add(id);
         void add(Object? v) {
           if (v != null && '$v'.isNotEmpty && '$v' != 'null') linked.add('$v');

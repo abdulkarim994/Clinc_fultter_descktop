@@ -81,6 +81,9 @@ void main() {
       );
       final c = ProviderContainer(
         overrides: [
+          // The membership guard also needs the same database as the
+          // repositories. Without it, the test falls back to raw history.
+          localDbProvider.overrideWithValue(db.db),
           reposProvider.overrideWithValue(db.repos),
           syncContextProvider.overrideWithValue(ctx),
           apptRangeFetcherProvider.overrideWithValue(tr),

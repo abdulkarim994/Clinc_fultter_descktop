@@ -15,6 +15,7 @@
 /// الفورية (upsertLocal يختم dirty ويركل المحرك).
 library;
 
+import '../../core/money.dart' show formatEditableAmount;
 import '../../core/theme/phone_glass_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -219,7 +220,7 @@ class _QuickVisitSheetState extends ConsumerState<_QuickVisitSheet> {
     final units = jsNumOr0(prosUnitsCtl.text);
     final price = jsNumOr0(prosUnitPriceCtl.text);
     labValueCtl.text =
-        ((units == 0 ? 1 : units) * price).toStringAsFixed(0);
+        formatEditableAmount((units == 0 ? 1 : units) * price);
     setState(() {});
   }
 
@@ -665,7 +666,7 @@ class _QuickVisitSheetState extends ConsumerState<_QuickVisitSheet> {
                         ? null
                         : (prices is Map ? prices[service] : null);
                     if (jsNumOr0(p0) > 0) {
-                      amountCtl.text = jsNumOr0(p0).toStringAsFixed(0);
+                      amountCtl.text = formatEditableAmount(jsNumOr0(p0));
                     }
                   }),
                 ),
@@ -737,8 +738,7 @@ class _QuickVisitSheetState extends ConsumerState<_QuickVisitSheet> {
                       for (final t in labTypes) {
                         if ('${t['name']}' == prosType &&
                             jsTruthy(t['defaultPrice'])) {
-                          prosUnitPriceCtl.text = jsNumOr0(t['defaultPrice'])
-                              .toStringAsFixed(0);
+                          prosUnitPriceCtl.text = formatEditableAmount(jsNumOr0(t['defaultPrice']));
                           break;
                         }
                       }

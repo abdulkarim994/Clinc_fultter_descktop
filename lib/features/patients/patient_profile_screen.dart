@@ -5,6 +5,7 @@
 /// config.treatmentPlans (تُدمج بنيوياً عبر المزامنة).
 library;
 
+import '../../core/money.dart' show formatEditableAmount, fromCents, toCents, shareCents;
 import '../../core/theme/phone_glass_theme.dart';
 import 'dart:async' show unawaited;
 import 'dart:math' as math;
@@ -5962,13 +5963,13 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
       e['id'],
       [isP ? 'prostheticId' : 'recordId'],
     ).any((d) => isP ? d['prostheticId'] == e['id'] : d['recordId'] == e['id']);
-    final canChangeService = !isP && !hasLinkedDebt;
+    final canChangeService = !isP && !hasLinkedDebt && !jsTruthy(e['isDebtPayment']);
 
     final amountCtl = TextEditingController(
-      text: jsNumOr0(isP ? e['total'] : e['amount']).toStringAsFixed(0),
+      text: formatEditableAmount(jsNumOr0(isP ? e['total'] : e['amount'])),
     );
     final labCtl = TextEditingController(
-      text: jsNumOr0(e['labValue']).toStringAsFixed(0),
+      text: formatEditableAmount(jsNumOr0(e['labValue'])),
     );
     var date = '${e['date'] ?? ''}';
     var payment = '${e['payment'] ?? ''}';
@@ -5991,8 +5992,9 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
         builder: (context, setDlg) {
           final amount = jsNumOr0(amountCtl.text);
           final lab = jsNumOr0(labCtl.text);
-          final net = (amount - lab).clamp(0, double.infinity);
-          final doc = net * (prosPct / 100);
+          final netC = toCents(amount) - toCents(lab);
+          final net = fromCents(netC);
+          final doc = fromCents(shareCents(netC, prosPct));
           return AlertDialog(
             title: Text(
               'تعديل ${isP ? 'تركيبة' : 'سجل'}',
@@ -6165,7 +6167,8 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
       // اختيار «بتاريخ السجل» = مسح الحقل؛ «إيراد اليوم» = تعيينه.
       incomeDay = picked == date ? '' : picked;
     }
-    updateRecAmount(
+    if (!mounted) return;
+    final changed = updateRecAmount(
       ref.read(reposProvider),
       ref.read(appConfigProvider),
       id: '${e['id']}',
@@ -6177,6 +6180,12 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
       service: canChangeService ? service : null,
       incomeDate: incomeDay,
     );
+    if (!changed) {
+      _snackMsg(jsTruthy(e['isDebtPayment'])
+          ? 'تعذّر تعديل القسط بأمان. راجع الدفعة في قسم الديون.'
+          : 'تعذّر الحفظ. تحقّق من الدين والدفعات المرتبطة بالسجل.');
+      return;
+    }
     ref.read(patientsRevProvider.notifier).state++;
     ref.read(financeRevProvider.notifier).state++;
     setState(() {});
@@ -6215,13 +6224,17 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
       title: 'حذف السجل',
       msg: 'هل أنت متأكد من حذف هذا السجل؟',
     );
-    if (!ok) return;
-    deleteEntryCascade(
+    if (!ok || !mounted) return;
+    final touched = deleteEntryCascade(
       ref.read(reposProvider),
       ref.read(appConfigProvider),
       id: '${e['id']}',
       source: e['_kind'] == 'p' ? 'p' : 'r',
     );
+    if (touched == 0) {
+      _snackMsg('تعذّر مطابقة السجل بأمان. راجع الدفعات المرتبطة به.');
+      return;
+    }
     ref.read(patientsRevProvider.notifier).state++;
     ref.read(financeRevProvider.notifier).state++;
     setState(() {});

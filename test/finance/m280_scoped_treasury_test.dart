@@ -168,9 +168,13 @@ void main() {
     });
 
     test('٤ — 🔴 حارسُ النظير: التوأمان كلاهما على المصدر المقصور', () {
+      final source = liveCode('lib/features/finance/treasury_read.dart');
+      expect(source, contains('records.getForRange(month, range.toExcl)'));
+      expect(source, contains('repos.debts.getByIds(debtIds.toList())'));
+      expect(source, isNot(contains('debts.getAll(')));
       for (final f in [_mobile, _desktop]) {
         final code = liveCode(f);
-        expect(code.contains('monthMoneyTablesProvider('), isTrue,
+        expect(code.contains('treasuryLocalTablesProvider('), isTrue,
             reason: '$f لا يستعمل المصدرَ المقصور — نقضُ قاعدة النظير '
                 '(§17-٣). هذا الملفُّ نُقض فيه العقدُ مرّتين سابقاً');
       }
@@ -189,8 +193,8 @@ void main() {
       // صفوفُ شهرٍ وتُحسب على شهرٍ غيرِه ⇒ أصفارٌ صامتة.
       for (final f in [_mobile, _desktop]) {
         final code = liveCode(f);
-        expect(code.contains('monthMoneyTablesProvider(month)') ||
-            code.contains('monthMoneyTablesProvider(_month)'),
+        expect(code.contains('treasuryLocalTablesProvider(month)') ||
+            code.contains('treasuryLocalTablesProvider(_month)'),
             isTrue,
             reason: '$f يمرّر شهراً غيرَ المتغيّر المستعمل في الشريحة');
       }

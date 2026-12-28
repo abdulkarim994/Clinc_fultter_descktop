@@ -6,8 +6,7 @@
 ///    وdoctorEarned، **وينشئ سجل الدفعة المرتبط** بخدمة «دفعة تركيبات — X»
 ///    وحقوله _fullAmount/_labAmount/_docAmount ولقطة النسب — وهو السجل الذي
 ///    تتغذى عليه الخزينة والأرشيف (فجوة أصلحتها هذه الجولة: السداد السابق
-///    لم يكن ينشئه). العادي: سجل «دفعة دين — X» بلقطته. paid/partial بحد
-///    0.01 ورسائل التحقق العربية نفسها.
+///    لم يكن ينشئه). العادي: سجل «دفعة دين — X» بلقطته. يصبح الدين مسدّداً عند وصول المتبقي إلى الصفر.
 ///  • **previewInst**: معاينة تقسيم القسط (مخبر/ربح/طبيب/عيادة).
 ///  • **confirmEditDebt**: تعديل اسم/هاتف/ملاحظات/إجمالي مع إعادة اشتقاق
 ///    المتبقي والحالة، وانعكاس الإجمالي الجديد على التركيبة (بحصص لقطتها)
@@ -44,6 +43,7 @@ import '../../data/repositories/repositories.dart';
 import '../../data/sync/merge/recompute.dart' show recomputeDebts;
 import '../patients/audit_log.dart' show appendAudit;
 import 'treasury_logic.dart' show activeInstallments;
+import 'installment_link.dart';
 import '../staff/staff_session.dart' show staffCreatedBy;
 
 typedef JMap = Map<String, Object?>;
@@ -227,6 +227,9 @@ PayInstallmentResult payDebtInstallment(
         debtRow['type'] != stored['type']) {
       throw ArgumentError('تغيّر رصيد الدين. راجع الدفعات قبل إعادة التأكيد.');
     }
+  }
+  if (!completeInstallments(stored)) {
+    throw ArgumentError('تفاصيل الأقساط غير مكتملة. أعد تحميل الدين قبل الدفع.');
   }
   final remC = toCents(debt['remaining']);
   if (amountC > remC) {
@@ -556,7 +559,7 @@ bool cancelDebtInstallment(
   // التلاعب الذي وُجد توقيعُ الإدارة لأجله (انظر رأس staff_gate).
   if (!staffAllowed('debts.manage')) return false;
   final existing = repos.debts.getById(debtId);
-  if (existing == null) return false;
+  if (existing == null || instId.isEmpty || !completeInstallments(existing)) return false;
   var debt = Map<String, Object?>.from(existing);
   final matches = activeInstallments(
     debt,
@@ -577,18 +580,20 @@ bool cancelDebtInstallment(
   ];
   // دفعة صفر/ج — إلغاء الدفعة وحذف سجلها ذرّياً: لا دينَ عُكست دفعته بينما
   // سجل الخزينة باقٍ (أو العكس) عند انهيار بينهما.
-  // Never void an arbitrary same-day payment. With legacy rows accept a
-  // unique match only, and leave both sides intact if details are missing.
-  final rid = '${inst['recordId'] ?? ''}';
-  final linked = repos.records.getByDebtId(debtId).where((r) {
-    if (!jsTruthy(r['isDebtPayment'])) return false;
-    if (rid.isNotEmpty) return '${r['id']}' == rid;
-    return inst['date'] != null &&
-        r['date'] == inst['date'] &&
-        toCents(jsOr(r['_fullAmount'], r['amount'])) == toCents(instAmt) &&
-        (!jsTruthy(inst['payment']) || r['payment'] == inst['payment']);
+  // Confirm the inverse link against the original list before the void.
+  final receipts = repos.records.getByDebtId(debtId);
+  final items = existing['installments'] as List;
+  final linked = receipts.where((r) {
+    if (!jsTruthy(r['isDebtPayment']) || r['clinic'] != existing['clinic']) {
+      return false;
+    }
+    return jsTruthy(inst['recordId'])
+        ? inst['recordId'] == r['id']
+        : samePayment(r, inst);
   }).toList();
-  if (linked.length != 1 || !jsTruthy(linked.single['id'])) return false;
+  if (linked.length != 1) return false;
+  final index = matchingInstallment(repos, items, linked.single, receipts: receipts);
+  if (index < 0 || '${items[index]['id']}' != instId) return false;
   repos.db.transaction(() {
     _stampVoidAndDelete(
       repos.records, '${linked.single['id']}', reason: 'إلغاء دفعة',

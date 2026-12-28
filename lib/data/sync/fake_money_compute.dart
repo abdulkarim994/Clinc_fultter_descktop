@@ -73,6 +73,25 @@ double _n0(Object? v) {
 class _Rounder {
   _Rounder(this.halfEven);
   final bool halfEven;
+  // Independent decimal oracle for the SQL numeric conversion. Keep the
+  // deliberately broken half-even variant to exercise parity detection.
+  int scaled(double value, int multiplier, int divisor) {
+    final parts = value.abs().toString().split('e');
+    final digits = parts.first.split('.');
+    final exponent = (parts.length == 2 ? int.parse(parts.last) : 0)
+        - (digits.length == 2 ? digits.last.length : 0);
+    final top = BigInt.parse(digits.join(), radix: 10) *
+        BigInt.from(multiplier.abs()) *
+        BigInt.from(10).pow(exponent > 0 ? exponent : 0);
+    final bottom = BigInt.from(divisor) *
+        BigInt.from(10).pow(exponent < 0 ? -exponent : 0);
+    final q = top ~/ bottom;
+    final compare = ((top % bottom) * BigInt.two).compareTo(bottom);
+    final increment = compare > 0 || (compare == 0 && (!halfEven || q.isOdd));
+    final magnitude = q.toInt() + (increment ? 1 : 0);
+    return (value < 0) != (multiplier < 0) ? -magnitude : magnitude;
+  }
+
   int round(double y) {
     if (halfEven) {
       final f = y.floorToDouble();
@@ -93,12 +112,12 @@ class _Rounder {
 class _Agg {
   int recCount = 0, cashC = 0, xferC = 0, shareRawC = 0;
   int pdFullC = 0, pdLabC = 0, pdClinC = 0, pdDocC = 0;
-  double pdDocCashF = 0, pdDocXferF = 0;
-  double aCashF = 0, bCashF = 0, aXferF = 0, bXferF = 0, pdAmtF = 0;
+  int pdDocCashC = 0, pdDocXferC = 0;
+  int pdAmtC = 0;
   int bCashC = 0, bXferC = 0, bCount = 0, cCount = 0;
   int eCashC = 0, eXferC = 0, anCashC = 0, anXferC = 0;
   int prosCount = 0, ndTotalC = 0, ndLabC = 0, ndClinC = 0, ndDocC = 0;
-  double ndDocCashF = 0, ndDocXferF = 0, ndTotalF = 0;
+  int ndDocCashC = 0, ndDocXferC = 0;
 }
 
 String _next(String m) {
@@ -117,7 +136,7 @@ List<ServerSnapshotRow> fakeComputeMoneyMonth({
   List<String>? memberClinics,
 }) {
   final rd = _Rounder(deviations.contains('halfEven'));
-  int c(double x) => rd.round(x * 100);
+  int c(double x) => rd.scaled(x, 100, 1);
   final nx = _next(month);
   bool inMonth(Object? d) {
     if (d == null) return false;
@@ -200,16 +219,16 @@ List<ServerSnapshotRow> fakeComputeMoneyMonth({
     return 0;
   }
 
-  var expSum = 0.0;
+  var expC = 0;
   for (final p in live('expenses')) {
     final d = p['date'];
     if (d == null) continue;
     final s = '$d';
     if (s.compareTo('$month-01') >= 0 && s.compareTo('$nx-01') < 0) {
-      expSum += expAmt(p['amount']);
+      expC += c(expAmt(p['amount']));
     }
   }
-  final expC = c(expSum);
+
 
   // yr/analyses: isAnalysis (true/1/'1'/'true') ويومُ الدخل.
   bool anFlag(Object? v) => v == true || v == 1 || v == '1' || v == 'true';
@@ -258,18 +277,14 @@ List<ServerSnapshotRow> fakeComputeMoneyMonth({
         } else {
           a.xferC += amtC;
         }
-        a.shareRawC += c(amtF * (pct(p) / 100));
+        a.shareRawC += rd.scaled(pct(p), amtC, 100);
       }
-      if (fa && cash) a.aCashF += amtF;
-      if (fa && !cash) a.aXferF += amtF;
       if (fb) {
         a.bCount++;
         if (cash) {
           a.bCashC += amtC;
-          a.bCashF += amtF;
         } else {
           a.bXferC += amtC;
-          a.bXferF += amtF;
         }
       }
       if (pd) {
@@ -279,11 +294,11 @@ List<ServerSnapshotRow> fakeComputeMoneyMonth({
         a.pdClinC += c(payClin(p));
         a.pdDocC += c(pdDoc(p));
         if (cash) {
-          a.pdDocCashF += pdDoc(p);
+          a.pdDocCashC += c(pdDoc(p));
         } else {
-          a.pdDocXferF += pdDoc(p);
+          a.pdDocXferC += c(pdDoc(p));
         }
-        a.pdAmtF += amtF;
+        a.pdAmtC += amtC;
       }
       if (fe) {
         if (cash) {
@@ -306,14 +321,13 @@ List<ServerSnapshotRow> fakeComputeMoneyMonth({
       if (_truthy(p['isDebt'])) continue;
       final cash = isCash(p['payment']);
       a.ndTotalC += c(_n0(p['total']));
-      a.ndTotalF += _n0(p['total']);
       a.ndLabC += c(_n0(p['labValue']));
       a.ndClinC += c(_n0(p['clinicShare']));
       a.ndDocC += c(_n0(p['doctorShare']));
       if (cash) {
-        a.ndDocCashF += _n0(p['doctorShare']);
+        a.ndDocCashC += c(_n0(p['doctorShare']));
       } else {
-        a.ndDocXferF += _n0(p['doctorShare']);
+        a.ndDocXferC += c(_n0(p['doctorShare']));
       }
     }
     return a;
@@ -327,20 +341,20 @@ List<ServerSnapshotRow> fakeComputeMoneyMonth({
     int prosRevC,
     int labC,
     int prosClinC,
-    double pcashF,
-    double pxferF,
-    double pdocF,
+    int pcashC,
+    int pxferC,
+    int pdocC,
     int grandC,
-    double doctorF,
+    int doctorC,
     int clinicC,
   }) derive(_Agg a) {
     final totalC = a.cashC + a.xferC;
     final s = a.shareRawC;
     final docRec = s >= 0 ? (s + 50) ~/ 100 : -((-s + 50) ~/ 100);
     final prosRevC = a.ndTotalC + a.pdFullC;
-    final pcashF = a.ndDocCashF + a.pdDocCashF;
-    final pxferF = a.ndDocXferF + a.pdDocXferF;
-    final pdocF = pcashF + pxferF;
+    final pcashC = a.ndDocCashC + a.pdDocCashC;
+    final pxferC = a.ndDocXferC + a.pdDocXferC;
+    final pdocC = pcashC + pxferC;
     final recClinC = totalC - docRec * 100;
     final prosClinC = a.ndClinC + a.pdClinC;
     return (
@@ -350,11 +364,11 @@ List<ServerSnapshotRow> fakeComputeMoneyMonth({
       prosRevC: prosRevC,
       labC: a.ndLabC + a.pdLabC,
       prosClinC: prosClinC,
-      pcashF: pcashF,
-      pxferF: pxferF,
-      pdocF: pdocF,
+      pcashC: pcashC,
+      pxferC: pxferC,
+      pdocC: pdocC,
       grandC: totalC + prosRevC,
-      doctorF: docRec.toDouble() + pdocF,
+      doctorC: docRec * 100 + pdocC,
       clinicC: recClinC + prosClinC,
     );
   }
@@ -418,9 +432,7 @@ List<ServerSnapshotRow> fakeComputeMoneyMonth({
   if (memberClinics == null) {
     final a = agg(null);
     final d = derive(a);
-    final archCashF = a.aCashF + a.bCashF;
-    final archXferF = a.aXferF + a.bXferF;
-    final archPTotalF = a.ndTotalF + a.pdAmtF;
+    final archProsC = a.ndTotalC + a.pdAmtC;
     out.add(row('*', {
       'report/recCount': a.recCount,
       'report/recCash': a.cashC,
@@ -432,9 +444,9 @@ List<ServerSnapshotRow> fakeComputeMoneyMonth({
       'report/prosRevenue': d.prosRevC,
       'report/prosLabCost': d.labC,
       'report/prosProfit': d.prosRevC - d.labC,
-      'report/prosDoctor': c(d.pdocF),
+      'report/prosDoctor': d.pdocC,
       'report/prosClinic': d.prosClinC,
-      'report/doctorTotal': c(d.doctorF),
+      'report/doctorTotal': d.doctorC,
       'report/clinicTotal': d.clinicC,
       'report/grandTotal': d.grandC,
       'treasury/cash': a.cashC,
@@ -445,28 +457,28 @@ List<ServerSnapshotRow> fakeComputeMoneyMonth({
       'analyses/total': a.anCashC + a.anXferC,
       'analyses/cash': a.anCashC,
       'analyses/transfer': a.anXferC,
-      'archive/cash': c(archCashF),
-      'archive/xfer': c(archXferF),
-      'archive/prosDoc': c(d.pdocF),
-      'archive/prosTotal': c(archPTotalF),
-      'archive/total': c(archCashF + archXferF + archPTotalF),
+      'archive/cash': a.cashC,
+      'archive/xfer': a.xferC,
+      'archive/prosDoc': d.pdocC,
+      'archive/prosTotal': archProsC,
+      'archive/total': a.cashC + a.xferC + archProsC,
       'archive/inMem':
           (a.recCount + a.bCount + a.cCount + a.prosCount) > 0 ? 1 : 0,
       'yt/cash': a.eCashC + a.bCashC,
       'yt/xfer': a.eXferC + a.bXferC,
-      'yt/prosDoc': c(d.pdocF),
-      'yt/prosCash': c(d.pcashF),
-      'yt/prosXfer': c(d.pxferF),
+      'yt/prosDoc': d.pdocC,
+      'yt/prosCash': d.pcashC,
+      'yt/prosXfer': d.pxferC,
       'yr/analyses': anRevC,
       'exp/total': expC,
     }));
   }
 
-  final cl = <({String nm, int grand, double doc, int clin, int lab})>[];
+  final cl = <({String nm, int grand, int doc, int clin, int lab})>[];
   for (final nm in names) {
     final d = derive(agg(nm));
-    if (d.grandC != 0 || d.doctorF != 0 || d.clinicC != 0) {
-      cl.add((nm: nm, grand: d.grandC, doc: d.doctorF, clin: d.clinicC, lab: d.labC));
+    if (d.grandC != 0 || d.doctorC != 0 || d.clinicC != 0) {
+      cl.add((nm: nm, grand: d.grandC, doc: d.doctorC, clin: d.clinicC, lab: d.labC));
     }
   }
   cl.sort((x, y) {
@@ -478,7 +490,7 @@ List<ServerSnapshotRow> fakeComputeMoneyMonth({
     if (memberClinics != null && !memberClinics.contains(x.nm)) continue;
     out.add(row('c:${x.nm}', {
       'revenue': x.grand,
-      'doctor': c(x.doc),
+      'doctor': x.doc,
       'clinicShare': x.clin,
       'lab': x.lab,
       'ord': i,

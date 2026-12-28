@@ -9,6 +9,7 @@ import 'package:dental_clinic_flutter/features/finance/statement_logic.dart' as 
 import 'package:dental_clinic_flutter/features/finance/treasury_balance.dart';
 import 'package:dental_clinic_flutter/features/finance/treasury_logic.dart' as treasury;
 import 'package:dental_clinic_flutter/features/print/treatment_tables.dart' show buildTreatmentTables;
+import 'package:dental_clinic_flutter/features/patients/profile_actions.dart' as profile;
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/phase3_patient_fixture.dart';
@@ -251,8 +252,56 @@ void main() {
       });
     }
     expect(actions.cancelDebtInstallment(repos, const {}, id, 'i1'), isFalse);
+    expect(profile.deleteEntryCascade(repos, const {}, id: 'r1', source: 'r'), 0);
+    expect(profile.updateRecAmount(repos, const {},
+        id: 'r1', type: 'r', newAmount: 8), isFalse);
     expect(repos.records.getByDebtId(id), hasLength(2));
     expect(repos.debts.getById(id)!['remaining'], 10);
+    // With only one receipt loaded, two candidate installments still conflict.
+    repos.records.delete('r2');
+    expect(actions.cancelDebtInstallment(repos, const {}, id, 'i1'), isFalse);
+    expect(repos.records.getById('r1'), isNotNull);
+  });
+
+  test('profile edits move the receipt and its installment together or neither', () {
+    final fixture = Phase3PatientFixture();
+    addTearDown(fixture.dispose);
+    final repos = fixture.repos;
+    const id = 'debt-fixture';
+    repos.records.upsertLocal({
+      'id': 'origin', 'clinic': 'A', 'amount': 20, 'debtId': id,
+      'isDebt': 1, 'payment': 'دين', 'date': '2025-01-05',
+    });
+    repos.debts.upsertLocal({
+      'id': id, 'name': 'اختبار', 'type': 'regular', 'clinic': 'A',
+      'date': '2025-01-05', 'total': 20, 'remaining': 20, 'paidAmount': 0,
+      'status': 'unpaid', 'installments': <Row>[], 'recordId': 'origin',
+    });
+    Row read() => repos.debts.getById(id)!;
+    final receipt = actions.payDebtInstallment(repos, const {}, read(),
+        amount: 10, date: '2025-01-06', payment: 'كاش', requestId: 'one').payRecordId;
+    bool edit(num amount) => profile.updateRecAmount(repos, const {},
+        id: receipt, type: 'r', newAmount: amount, date: '2025-02-07',
+        incomeDate: '2025-02-08', payment: 'تحويل');
+    expect(edit(12.35), isTrue);
+    expect(edit(20.01), isFalse);
+    expect(profile.updateRecAmount(repos, const {},
+        id: 'origin', type: 'r', newAmount: 12.34), isFalse);
+    expect(repos.records.getById('origin')!['amount'], 20);
+    expect(read()['total'], 20);
+    expect(toCents(read()['paidAmount']), 1235);
+    expect(toCents(read()['remaining']), 765);
+    final row = repos.records.getById(receipt)!;
+    expect(toCents(row['_fullAmount']), 1235);
+    for (final entry in [row, (read()['installments'] as List).single as Map]) {
+      expect(toCents(entry['amount']), 1235);
+      expect(entry['date'], '2025-02-07');
+      expect(entry['incomeDate'], '2025-02-08');
+      expect(entry['payment'], 'تحويل');
+    }
+    expect(profile.deleteEntryCascade(repos, const {}, id: receipt, source: 'r'), 2);
+    expect(toCents(read()['remaining']), 2000);
+    expect(profile.deleteEntryCascade(repos, const {}, id: receipt, source: 'r'), 0);
   });
 
   test('one confirmation posts once, fresh equal payment and void stay atomic', () {

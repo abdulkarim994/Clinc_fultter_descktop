@@ -8,6 +8,8 @@
 ///     العيادة) ويزيل قسطه من القائمة.
 library;
 
+import '../finance/installment_link.dart';
+import '../staff/staff_gate.dart' show staffAllowed;
 import 'audit_log.dart' show appendAudit;
 import 'treatment_plan_store.dart';
 import '../../core/money.dart' show fromCents, quantize, shareCents, toCents;
@@ -66,7 +68,44 @@ void _stampVoidAndDelete(
   repo.delete(id);
 }
 
-void _syncLinkedOriginDebt(
+bool _syncPayment(Repositories repos, JMap old, JMap row) {
+  if (!staffAllowed('debts.manage') || !jsTruthy(old['debtId'])) return false;
+  final debt = repos.debts.getById('${old['debtId']}');
+  if (debt == null || debt['clinic'] != old['clinic']) return false;
+  if (!completeInstallments(debt)) return false;
+  final items = [...?(debt['installments'] as List?)];
+  final index = matchingInstallment(repos, items, old);
+  if (index < 0) return false;
+  final item = items[index] as Map;
+  final oldC = toCents(old['_fullAmount'] ?? old['amount']);
+  final newC = toCents(row['amount']);
+  if (newC <= 0) return false;
+  // The lab and doctor allocations of downstream prosthetic installments
+  // cannot be changed by editing the gross amount of a single receipt.
+  if (debt['type'] == 'prosthetic' || old['_docAmount'] != null) {
+    if (toCents(old['amount']) != newC) return false;
+  } else {
+    row['_fullAmount'] = row['amount'];
+  }
+  final next = <String, Object?>{
+    ...Map<String, Object?>.from(item),
+    'recordId': row['id'],
+    'amount': row['_fullAmount'] ?? row['amount'],
+    'date': row['date'],
+    if (jsTruthy(row['payment'])) 'payment': row['payment'],
+  };
+  _applyIncomeDate(next, '${row['incomeDate'] ?? ''}');
+  items[index] = next;
+  final updated = recomputeDebts({...debt, 'installments': items});
+  final total = toCents(debt['total'] ?? debt['totalAmount'] ?? debt['total_amount']);
+  final paid = toCents(updated['paidAmount']);
+  if (paid > total) return false;
+  if (newC != oldC) row['debtPaymentType'] = paid == total ? 'full' : 'partial';
+  repos.debts.upsertLocal(updated, base: debt);
+  return true;
+}
+
+bool _syncLinkedOriginDebt(
   Repositories repos, {
   required String type,
   required JMap oldRow,
@@ -82,16 +121,21 @@ void _syncLinkedOriginDebt(
     final field = type == 'p' ? 'prostheticId' : 'recordId';
     for (final d in repos.debts.getByJsonFieldIn(field, ['${oldRow['id']}'])) {
       if (d[field] == oldRow['id']) {
+        if (debt != null) return false;
         debt = d;
-        break;
       }
     }
   }
-  if (debt == null) return;
-  final paidC = toCents(debt['paidAmount']);
+  if (debt == null) return !jsTruthy(oldRow['isDebt']) && rawDebtId.isEmpty;
+  if (debt['clinic'] != oldRow['clinic']) return false;
+  final origin = debt[type == 'p' ? 'prostheticId' : 'recordId'];
+  if (jsTruthy(origin) && origin != oldRow['id']) return false;
+  final paidC = toCents(debt['paidAmount'] ?? recomputeDebts(debt)['paidAmount']);
   final newC = toCents(newAmount);
-  final unpaid = '${debt['status'] ?? ''}' == 'unpaid' || paidC <= 1;
-  if (!unpaid && newC < paidC) return;
+  if (newC < paidC) return false;
+  if (type == 'p' && paidC > 0 && toCents(labValue) != toCents(debt['labValue'])) {
+    return false;
+  }
   final nextDebt = recomputeDebts({
     ...debt,
     'total': newAmount,
@@ -99,7 +143,9 @@ void _syncLinkedOriginDebt(
     'total_amount': newAmount,
     if (type == 'p' && labValue != null) 'labValue': labValue,
   });
+  if (toCents(nextDebt['paidAmount']) != paidC) return false;
   repos.debts.upsertLocal(nextDebt, base: debt);
+  return true;
 }
 
 /// updateRecAmount — يعيد true عند التطبيق.
@@ -152,14 +198,16 @@ bool updateRecAmount(
         '_audit': appendAudit(old, changes),
       };
       _applyIncomeDate(row, incomeDate);
-      repos.prosthetics.upsertLocal(row, base: old);
-      _syncLinkedOriginDebt(
+      if (!_syncLinkedOriginDebt(
         repos,
         type: 'p',
         oldRow: old,
         newAmount: qAmount,
         labValue: lab,
-      );
+      )) {
+        return false;
+      }
+      repos.prosthetics.upsertLocal(row, base: old);
       recordAudit(
         repos.db,
         action: 'record.edit',
@@ -187,13 +235,17 @@ bool updateRecAmount(
       '_audit': appendAudit(old, changes),
     };
     _applyIncomeDate(row, incomeDate);
-    repos.records.upsertLocal(row, base: old);
-    _syncLinkedOriginDebt(
+    if (jsTruthy(old['isDebtPayment'])) {
+      if (!_syncPayment(repos, old, row)) return false;
+    } else if (!_syncLinkedOriginDebt(
       repos,
       type: 'r',
       oldRow: old,
       newAmount: qAmount,
-    );
+    )) {
+      return false;
+    }
+    repos.records.upsertLocal(row, base: old);
     recordAudit(
       repos.db,
       action: 'record.edit',
@@ -265,97 +317,63 @@ int deleteEntryCascade(
     if (r == null) return 0;
 
     // حذف سجل دفعة: عكسها على دينها مع تحويل القسط إلى شاهد حذف متزامن.
-    if (jsTruthy(r['isDebtPayment']) && jsTruthy(r['debtId'])) {
+    if (jsTruthy(r['isDebtPayment'])) {
+      if (!staffAllowed('debts.manage') || !jsTruthy(r['debtId'])) return 0;
       final debt0 = repos.debts.getById('${r['debtId']}');
-      if (debt0 != null) {
-        var debt = Map<String, Object?>.from(debt0);
-        final recAmt = jsNumOr0(r['amount']);
-        final ip = debt['type'] == 'prosthetic';
-        num fullPayAmt = recAmt;
-        final insts = [...?(debt['installments'] as List?)];
-        var idx = -1;
-        for (var i = 0; i < insts.length; i++) {
-          final x = insts[i];
-          if (x is Map && x['recordId'] == id && !jsTruthy(x['_deleted'])) {
-            idx = i;
-            break;
-          }
+      if (debt0 == null || debt0['clinic'] != r['clinic']) return 0;
+      if (!completeInstallments(debt0)) return 0;
+      var debt = Map<String, Object?>.from(debt0);
+      final ip = debt['type'] == 'prosthetic';
+      final insts = [...?(debt['installments'] as List?)];
+      final idx = matchingInstallment(repos, insts, r);
+      if (idx < 0) return 0;
+      final activeBefore = activeInstallments(insts);
+      final allHaveDocAmt =
+          activeBefore.isNotEmpty &&
+          activeBefore.every((el) => el['docAmount'] != null);
+      final willTombstone =
+          insts[idx] is Map &&
+          (insts[idx] as Map)['id'] != null &&
+          '${(insts[idx] as Map)['id']}'.isNotEmpty;
+      if (ip && (!willTombstone || !allHaveDocAmt)) {
+        final int removedDocC;
+        if (r.containsKey('_docAmount')) {
+          removedDocC = toCents(r['_docAmount']);
+        } else {
+          final snap = r['_rateSnapshot'];
+          final dp = snap is Map
+              ? jsNumOr0(snap['doctorPct'])
+              : jsNumOr0(
+                  buildRateSnapshot(
+                    config,
+                    clinic: '${debt['clinic'] ?? ''}',
+                    isPros: true,
+                    effectiveDate: '${r['date'] ?? ''}',
+                  )['doctorPct'],
+                );
+          final grossC = toCents(r['_fullAmount'] ?? r['amount']);
+          final labC = toCents(r['_labAmount']);
+          final profitC = grossC > labC ? grossC - labC : 0;
+          removedDocC = shareCents(profitC, dp);
         }
-        if (idx < 0) {
-          for (var i = 0; i < insts.length; i++) {
-            final x = insts[i];
-            if (x is Map && x['date'] == r['date'] && !jsTruthy(x['_deleted'])) {
-              idx = i;
-              break;
-            }
-          }
-        }
-        if (idx < 0) {
-          for (var i = 0; i < insts.length; i++) {
-            final x = insts[i];
-            if (x is Map &&
-                x['date'] == r['date'] &&
-                jsNumOr0(x['amount']) == fullPayAmt &&
-                !jsTruthy(x['_deleted'])) {
-              idx = i;
-              break;
-            }
-          }
-        }
-        if (idx >= 0 && insts[idx] is Map) {
-          fullPayAmt = jsNumOr0((insts[idx] as Map)['amount']);
-        }
-        final activeBefore = activeInstallments(insts);
-        final allHaveDocAmt =
-            activeBefore.isNotEmpty &&
-            activeBefore.every((el) => el['docAmount'] != null);
-        final willTombstone =
-            idx >= 0 &&
-            insts[idx] is Map &&
-            (insts[idx] as Map)['id'] != null &&
-            '${(insts[idx] as Map)['id']}'.isNotEmpty;
-        if (ip && (!willTombstone || !allHaveDocAmt)) {
-          final int removedDocC;
-          if (r.containsKey('_docAmount')) {
-            removedDocC = toCents(r['_docAmount']);
-          } else {
-            final snap = r['_rateSnapshot'];
-            final dp = snap is Map
-                ? jsNumOr0(snap['doctorPct'])
-                : jsNumOr0(
-                    buildRateSnapshot(
-                      config,
-                      clinic: '${debt['clinic'] ?? ''}',
-                      isPros: true,
-                      effectiveDate: '${r['date'] ?? ''}',
-                    )['doctorPct'],
-                  );
-            final grossC = toCents(r['_fullAmount'] ?? r['amount']);
-            final labC = toCents(r['_labAmount']);
-            final profitC = grossC > labC ? grossC - labC : 0;
-            removedDocC = shareCents(profitC, dp);
-          }
-          final prevDocC = toCents(debt['doctorEarned']);
-          debt['doctorEarned'] = fromCents(
-            prevDocC > removedDocC ? prevDocC - removedDocC : 0,
-          );
-        }
-        if (idx >= 0) {
-          final target = insts[idx];
-          if (target is Map &&
-              target['id'] != null &&
-              '${target['id']}'.isNotEmpty) {
-            insts[idx] = {...target, '_deleted': 1};
-          } else {
-            // صفٌّ قديم بلا معرّف قسط (مثل اختبارات البذور التراثية).
-            insts.removeAt(idx);
-          }
-        }
-        debt['installments'] = insts;
-        debt = recomputeDebts(debt);
-        repos.debts.upsertLocal(debt, base: debt0);
-        touched++;
+        final prevDocC = toCents(debt['doctorEarned']);
+        debt['doctorEarned'] = fromCents(
+          prevDocC > removedDocC ? prevDocC - removedDocC : 0,
+        );
       }
+      final target = insts[idx];
+      if (target is Map &&
+          target['id'] != null &&
+          '${target['id']}'.isNotEmpty) {
+        insts[idx] = {...target, '_deleted': 1};
+      } else {
+        // صفٌّ قديم بلا معرّف قسط (مثل اختبارات البذور التراثية).
+        insts.removeAt(idx);
+      }
+      debt['installments'] = insts;
+      debt = recomputeDebts(debt);
+      repos.debts.upsertLocal(debt, base: debt0);
+      touched++;
     }
 
     // حذف أصل دين: دينه المرتبط + كل دفعاته.

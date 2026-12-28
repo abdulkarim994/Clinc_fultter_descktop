@@ -10,6 +10,7 @@
 /// المنقول حرفياً (لقطات النِّسَب المجمدة واشتقاق الدين).
 library;
 
+import '../../core/money.dart' show formatEditableAmount;
 import '../../core/theme/phone_glass_theme.dart';
 // م432 — يوم العرض الموحّد: زر «اليوم» يكتبه فيتبعه الجميع.
 import 'entry_patient_picker.dart';
@@ -747,7 +748,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
       }
     }
     if (sel != null && jsTruthy(sel['defaultPrice'])) {
-      prosUnitPriceCtl.text = jsNumOr0(sel['defaultPrice']).toStringAsFixed(0);
+      prosUnitPriceCtl.text = formatEditableAmount(jsNumOr0(sel['defaultPrice']));
       _onUnitsChange();
       return;
     }
@@ -758,7 +759,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
   void _onUnitsChange() {
     final units = jsNumOr0(prosUnitsCtl.text);
     final price = jsNumOr0(prosUnitPriceCtl.text);
-    labValueCtl.text = ((units == 0 ? 1 : units) * price).toStringAsFixed(0);
+    labValueCtl.text = formatEditableAmount((units == 0 ? 1 : units) * price);
     setState(() {});
   }
 
@@ -783,7 +784,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
       return;
     }
     if (sel != null && jsTruthy(sel['defaultPrice'])) {
-      prosUnitPriceCtl.text = jsNumOr0(sel['defaultPrice']).toStringAsFixed(0);
+      prosUnitPriceCtl.text = formatEditableAmount(jsNumOr0(sel['defaultPrice']));
       _onUnitsChange();
       return;
     }
@@ -2233,7 +2234,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                                 ? null
                                 : (prices is Map ? prices[service] : null);
                             if (jsNumOr0(p0) > 0) {
-                              amountCtl.text = jsNumOr0(p0).toStringAsFixed(0);
+                              amountCtl.text = formatEditableAmount(jsNumOr0(p0));
                             }
                           });
                         },
@@ -3116,7 +3117,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
               ? null
               : (prices is Map ? prices[service] : null);
           if (jsNumOr0(p0) > 0) {
-            amountCtl.text = jsNumOr0(p0).toStringAsFixed(0);
+            amountCtl.text = formatEditableAmount(jsNumOr0(p0));
           }
         });
       },

@@ -57,8 +57,7 @@ List<Map> activeInstallments(Object? arr) {
 /// debts: paidAmount / remaining / status are aggregates of the payment
 /// `installments` array (the ONLY source of truth for payments). Re-derives
 /// them from the already-merged installments so no payment is ever lost.
-/// Status thresholds mirror DebtsTab.vue EXACTLY: remaining<=0.01 → paid
-/// (remaining clamped to 0), else paidAmount>0.01 → partial, else unpaid.
+/// A payment or balance of one minor unit is material. Only zero settles.
 DomainRow recomputeDebts(DomainRow row) {
   final rawInsts = row['installments'];
   final items = activeInstallments(rawInsts);

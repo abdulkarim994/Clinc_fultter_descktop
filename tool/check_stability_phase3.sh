@@ -9,11 +9,15 @@ if [[ "$part" == all || "$part" == analysis ]]; then
 dart analyze lib/app/providers.dart lib/features/print/treatment_tables.dart lib/data/db/local_db.dart lib/data/repositories/expenses_repository.dart \
   lib/features/finance/treasury_balance.dart lib/features/finance/treasury_tables.dart \
   lib/core/utils/js_compat.dart \
+  lib/data/sync/fake_money_compute.dart lib/data/sync/local_window.dart \
+  lib/features/patients/profile_actions.dart lib/features/patients/patient_profile_screen.dart \
+  lib/features/patients/quick_visit_sheet.dart lib/features/records/add_record_screen.dart \
+  lib/features/records/mobile_visit_form.dart \
   lib/core/money.dart \
   lib/features/finance/profits_logic.dart \
   lib/features/finance/statement_section.dart \
   lib/data/sync/merge/recompute.dart \
-  lib/features/finance/debt_actions.dart \
+  lib/features/finance/installment_link.dart lib/features/finance/debt_actions.dart \
   lib/features/finance/installment_dialog.dart \
   lib/features/finance/financial_changes.dart \
   lib/features/finance/money_server_close.dart \
@@ -29,5 +33,8 @@ if [[ "$part" == all || "$part" == ledger ]]; then
   flutter test --no-pub --no-track-widget-creation --reporter=expanded test/product_stability_finance_test.dart
 fi
 if [[ "$part" == all || "$part" == integration ]]; then
-  flutter test --no-pub --no-track-widget-creation --reporter=expanded --concurrency=3 test/finance test/clinic_read_paths_test.dart
+  flutter test --no-pub --no-track-widget-creation --reporter=expanded --concurrency=3 test/finance test/clinic_read_paths_test.dart \
+    test/m10_records_section_test.dart test/m29_installment_reorder_test.dart \
+    test/m66_debt_payment_no_loss_test.dart test/m85_money_test.dart \
+    test/m178_profits_logic_test.dart test/m99_statement_test.dart
 fi

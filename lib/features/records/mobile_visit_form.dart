@@ -390,7 +390,7 @@ extension _PhoneVisitLayout on _AddRecordScreenState {
               ? null
               : (prices is Map ? prices[service] : null);
           if (jsNumOr0(price) > 0) {
-            amountCtl.text = jsNumOr0(price).toStringAsFixed(0);
+            amountCtl.text = formatEditableAmount(jsNumOr0(price));
           }
         }),
       ),

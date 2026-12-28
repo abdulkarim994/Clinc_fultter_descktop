@@ -83,7 +83,7 @@ void main() {
     // ── ١) توأمُ الخزينة ────────────────────────────────────────────────
     test('١ — 🔴 حارسٌ على **الصنف**: شاشةُ تفصيلِ الخزينة مقصورة', () {
       final body = classBody(_treasuryMobile, '_TreasuryDetailScreenState');
-      expect(body.contains('monthMoneyTablesProvider(widget.month)'), isTrue,
+      expect(body.contains('treasuryLocalTablesProvider(widget.month)'), isTrue,
           reason: '🔴 شاشةُ التفصيل عادت إلى المصدر الكامل. وهذا ما فات '
               'م280 سنةً كاملةً لأنّ حارسَه كان على الملفِّ لا الصنف');
       // ولا يُبنى `TreasurySlice` من مصدرٍ كاملٍ في هذا الصنف.
@@ -104,9 +104,9 @@ void main() {
       // لا تُؤخذان من جداولِ الشهر المقصورة.
       for (final f in [_treasuryMobile, _treasuryDesktop]) {
         final code = liveCode(f);
-        expect(code.contains('allPros: _prosLinks(tb).prosthetics'), isTrue,
+        expect(code.contains('allPros: remote?.origins ?? _prosLinks(tb).prosthetics'), isTrue,
             reason: '$f — `allPros` يجب أن تكون روابطَ كاملة');
-        expect(code.contains('allDebts: _prosLinks(tb).debts'), isTrue,
+        expect(code.contains('allDebts: remote?.tables.debts ?? _prosLinks(tb).debts'), isTrue,
             reason: '$f — `allDebts` يجب أن تكون روابطَ كاملة');
         for (final bad in ['allPros: tb.prosthetics', 'allDebts: tb.debts']) {
           expect(code.contains(bad), isFalse,
