@@ -238,7 +238,7 @@ void main() {
     await settle(tester);
     await tester.tap(find.text('حشو').last, warnIfMissed: false);
     await settle(tester);
-    // تفعيل الدين + دفعة أولى 40 من 120.
+    // تفعيل الدين + دفعة أولى 40 من 120.35.
     await tester.tap(find.byKey(const Key('qv-debt')), warnIfMissed: false);
     await settle(tester);
     await tester.enterText(find.byKey(const Key('qv-firstpay')), '40');
@@ -252,8 +252,8 @@ void main() {
     expect(debts.first['name'], 'أحمد');
     expect(
       jsNumOr0(debts.first['remaining']),
-      80,
-      reason: '120 - دفعة أولى 40 = 80 متبقياً',
+      80.35,
+      reason: 'يبقى 80.35 بعد دفع 40 من سعر المعالجة 120.35',
     );
   });
 
