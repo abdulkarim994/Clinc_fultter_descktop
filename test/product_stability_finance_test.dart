@@ -304,6 +304,33 @@ void main() {
     expect(profile.deleteEntryCascade(repos, const {}, id: receipt, source: 'r'), 0);
   });
 
+  test('a remote installment limits the next payment even before totals refresh', () {
+    final fixture = Phase3PatientFixture();
+    addTearDown(fixture.dispose);
+    final repos = fixture.repos;
+    const id = 'lagging', day = '2025-01-02';
+    repos.debts.upsertLocal({
+      'id': id, 'type': 'regular', 'clinic': 'A', 'date': day,
+      'total': 20, 'paidAmount': 0, 'remaining': 20, 'status': 'unpaid',
+      'installments': [{'id': 'remote', 'amount': 7.25, 'date': day}],
+    });
+    final snapshot = repos.debts.getById(id)!;
+    void pay(num amount, {String? requestId}) {
+      actions.payDebtInstallment(repos, const {}, snapshot,
+          amount: amount, payment: 'كاش', date: day, requestId: requestId);
+    }
+    expect(() => pay(12.76), throwsArgumentError);
+    expect(() => pay(12.75, requestId: 'stale'), throwsArgumentError);
+    expect(repos.records.getByDebtId(id), isEmpty);
+    pay(12.75);
+    final paid = repos.debts.getById(id)!;
+    expect(paid['status'], 'paid');
+    expect((paid['installments'] as List), hasLength(2));
+    repos.debts.upsertLocal({...paid, 'installments': snapshot['installments']});
+    expect(() => pay(1), throwsArgumentError);
+    expect(repos.records.getByDebtId(id), hasLength(1));
+  });
+
   test('one confirmation posts once, fresh equal payment and void stay atomic', () {
     final fixture = Phase3PatientFixture();
     addTearDown(fixture.dispose);

@@ -199,7 +199,9 @@ PayInstallmentResult payDebtInstallment(
   final base = Map<String, Object?>.from(stored);
   // م85 — الدفعة مضبوطة على القرش عند الكتابة.
   amount = quantize(amount);
-  final debt = Map<String, Object?>.from(stored);
+  // An installment can arrive from another device before the derived
+  // columns. Use the live list for the cap and the remaining lab share.
+  final debt = recomputeDebts(Map<String, Object?>.from(stored));
   final amountC = toCents(amount);
   if (amount.isNaN || amountC <= 0) {
     throw ArgumentError('يرجى إدخال قيمة دفعة صحيحة');
@@ -220,15 +222,15 @@ PayInstallmentResult payDebtInstallment(
         throw ArgumentError('تغيّرت الدفعة أو أُلغيت. راجع سجل الدفعات.');
       }
       return PayInstallmentResult(
-        isFull: stored['status'] == 'paid', payRecordId: record,
+        isFull: debt['status'] == 'paid', payRecordId: record,
       );
     }
-    if (toCents(debtRow['remaining']) != toCents(stored['remaining']) ||
+    if (toCents(debtRow['remaining']) != toCents(debt['remaining']) ||
         debtRow['type'] != stored['type']) {
       throw ArgumentError('تغيّر رصيد الدين. راجع الدفعات قبل إعادة التأكيد.');
     }
   }
-  if (!completeInstallments(stored)) {
+  if (toCents(stored['paidAmount']) > toCents(debt['paidAmount'])) {
     throw ArgumentError('تفاصيل الأقساط غير مكتملة. أعد تحميل الدين قبل الدفع.');
   }
   final remC = toCents(debt['remaining']);
