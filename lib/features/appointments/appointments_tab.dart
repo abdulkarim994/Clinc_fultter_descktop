@@ -17,6 +17,7 @@
 /// الكتابة كلها عبر upsertLocal/delete ⇒ مختومة dirty وجاهزة للمزامنة.
 library;
 
+import '../../app/payment_revision.dart';
 import 'dart:async' show unawaited;
 import 'dart:convert' show jsonDecode, jsonEncode;
 
@@ -261,8 +262,7 @@ List<JMap> apptNameSeedRows(BaseRepository repo) {
 /// اللحظات نفسِها (ومنها `apptRev` وحدَه — درسُ م231).
 final apptFlaggedTablesProvider =
     Provider.autoDispose<({List<JMap> records, List<JMap> prosthetics})>((ref) {
-      ref.watch(patientsRevProvider);
-      ref.watch(financeRevProvider);
+      ref.watch(appointmentSourceRevision);
       ref.watch(apptRevProvider);
       final repos = ref.watch(reposProvider);
       return (

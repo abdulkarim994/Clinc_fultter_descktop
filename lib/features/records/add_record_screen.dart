@@ -10,6 +10,7 @@
 /// المنقول حرفياً (لقطات النِّسَب المجمدة واشتقاق الدين).
 library;
 
+import '../../core/widgets/money_input.dart';
 import '../../core/money.dart' show formatEditableAmount;
 import '../../core/theme/phone_glass_theme.dart';
 // م432 — يوم العرض الموحّد: زر «اليوم» يكتبه فيتبعه الجميع.
@@ -1218,6 +1219,13 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
   Future<void> _save({bool keepOpen = false}) async {
     // يشمل الاختصارات والاستدعاءات القديمة، لا تعطيل الزر المرئي وحده.
     if (_saving || ref.read(initialDataPendingProvider)) return;
+    if (!checkMoneyInput(context, [
+      amountCtl.text,
+      if (isDebt) firstPayCtl.text,
+      if (isProsthetic(service)) ...[labValueCtl.text, prosUnitPriceCtl.text],
+    ])) {
+      return;
+    }
     final epoch = ref.read(accountEpochProvider);
     setState(() => _saving = true);
     var committed = false;

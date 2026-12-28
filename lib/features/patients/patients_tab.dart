@@ -10,6 +10,7 @@
 ///     العلاج، طباعة PDF).
 library;
 
+import '../../app/payment_revision.dart';
 import '../../core/theme/phone_glass_theme.dart';
 import 'dart:async';
 import 'dart:collection' show LinkedHashMap;
@@ -191,7 +192,7 @@ final clinicActivityNamesProvider = Provider.family<List<String>, String>((
   ref,
   clinic,
 ) {
-  ref.watch(patientsRevProvider);
+  ref.watch(clinicPatientsRevision(clinic));
   final repos = ref.watch(reposProvider);
   // م472-بطء (إصلاح ٢) — الأسماءُ مرتَّبةً **في SQL** بنفس مفتاح
   // activityPageNames (يُثبته m472_clinic_ordered_names_test): لا جلبَ
@@ -422,11 +423,11 @@ final clinicPageRowsProvider =
       ClinicPageKey
     >((ref, key) {
       final repos = ref.watch(reposProvider);
-      final cache = ref.watch(_pageCursorCacheProvider);
+      final cache = ref.read(_pageCursorCacheProvider);
       // م447 — من ذاكرة الأسماء المرتبة: كل صفحة تأخذ 20 اسماً فقط، ولا
       // تعيد قراءة/فرز صفوف الترتيب عند الانتقال 20→40.
       // S2-B — صفحةٌ بالمفتاح من جدول النشاط المُصان (لا قائمةُ كلِّ الأسماء).
-      ref.watch(patientsRevProvider);
+      ref.watch(clinicPatientsRevision(key.clinic));
       final totalNames = repos.patients.clinicActivityCount(key.clinic);
       final names = key.offset >= totalNames
           ? const <String>[]
@@ -494,7 +495,7 @@ final clinicPageRowsProvider =
 typedef ClinicsPageKey = ({String clinicsJoined, int offset, int limit});
 
 /// فاصلُ مفتاحِ العائلة — محرفٌ لا يُكتب في اسمِ عيادة.
-const kClinicsKeySep = ' ';
+const kClinicsKeySep = '\u0000';
 
 String clinicsPageKeyOf(List<String> clinics) => clinics.join(kClinicsKeySep);
 
@@ -522,13 +523,15 @@ final clinicsPageRowsProvider =
       ({List<ClinicPatientRow> rows, int totalNames}),
       ClinicsPageKey
     >((ref, key) {
-      ref.watch(patientsRevProvider);
       final repos = ref.watch(reposProvider);
-      final cache = ref.watch(_pageCursorCacheProvider);
+      final cache = ref.read(_pageCursorCacheProvider);
 
       final clinics = key.clinicsJoined.isEmpty
           ? const <String>[]
           : key.clinicsJoined.split(kClinicsKeySep);
+      for (final clinic in clinics) {
+        ref.watch(clinicPatientsRevision(clinic));
+      }
       if (clinics.isEmpty) {
         return (rows: const <ClinicPatientRow>[], totalNames: 0);
       }
@@ -1557,7 +1560,7 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    ref.watch(patientsRevProvider);
+    ref.watch(clinicPatientsRevision(widget.clinicName));
     final cur = ref.watch(currencyProvider);
     final n = formatNumber;
 

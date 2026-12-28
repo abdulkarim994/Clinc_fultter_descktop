@@ -2,6 +2,7 @@
 /// marker can stand in for a zero month within the returned period.
 library;
 
+import '../../app/payment_revision.dart';
 import 'financial_changes.dart';
 import 'dart:async';
 import 'dart:convert';
@@ -15,7 +16,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
-import 'finance_screen.dart' show financeRevProvider;
 import '../../core/money.dart' show fromCents, toCents;
 import '../../data/cloud/money_close_transport.dart';
 import '../../data/sync/transport.dart' show ServerSnapshotRow;
@@ -317,7 +317,7 @@ final profitPeriodProvider = StreamProvider.autoDispose
       );
       final staff = ref.watch(currentStaffProvider);
       ref.watch(accountEpochProvider);
-      final rev = ref.watch(financeRevProvider);
+      final rev = ref.watch(periodMoneyRevision(period));
       final localUnsent = ref.watch(unsentMoneyProvider);
       final rate = ref.watch(appConfigProvider.select((cfg) =>
           resolveDoctorPct(cfg)));
@@ -372,6 +372,17 @@ final profitPeriodProvider = StreamProvider.autoDispose
         yield (months: prior, pending: 0, saved: saved, stale: true);
       }
       if (!ref.mounted) return;
+      // Upload acknowledgements drive the first meaningful revalidation.
+      // Never re-fetch an unchanged server copy before a pending local push.
+      if (complete && localUnsent == true && ref.isReload) {
+        // Still check for another device's changes if an upload stalls.
+        final age = DateTime.now().difference(saved!);
+        if (!age.isNegative && age < const Duration(minutes: 2)) {
+          final timer = Timer(const Duration(minutes: 2) - age, ref.invalidateSelf);
+          ref.onDispose(timer.cancel);
+          return;
+        }
+      }
       if (!online) {
         if (!complete) throw StateError('Offline');
         return;
@@ -513,7 +524,7 @@ Widget? serverProfitBody(
   final provider = profitPeriodProvider(period);
   final state = ref.watch(provider);
   final data = state.value;
-  if (state.isLoading) {
+  if (state.isLoading && (data == null || !state.isRefreshing)) {
     return SingleChildScrollView(
       padding: const EdgeInsets.all(16),
       child: AppSkeleton(
@@ -527,7 +538,7 @@ Widget? serverProfitBody(
       return Center(
         child: TextButton.icon(
           key: const Key('money-closing-placeholder'),
-          onPressed: () => ref.invalidate(provider, asReload: true),
+          onPressed: () => ref.invalidate(provider),
           icon: const Icon(Icons.refresh),
           label: Text('بانتظار إقفال الأشهر المتبقية (${data.pending})، إعادة التحقق'),
         ),
@@ -545,7 +556,7 @@ Widget? serverProfitBody(
         children: [
           const FinancialSourceNote(server: true),
           TextButton.icon(
-            onPressed: () => ref.invalidate(provider, asReload: true),
+            onPressed: () => ref.invalidate(provider),
             icon: const Icon(Icons.refresh),
             label: Text(
               data.pending > 0
@@ -560,7 +571,7 @@ Widget? serverProfitBody(
   }
   return Center(
     child: TextButton.icon(
-      onPressed: () => ref.invalidate(provider, asReload: true),
+      onPressed: () => ref.invalidate(provider),
       icon: const Icon(Icons.refresh),
       label: Text(data != null && !state.hasError
           ? 'تغيّرت نسبة الطبيب. أعد تحميل الملخص'

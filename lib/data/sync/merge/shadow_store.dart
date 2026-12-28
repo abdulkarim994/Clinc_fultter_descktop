@@ -18,14 +18,20 @@ import 'merge_engine.dart' show missing;
 String _keyFor(String entity, String id) => 'shadow:$entity:$id';
 
 /// Read the baseline domain snapshot for a row, or null if none yet.
-Map<String, Object?>? getShadow(LocalDb db, String entity, String? id) {
+Map<String, Object?>? getShadow(LocalDb db, String entity, String? id,
+    {bool strict = false}) {
   if (entity.isEmpty || id == null || id.isEmpty) return null;
-  final v = getMetaValue(db, _keyFor(entity, id));
-  if (v is! String || v.isEmpty) return null;
   try {
-    final parsed = jsonDecode(v);
-    return parsed is Map ? Map<String, Object?>.from(parsed) : null;
+    final row = db.queryFirst('SELECT value FROM sync_meta WHERE key = ?',
+        [_keyFor(entity, id)]);
+    final value = row?['value'];
+    if (value == null) return null; // New local row or a cleared tombstone.
+    final parsed = jsonDecode(value as String);
+    if (parsed is! Map) throw const FormatException('Invalid merge baseline');
+    return Map<String, Object?>.from(parsed);
   } catch (_) {
+    // A pending change cannot safely infer deletions from a damaged base.
+    if (strict) rethrow;
     return null;
   }
 }
@@ -50,8 +56,8 @@ void clearShadow(LocalDb db, String entity, String id) {
 void applyShadowPlan(LocalDb db, String entity, String id, Object? baseline) {
   if (identical(baseline, missing)) return;
   if (baseline == null) {
-    clearShadow(db, entity, id);
+    writeMetaValue(db, _keyFor(entity, id), null);
     return;
   }
-  setShadow(db, entity, id, baseline);
+  setShadow(db, entity, id, baseline, strict: true);
 }

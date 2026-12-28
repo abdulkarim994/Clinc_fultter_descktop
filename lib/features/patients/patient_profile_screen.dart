@@ -5,6 +5,7 @@
 /// config.treatmentPlans (تُدمج بنيوياً عبر المزامنة).
 library;
 
+import '../../core/widgets/money_input.dart';
 import '../../core/money.dart' show formatEditableAmount, fromCents, toCents, shareCents;
 import '../../core/theme/phone_glass_theme.dart';
 import 'dart:async' show unawaited;
@@ -2047,8 +2048,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     // م119 — تسجيل دفعات الديون صلاحية مستقلة.
     if (!gateStaff(context, 'debts.pay')) return;
     final outcome = await showInstallmentDialog(context, ref, debt);
-    if (outcome == null) return;
-    bumpDataRevision(ref); // م-إصلاح — نبض موحّد لكل الشاشات المرتبطة.
+    if (outcome == null || !mounted) return;
     setState(() {});
     if (mounted) {
       showAppToast(
@@ -6147,7 +6147,10 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                   backgroundColor: GlassColors.of(context).gold,
                   foregroundColor: GlassColors.of(context).brand900,
                 ),
-                onPressed: () => Navigator.pop(context, true),
+                onPressed: () {
+                  if (!checkMoneyInput(context, [amountCtl.text, if (isP) labCtl.text])) return;
+                  Navigator.pop(context, true);
+                },
                 child: const Text('حفظ'),
               ),
             ],

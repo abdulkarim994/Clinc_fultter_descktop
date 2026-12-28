@@ -6,7 +6,9 @@ cd "$(dirname "$0")/.."
 run=(psql -X --no-psqlrc -v ON_ERROR_STOP=1)
 "${run[@]}" -1 -f tool/finance_phase3_fixture.sql
 "${run[@]}" -1 -f supabase/migrations/20261227204048_clinic_finance_decimal_v3.sql
+"${run[@]}" -1 -f supabase/migrations/*_clinic_close_zones.sql
 "${run[@]}" -f tool/check_stability_phase3.sql
+"${run[@]}" -f tool/check_close_zones.sql
 "${run[@]}" <<'SQL'
 insert into public.sync_rows(entity,id,payload) values
  ('records','race','{"clinic":"A","date":"2024-11-01","amount":1.005,"payment":"كاش"}');

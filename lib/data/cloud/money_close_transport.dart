@@ -203,7 +203,23 @@ class MoneyCloseTransport {
   List<T> _rows<T>(Object? d, T Function(Map) f) =>
       [for (final e in (d as List? ?? const [])) if (e is Map) f(e)];
 
-  /// Closed months come from the server index; only the current month is live.
+  /// Owner-only time zones. Send the expected owner on every write.
+  Future<({String owner, List<String> options, Map<String, String> zones})>
+      clinicCloseSettings({String? clinicKey, String? zone, String? owner}) async {
+    final raw = await _rpc('clinic_close_settings', {
+      if (clinicKey != null) ...{
+        'p_clinic_key': clinicKey, 'p_zone': zone, 'p_expected_owner': owner,
+      },
+    }, read: clinicKey == null);
+    if (raw is! Map || raw['owner'] is! String ||
+        (owner != null && raw['owner'] != owner)) {
+      throw const MoneyCloseException('invalid_scope');
+    }
+    return (owner: raw['owner'] as String,
+      options: List<String>.from(raw['options'] as List),
+      zones: Map<String, String>.from(raw['zones'] as Map));
+  }
+
   Future<List<ClosedMonthRow>> getYear(String year) async {
     try {
       return _rows(await _read('get_money_year', {'p_year': year}),

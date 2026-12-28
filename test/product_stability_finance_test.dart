@@ -141,6 +141,19 @@ const _ledger = r'''
 ''';
 
 void main() {
+  test('reject precision loss before conversion, keep legacy ledger rounding', () {
+    for (final raw in ['١٢٫٥٥', '۱۲.۵۰۰۰', '.01', '12.', '0', ' 4.50 ']) {
+      expect(validMoneyInput(raw), isTrue, reason: raw);
+    }
+    for (final raw in ['١٫٠٠٥', '12.501', '2.0000000000000001', '1e-3',
+        'NaN', '1،2', '1,235', '1٬23', '999999999999999999.99']) {
+      expect(validMoneyInput(raw), isFalse, reason: raw);
+    }
+    expect(isLedgerAmount(1.005), isFalse);
+    expect(isLedgerAmount(10.20), isTrue);
+    expect(toCents('١٫٠٠٥'), 101);
+  });
+
   test('decimal ties, Arabic digits, signed rates and display scales', () {
     expect(toCents('١٫٠٠٥'), 101);
     expect(toCents(-1.005), -101);
@@ -375,7 +388,12 @@ void main() {
         actions.payDebtInstallment(repos, const {}, row,
             amount: amount, date: '2025-01-06', payment: 'كاش', requestId: key);
     final original = read();
+    expect(() => pay(original, 'precision', 0.001), throwsArgumentError);
+    expect(repos.records.getByDebtId(id), isEmpty);
+    expect(read()['remaining'], 20);
     final first = pay(original, 'one', 10);
+    expect(first.replayed, isFalse);
+    expect(pay(original, 'one', 10).replayed, isTrue);
     expect(pay(original, 'one', 10).payRecordId, first.payRecordId);
     expect(repos.records.getByDebtId(id), hasLength(1));
     expect(hasUnsentMoney(fixture.db), isTrue);

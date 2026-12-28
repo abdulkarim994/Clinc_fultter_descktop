@@ -6,6 +6,7 @@
 ///  ([SalariesSection]) لأن منطقه (موظفون + متبقٍّ) مختلف.
 library;
 
+import '../../core/widgets/money_input.dart';
 import '../../core/theme/phone_glass_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -104,7 +105,7 @@ class ExpenseListSection extends ConsumerWidget {
     final month = ref.read(selectedMonthProvider);
     final titleC = TextEditingController(text: '${existing?['title'] ?? ''}');
     final amountC = TextEditingController(
-        text: existing == null ? '' : _money(_numOf(existing['amount'])));
+        text: existing == null ? '' : _numOf(existing['amount']).toString());
     final noteC = TextEditingController(text: '${existing?['note'] ?? ''}');
     final today = getCurrentDate();
     var date = existing != null
@@ -191,6 +192,7 @@ class ExpenseListSection extends ConsumerWidget {
             FilledButton(
               key: const Key('exp-save'),
               onPressed: () {
+                if (!checkMoneyInput(dctx, [amountC.text])) return;
                 final amt = jsNumOr0(amountC.text.trim());
                 if (amt <= 0) {
                   setLocal(() => error = 'أدخل مبلغاً أكبر من صفر');

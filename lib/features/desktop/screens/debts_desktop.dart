@@ -12,6 +12,7 @@
 ///  - مفتاح DesktopSplitView: 'debts'.
 library;
 
+import '../../../core/widgets/money_input.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -494,8 +495,8 @@ class _DesktopDebtsScreenState extends ConsumerState<DesktopDebtsScreen> {
     // م191/ب-١ — توأم الهاتف: الحراسة في منطق الفعل.
     if (!gateStaff(context, 'debts.pay')) return;
     final outcome = await showInstallmentDialog(context, ref, debt);
-    if (outcome == null) return;
-    _bump();
+    if (outcome == null || !mounted) return;
+    setState(() {});
     _snack(outcome.isFull ? 'تم سداد الدين بالكامل!' : 'تم تسجيل الدفعة');
   }
 
@@ -597,7 +598,10 @@ class _DesktopDebtsScreenState extends ConsumerState<DesktopDebtsScreen> {
               ),
               FilledButton(
                 key: const Key('desk-edit-debt-save'),
-                onPressed: () => Navigator.pop(context, true),
+                onPressed: () {
+                  if (!checkMoneyInput(context, [totalCtl.text])) return;
+                  Navigator.pop(context, true);
+                },
                 child: const Text('حفظ'),
               ),
             ],

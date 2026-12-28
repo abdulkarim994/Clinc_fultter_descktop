@@ -40,6 +40,41 @@ void main() {
   }
 
   test(
+    'a clean reread renews exactly 24 hours, even in a complete month',
+    () async {
+      final row = PullRow(
+        entity: 'records',
+        id: 'view',
+        payload: const {},
+        deleted: false,
+        serverSeq: 20,
+        txid: 1,
+      );
+      final tag = HistoryCopies.capture(f.db, [row])!;
+      insert('view');
+      tag.mark(f.db, now: today.subtract(const Duration(days: 2)));
+      HistoryCopies.capture(f.db, [
+        row,
+      ])!.mark(f.db, now: today.subtract(const Duration(hours: 23)));
+      expect(expiredCopies(f.db, 'records', '2024-03', today), isEmpty);
+      expect(
+        expiredCopies(
+          f.db,
+          'records',
+          '2024-03',
+          today.add(const Duration(hours: 1)),
+        ),
+        {'view'},
+      );
+      insert('other');
+      final report = await service().onIdle();
+      expect(report.deleted['records'], 1, reason: report.stopped);
+      expect(f.repos.records.getById('view'), isNotNull);
+      expect(f.repos.records.getById('other'), isNull);
+    },
+  );
+
+  test(
     'write through local repository retains the exact patient and pins expire by calendar month',
     () {
       f.repos.patients.upsertLocal({'id': 'A', 'name': 'ليلى'});

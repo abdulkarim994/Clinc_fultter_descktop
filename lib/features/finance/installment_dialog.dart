@@ -12,6 +12,8 @@
 ///  التنفيذ عبر payDebtInstallment نفسه (اللقطات والأقساط وسجل الدفعة).
 library;
 
+import '../../app/payment_revision.dart';
+import '../../core/widgets/money_input.dart';
 import '../../core/theme/phone_glass_theme.dart';
 import 'dart:async';
 
@@ -287,7 +289,7 @@ Future<InstallmentOutcome?> showInstallmentDialog(
             FilledButton(
               key: const Key('inst-confirm'),
               onPressed: () {
-                if (submitted) return;
+                if (submitted || !checkMoneyInput(context, [amountCtl.text])) return;
                 submitted = true;
                 Navigator.pop(context, true);
               },
@@ -324,6 +326,13 @@ Future<InstallmentOutcome?> showInstallmentDialog(
       incomeDate: incomeDay,
       requestId: requestId,
     );
+    if (!result.replayed) {
+      publishPayment(ref, (
+        clinic: result.clinic,
+        date: date,
+        incomeDate: incomeDay.isEmpty ? date : incomeDay,
+      ));
+    }
     return InstallmentOutcome(isFull: result.isFull);
   } on ArgumentError catch (e) {
     if (context.mounted) {

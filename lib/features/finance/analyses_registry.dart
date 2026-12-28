@@ -15,6 +15,7 @@
 /// treasury.details كبقية المجاميع (م121/م125).
 library;
 
+import '../../core/widgets/money_input.dart';
 import '../../core/theme/phone_glass_theme.dart';
 import '../../core/widgets/full_text_toast.dart';
 import 'dart:async' show Timer;
@@ -1234,7 +1235,10 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
             ),
             FilledButton(
               key: const Key('anal-reg-edit-save'),
-              onPressed: () => Navigator.pop(dctx, true),
+              onPressed: () {
+                if (!checkMoneyInput(dctx, [priceCtl.text])) return;
+                Navigator.pop(dctx, true);
+              },
               child: const Text('حفظ'),
             ),
           ],

@@ -51,12 +51,15 @@ void main() {
       for (final q in ['اح', 'احم', 'احمد', 'احمد']) {
         s.setQuery(q);
       }
-      await t.pump(const Duration(milliseconds: 299));
+      await t.pump(const Duration(milliseconds: 119));
       expect(reads, isEmpty);
       expect(transport.queries, isEmpty);
       await t.pump(const Duration(milliseconds: 1));
       expect(reads, ['احمد']);
       expect(s.hits.single.id, 'احمد');
+      expect(transport.queries, isEmpty);
+      await t.pump(const Duration(milliseconds: 130));
+      expect(transport.queries.keys, ['احمد']);
       s.setQuery('علي');
       transport.queries['احمد']!.complete(
         PatientSearchResult.ok([hit('قديم')]),

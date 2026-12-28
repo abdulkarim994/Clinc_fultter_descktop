@@ -8,6 +8,7 @@
 ///  [expensesRefreshProvider] بعد كل تعديل ليُعاد بناء الشاشة ورأس الإجمالي.
 library;
 
+import '../../core/widgets/money_input.dart';
 import '../../core/theme/phone_glass_theme.dart';
 import 'dart:async';
 
@@ -427,7 +428,7 @@ class SalariesSection extends ConsumerWidget {
     final nameC = TextEditingController(text: '${existing?['name'] ?? ''}');
     final roleC = TextEditingController(text: '${existing?['role'] ?? ''}');
     final salaryC = TextEditingController(
-        text: existing == null ? '' : _money(_numOf(existing['base_salary'])));
+        text: existing == null ? '' : _numOf(existing['base_salary']).toString());
     final editing = existing != null;
 
     final ok = await showDialog<bool>(
@@ -464,7 +465,10 @@ class SalariesSection extends ConsumerWidget {
               child: const Text('إلغاء')),
           FilledButton(
               key: const Key('emp-save'),
-              onPressed: () => Navigator.pop(dctx, true),
+              onPressed: () {
+                if (!checkMoneyInput(dctx, [salaryC.text])) return;
+                Navigator.pop(dctx, true);
+              },
               child: const Text('حفظ')),
         ],
       ),
@@ -1050,6 +1054,7 @@ class SalariesSection extends ConsumerWidget {
             FilledButton(
               key: const Key('wd-save'),
               onPressed: () {
+                if (!checkMoneyInput(dctx, [amountC.text])) return;
                 final amt = jsNumOr0(amountC.text.trim());
                 final check =
                     validateWithdrawal(amount: amt, remaining: remaining);

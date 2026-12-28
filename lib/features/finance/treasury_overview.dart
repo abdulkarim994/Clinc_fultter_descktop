@@ -1,3 +1,4 @@
+import '../../app/payment_revision.dart';
 import 'financial_changes.dart';
 import '../appointments/appointments_range.dart' show apptRangeFetcherProvider;
 import '../../data/sync/money_coverage.dart' show moneyCoverage;
@@ -8,7 +9,6 @@ import '../../data/cloud/money_close_transport.dart' show MoneyCloseException;
 import '../../core/money.dart' show fromCents;
 import '../../widgets/app_skeleton.dart';
 import '../staff/staff_session.dart' show currentStaffProvider, staffIsAdmin;
-import 'finance_screen.dart' show financeRevProvider;
 
 /// Exact integer cents. A missing category must never turn into an implicit zero.
 class TreasuryOverview {
@@ -128,8 +128,11 @@ final treasuryMonthProvider = FutureProvider.autoDispose
       final session = ref.watch(treasurySessionProvider(month));
       final uid = session.uid;
       if (uid == null) throw const _MissingMonth();
-      ref.watch(financeRevProvider);
-      ref.watch(unsentMoneyProvider);
+      ref.watch(periodMoneyRevision(month));
+      final pending = ref.watch(unsentMoneyProvider);
+      if (ref.isReload && pending == true && session.overview != null) {
+        return session.overview!;
+      }
       final client = ref.watch(moneyCloseTransportProvider)!;
       if (!ref.watch(onlineProvider)) {
         return session.overview ?? (throw const _MissingMonth());

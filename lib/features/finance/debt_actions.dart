@@ -32,7 +32,7 @@ library;
 /// والاختبارات النقية) — فلا يتغيّر شيءٌ خارج التطبيق الحي.
 
 import '../staff/staff_gate.dart' show staffAllowed;
-import '../../core/money.dart' show fromCents, quantize, shareCents, toCents;
+import '../../core/money.dart' show isLedgerAmount, moneyInputError, fromCents, quantize, shareCents, toCents;
 import '../../core/utils/js_compat.dart';
 import '../../core/utils/uid.dart';
 import '../../data/audit/audit_trail.dart' show recordAudit;
@@ -160,10 +160,12 @@ InstallmentPreview previewInstallment(
 }
 
 class PayInstallmentResult {
-  const PayInstallmentResult({required this.isFull, required this.payRecordId});
+  const PayInstallmentResult({required this.isFull, required this.payRecordId, this.clinic = '', this.replayed = false});
 
   final bool isFull;
   final String payRecordId;
+  final String clinic;
+  final bool replayed;
 }
 
 /// confirmInst حرفياً — يحدّث الدين **وينشئ سجل الدفعة المرتبط**.
@@ -198,6 +200,7 @@ PayInstallmentResult payDebtInstallment(
   }
   final base = Map<String, Object?>.from(stored);
   // م85 — الدفعة مضبوطة على القرش عند الكتابة.
+  if (!isLedgerAmount(amount)) throw ArgumentError(moneyInputError);
   amount = quantize(amount);
   // An installment can arrive from another device before the derived
   // columns. Use the live list for the cap and the remaining lab share.
@@ -222,7 +225,7 @@ PayInstallmentResult payDebtInstallment(
         throw ArgumentError('تغيّرت الدفعة أو أُلغيت. راجع سجل الدفعات.');
       }
       return PayInstallmentResult(
-        isFull: debt['status'] == 'paid', payRecordId: record,
+        isFull: debt['status'] == 'paid', payRecordId: record, replayed: true,
       );
     }
     if (toCents(debtRow['remaining']) != toCents(debt['remaining']) ||
@@ -369,7 +372,8 @@ PayInstallmentResult payDebtInstallment(
     final fullNow = storedNow == null
         ? isFull
         : '${storedNow['status']}' == 'paid';
-    return PayInstallmentResult(isFull: fullNow, payRecordId: payRecId);
+    return PayInstallmentResult(isFull: fullNow, payRecordId: payRecId,
+        clinic: '${debt['clinic'] ?? ''}'.trim());
   }); // repos.db.transaction
 }
 
@@ -410,6 +414,7 @@ bool editDebt(
     if (!total.isFinite || toCents(total) <= 0) {
       throw ArgumentError('يرجى إدخال قيمة إجمالي صحيحة');
     }
+    if (!isLedgerAmount(total)) throw ArgumentError(moneyInputError);
     qTotal = quantize(total);
     final newTotalC = toCents(qTotal);
     totalChanged = newTotalC != originalTotalC;

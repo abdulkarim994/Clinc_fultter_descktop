@@ -1227,7 +1227,8 @@ final syncEngineProvider = Provider<SyncEngine>((ref) {
     canRestore: () => ref.read(apptRangeFetcherProvider) != null,
     // نبضُ كلِّ المراجع لتتحدّث الشاشاتُ المفتوحة بعد كلِّ شهرٍ مُخلى.
     onMonthEvicted: (_) {
-      for (final p in allRevProviders) {
+      // Eviction touches only records, prosthetics and expenses.
+      for (final p in revsForSyncEntities({'records','prosthetics','expenses'})) {
         ref.read(p.notifier).state++;
       }
     },

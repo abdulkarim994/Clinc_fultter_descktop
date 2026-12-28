@@ -9,6 +9,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
+import '../staff/staff_session.dart' show currentStaffProvider, staffIsAdmin;
+import 'clinic_close_zones.dart';
 import '../../data/cloud/money_close_transport.dart';
 
 class MonthReopenScreen extends ConsumerStatefulWidget {
@@ -113,6 +115,16 @@ class _MonthReopenScreenState extends ConsumerState<MonthReopenScreen> {
       appBar: AppBar(
         title: const Text('إعادة فتح الشهر'),
         actions: [
+          if (ref.watch(clinicAccountsVisibleProvider) &&
+              (ref.watch(currentStaffProvider) == null || staffIsAdmin(ref.watch(currentStaffProvider))))
+            IconButton(
+              tooltip: 'توقيت إغلاق العيادات',
+              icon: const Icon(Icons.schedule),
+              onPressed: () => showDialog<void>(
+                context: context,
+                builder: (_) => const ClinicCloseZones(),
+              ),
+            ),
           DropdownButton<String>(
             value: _year,
             underline: const SizedBox.shrink(),

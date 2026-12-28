@@ -181,6 +181,78 @@ void main() {
     tmp.deleteSync(recursive: true);
   });
 
+  test('a failed shadow cannot replace the row or advance its baseline', () {
+    syncFlags.fieldMergeRollout.add('records');
+    db.execute("""
+      CREATE TEMP TRIGGER ignore_shadow BEFORE INSERT ON sync_meta
+      WHEN NEW.key = 'shadow:records:bad' BEGIN SELECT RAISE(IGNORE); END
+    """);
+    expect(
+      () => mergePage(ctx, threeRows()),
+      throwsA(isA<IncompleteMergePageException>()),
+    );
+    expect(recordIds(), {'good-before', 'good-after'});
+    db.execute('DROP TRIGGER ignore_shadow');
+    rejectMiddle();
+    expect(
+      () => mergePage(ctx, threeRows()),
+      throwsA(isA<IncompleteMergePageException>()),
+    );
+    expect(getMetaValue(db, 'shadow:records:bad'), isNull);
+    db.execute('DROP TRIGGER reject_middle');
+    mergePage(ctx, threeRows());
+    expect(getMetaValue(db, 'shadow:records:bad'), isNotNull);
+  });
+
+  test('a damaged baseline never consumes an unsent edit', () {
+    syncFlags.fieldMergeRollout.add('records');
+    mergePage(ctx, [_row('pending', 1)]);
+    repos.records.upsertLocal({
+      ...repos.records.getById('pending')!,
+      'amount': 22,
+    });
+    writeMetaValue(db, 'shadow:records:pending', '{');
+    expect(
+      () => mergePage(ctx, [_row('pending', 2)]),
+      throwsA(isA<IncompleteMergePageException>()),
+    );
+    final local = getRowRaw(db, 'records', 'pending')!;
+    expect(local['amount'], 22);
+    expect(isDirty(local), isTrue);
+    expect(getMetaValue(db, 'shadow:records:pending'), '{');
+  });
+
+  test('SQLite ignoring a settings write cannot certify a page', () {
+    db.execute('''
+      CREATE TEMP TRIGGER ignore_setting BEFORE INSERT ON settings
+      WHEN NEW.id = 'ignored' BEGIN SELECT RAISE(IGNORE); END
+    ''');
+    expect(
+      () => mergePage(ctx, [_row('ignored', 1, entity: 'settings')]),
+      throwsA(isA<IncompleteMergePageException>()),
+    );
+    expect(getRowRaw(db, 'settings', 'ignored'), isNull);
+  });
+
+  test('an older history response cannot overwrite a newer server version', () {
+    syncFlags.fieldMergeRollout.add('records');
+    mergePage(ctx, [_row('seen', 4)]);
+    final stale = PullRow(
+      entity: 'records',
+      id: 'seen',
+      payload: const {'amount': 200},
+      deleted: true,
+      hlc: '1900000000000:0:skew',
+      serverSeq: 3,
+      txid: 3,
+    );
+    mergePage(ctx, [stale]);
+    final row = getRowRaw(db, 'records', 'seen')!;
+    expect(row['_deleted'], 0);
+    expect(row['server_seq'], 4);
+    expect(row['amount'], 10);
+  });
+
   test(
     'SQLite rejection salvages both good rows but explicitly fails the page',
     () {

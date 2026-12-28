@@ -24,6 +24,7 @@ import 'entities.dart';
 import 'merge/descriptors.dart' show splitSyncColumns;
 import 'merge/shadow_store.dart' show setShadow;
 import 'transport.dart';
+import 'patient_retention.dart' show acknowledgeHistoryEdit;
 
 export 'transport.dart' show IncompleteAcknowledgement;
 
@@ -233,6 +234,7 @@ void _storeReceipt(
   }
   if (entity != 'settings') {
     LocalDb.onTableMutated(ctx.db, entity);
+    acknowledgeHistoryEdit(ctx.db, entity, id, serverSeq);
     setShadow(ctx.db, entity, id, splitSyncColumns(local).domain, strict: true);
   }
 }

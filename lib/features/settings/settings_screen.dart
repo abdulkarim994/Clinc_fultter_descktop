@@ -7,6 +7,7 @@
 /// بأزرار الحفظ عبر settings.set (يُختم HLC ويُدمج بنيوياً عند المزامنة).
 library;
 
+import '../../core/widgets/money_input.dart';
 import 'dart:async' show unawaited;
 import 'dart:convert';
 // م211 — exit للخروج المكتبي: بعد المسح المصنعي يُغلق التطبيقُ فوراً كي
@@ -101,6 +102,7 @@ import 'analyses3.dart'
         triAnalysesPrice,
         triCfgWrite, // م168 — كاتب الكتلة المركزي (يدير disabledOn)
         triRepeatMonths;
+import '../../core/money.dart' show validMoneyInput, moneyInputError;
 import '../../core/widgets/app_toast.dart'
     show AppToastHandle, captureAppToast, showAppToast;
 import '../../core/widgets/logo_source_picker.dart'
@@ -454,6 +456,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   ///  المفتاحُ فيتراجع للعامة) — فالفراغُ قرارٌ محفوظٌ لا غيابٌ يُملأ.
   void _deleteLabType(int i) {
     if (i < 0 || i >= labTypeCtls.length) return;
+    if (!checkMoneyInput(context, [for (var j=0;j<labTypeCtls.length;j++) if (j!=i) labTypeCtls[j].$2.text])) return;
     final name = labTypeCtls[i].$1.text.trim();
     labTypeCtls[i].$1.dispose();
     labTypeCtls[i].$2.dispose();
@@ -2284,6 +2287,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     if (ctl == null) return;
     final prices = _readConfig()['servicePrices'];
     final stored = jsNumOr0(prices is Map ? prices[svc] : null);
+    if (!validMoneyInput(ctl.text)) {
+      if (ui && mounted) _snack(moneyInputError);
+      return;
+    }
     if (jsNumOr0(ctl.text) == stored) return;
     _setSvcPrice(svc, ctl.text, ui: ui);
   }
@@ -2434,6 +2441,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     if (!_triAnalPriceTouched) return;
     final cfg = _readConfig();
     final stored = triAnalysesPrice(cfg);
+    if (!validMoneyInput(triAnalPriceCtl.text)) {
+      if (ui && mounted) _snack(moneyInputError);
+      return;
+    }
     final now = jsNumOr0(triAnalPriceCtl.text);
     _triAnalPriceTouched = false;
     if (now == stored) return;
@@ -5991,6 +6002,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     visualDensity: VisualDensity.compact,
                   ),
                   onPressed: () {
+                    if (!checkMoneyInput(context, [for (final pair in labTypeCtls) pair.$2.text])) return;
                     // م162 — الحفظ لقائمة المختبر المحدد وحده
                     // (labTypesByLab) — يتزامن عبر app.config كالمعتاد.
                     if (labTypesEditLab.isEmpty) {

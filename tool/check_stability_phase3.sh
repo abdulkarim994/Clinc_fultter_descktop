@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.."
 part="${1:-all}"
 case "$part" in all|analysis|ledger|integration) ;; *) exit 2 ;; esac
 if [[ "$part" == all || "$part" == analysis ]]; then
-dart analyze lib/app/providers.dart lib/features/print/treatment_tables.dart lib/data/db/local_db.dart lib/data/repositories/expenses_repository.dart \
+dart analyze lib/core/widgets/money_input.dart lib/data/cloud/money_close_transport.dart lib/features/finance/{clinic_close_zones,month_reopen_screen}.dart lib/app/providers.dart lib/features/print/treatment_tables.dart lib/data/db/local_db.dart lib/data/repositories/expenses_repository.dart \
   lib/features/finance/treasury_balance.dart lib/features/finance/treasury_tables.dart \
   lib/core/utils/js_compat.dart \
   lib/data/sync/fake_money_compute.dart lib/data/sync/local_window.dart \

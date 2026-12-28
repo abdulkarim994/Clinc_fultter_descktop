@@ -20,6 +20,8 @@ create temp table money_month_reopen (
 create temp table money_month_audit (
   tenant_id uuid, month text, action text, actor uuid, reopen_id uuid, before jsonb, after jsonb, details jsonb
 ) on commit drop;
+create temp table clinic_close_zones (like app_private.clinic_close_zones including all) on commit drop;
+create temp table clinic_close_checkpoint (like app_private.clinic_close_checkpoint including all) on commit drop;
 create temp table users(id uuid) on commit drop;
 create temp table tenant_members(user_id uuid) on commit drop;
 insert into users values ('00000000-0000-4000-8000-000000000003');
@@ -57,6 +59,8 @@ begin
     'public.compute_money_month(text, numeric)',
     'public.treasury_month_summary(text)',
     'public.treasury_single_clinic_summary(text, text)',
+    'app_private.money_center_live_from(uuid,timestamptz)',
+    'app_private.money_capture_clinics(uuid,text,timestamptz)',
     'public.get_money_months(text[])',
     'app_private.close_money_month(uuid, text, text)',
     'app_private.money_has_activity(uuid, text)',

@@ -10,6 +10,7 @@ import 'package:dental_clinic_flutter/data/sync/engine.dart';
 import 'package:dental_clinic_flutter/data/sync/feature_flags.dart';
 import 'package:dental_clinic_flutter/data/sync/merge/shadow_store.dart';
 import 'package:dental_clinic_flutter/data/sync/pull.dart';
+import 'package:dental_clinic_flutter/data/sync/patient_retention.dart';
 import 'package:dental_clinic_flutter/data/sync/push.dart';
 import 'package:dental_clinic_flutter/data/sync/transport.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -54,6 +55,29 @@ void main() {
     d.dispose();
     syncFlags.resetForTest();
   });
+
+  test(
+    'an old edit is reclaimable only after the exact acknowledgement and lease',
+    () async {
+      d.db.setOwnerUid('account');
+      d.repos.records.upsertLocal({
+        'id': 'old',
+        'patient_id': 'p',
+        'name': 'test',
+        'amount': 2,
+        'date': '2019-01-01',
+      });
+      final future = DateTime.now().add(const Duration(days: 3));
+      server.beforeReply = () async => throw TimeoutException('reply lost');
+      await expectLater(pushOnce(d.ctx), throwsA(isA<TimeoutException>()));
+      expect(expiredCopies(d.db, 'records', '2019-01', future), isEmpty);
+      server.beforeReply = null;
+      await pushOnce(d.ctx);
+      expect(expiredCopies(d.db, 'records', '2019-01', future), {'old'});
+      expect(editedPatients(d.db, '2019-01'), contains('p'));
+      expect(editedPatients(d.db, '2999-01'), isEmpty);
+    },
+  );
 
   test(
     'payment survives offline restart and replay after lost reply',

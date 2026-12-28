@@ -6,6 +6,7 @@
 /// (المصدر الوحيد: config.patientMedical[name]).
 library;
 
+import '../../core/widgets/money_input.dart';
 import '../../core/theme/phone_glass_theme.dart';
 import 'medical_lines.dart' show medLinesPlain, restampMedLines;
 import 'package:flutter/material.dart';
@@ -250,6 +251,7 @@ class _ToothReportBodyState extends State<_ToothReportBody> {
       _snack('اختر نوع الخدمة');
       return;
     }
+    if (!checkMoneyInput(context, [costCtl.text])) return;
     final teeth = [
       for (final k in selected) toothFromKey(k),
     ];

@@ -8,15 +8,10 @@
 ///   • `normalizeSearchName` ⇐ `public.norm_name(p)`:
 ///       ١) نزعُ التشكيل U+064B..U+065F و U+0670
 ///       ٢) طيُّ الهمزات/التاء/الياء: أ إ آ ٱ ⇒ ا · ة ⇒ ه · ى ئ ⇒ ي · ؤ ⇒ و
-///       ٣) `TRIM` — 🔴 **فراغاتٌ فقط** (' ') كـ PostgreSQL، لا كلُّ البياض كـ
-///          `String.trim()` في Dart. (فرقٌ مقيسٌ: سطرٌ جديدٌ حول الاسم.)
-///       ٤) `LOWER`
-///       ٥) حذفُ التطويل ـ (U+0640) — **بعد** القصّ كما في SQL حرفياً، فتطويلٌ
-///          بادئٌ يتبعه فراغٌ يُبقي الفراغ (حالةٌ مثبتةٌ في اختبار التكافؤ).
-///     ⚠️ والفراغان الداخليان **لا يُطويان** في الطبقتين معاً (norm_name الحيّة
-///     لا تطويهما، وتغييرُها يُبطل فهرس trigram القائم عليها).
+///       ٣) حذف التطويل وطي الفراغات المتكررة وقص الفراغ العادي عند الطرفين.
+///       ٤) التحويل إلى أحرف صغيرة مع الحفاظ على التبويب والأسطر الجديدة.
 ///
-///   • `normalizeSearchPhone` ⇐ `public.norm_phone(p)` (نسخة م417 الحيّة):
+//////   • `normalizeSearchPhone` ⇐ `public.norm_phone(p)` (نسخة م417 الحيّة):
 ///       طيُّ الأرقام العربية/الفارسية ⇒ أرقامٌ فقط ⇒ نزعُ `00` ⇒ نزعُ `218` ⇒
 ///       نزعُ الأصفار البادئة — وهي `normPhone` نفسُها (المصدرُ الموثَّق).
 ///
@@ -29,17 +24,6 @@ import '../utils/ar_normalize.dart' show normPhone;
 
 /// تطويلُ الكلمة (U+0640).
 const String kTatweel = '\u0640';
-
-const Map<String, String> _nameFold = {
-  'أ': 'ا',
-  'إ': 'ا',
-  'آ': 'ا',
-  'ٱ': 'ا',
-  'ة': 'ه',
-  'ى': 'ي',
-  'ئ': 'ي',
-  'ؤ': 'و',
-};
 
 /// قصُّ الفراغات (' ') وحدَها من الطرفين — توأمُ `TRIM(x)`/`btrim(x)` في
 /// PostgreSQL (لا تقصّ \t ولا \n، على عكس `String.trim()`).
@@ -60,22 +44,29 @@ String _trimSpaces(String s) {
 /// توأمُ `public.norm_name(p)` الخادميّ (مع نزع التطويل وطيّ الفراغات المتكررة).
 String normalizeSearchName(String? s) {
   if (s == null || s.isEmpty) return '';
-  final out = StringBuffer();
-  for (final rune in s.runes) {
-    // ١) التشكيل والتطويل (U+0640) يُنزعان.
-    if ((rune >= 0x064B && rune <= 0x065F) ||
-        rune == 0x0670 ||
-        rune == 0x0640) {
-      continue;
-    }
-    final ch = String.fromCharCode(rune);
-    // ٢) الطيّ.
-    out.write(_nameFold[ch] ?? ch);
+  // A single pass over UTF-16 also preserves surrogate pairs. PostgreSQL
+  // trims only ASCII spaces. Do not turn tabs or NBSP into word boundaries.
+  StringBuffer? out;
+  var space = true;
+  for (var i = 0; i < s.length; i++) {
+    final c = s.codeUnitAt(i);
+    final mark = (c >= 0x064B && c <= 0x065F) || c == 0x0670 || c == 0x0640;
+    final skip = mark || (c == 32 && space);
+    final next = switch (c) {
+      0x623 || 0x625 || 0x622 || 0x671 => 0x627,
+      0x629 => 0x647,
+      0x649 || 0x626 => 0x64a,
+      0x624 => 0x648,
+      _ => c,
+    };
+    if (skip || next != c) out ??= StringBuffer(s.substring(0, i));
+    if (skip) continue;
+    out?.writeCharCode(next);
+    space = c == 32;
   }
-  // ٣+٤) طيّ الفراغات المتكررة، TRIM (فراغات فقط)، ثم LOWER.
-  return _trimSpaces(
-    out.toString().replaceAll(RegExp(r' +'), ' '),
-  ).toLowerCase();
+  final text = out?.toString() ?? s;
+  return (space && text.isNotEmpty ? text.substring(0, text.length - 1) : text)
+      .toLowerCase();
 }
 
 /// توأمُ `public.norm_phone(p)` — `normPhone` نفسُها (لا نسخةَ ثانية).
@@ -92,8 +83,7 @@ bool isPhoneLikeQuery(String? q) {
 }
 
 /// تطبيعُ رقم الملف للمطابقة التامّة/البادئة: `upper(btrim(x))` (قصُّ فراغات).
-String normalizeSearchFileCode(String? s) =>
-    _trimSpaces(s ?? '').toUpperCase();
+String normalizeSearchFileCode(String? s) => _trimSpaces(s ?? '').toUpperCase();
 
 /// أدنى طولٍ لاستعلامٍ يُرسَل للخادم (بعد القصّ) — حرفٌ واحدٌ يطابق الآلاف.
 const int kMinServerQueryLength = 2;

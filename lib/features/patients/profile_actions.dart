@@ -12,7 +12,7 @@ import '../finance/installment_link.dart';
 import '../staff/staff_gate.dart' show staffAllowed;
 import 'audit_log.dart' show appendAudit;
 import 'treatment_plan_store.dart';
-import '../../core/money.dart' show fromCents, quantize, shareCents, toCents;
+import '../../core/money.dart' show isLedgerAmount, fromCents, quantize, shareCents, toCents;
 import '../../data/audit/audit_trail.dart' show AuditAction, recordAudit;
 import '../../data/license/clinic_access.dart'
     show ClinicReadonlyException, SubscriptionReadOnlyException;
@@ -163,6 +163,10 @@ bool updateRecAmount(
   // مسح الحقل (يُحسب بيوم السجل)؛ قيمة أخرى = تعيينها (إيراد اليوم).
   String? incomeDate,
 }) {
+  if (!isLedgerAmount(newAmount) ||
+      (labValue != null && !isLedgerAmount(labValue))) {
+    return false;
+  }
   return repos.db.transaction(() {
     final qAmount = quantize(newAmount);
     if (type == 'p') {

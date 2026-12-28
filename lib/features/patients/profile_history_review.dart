@@ -63,9 +63,14 @@ class ProfileHistoryReview {
   List<ReviewEntry> journal({String? before}) {
     _check();
     final rows = repos.db.query(
-      "SELECT key,value FROM sync_meta WHERE user_id=? AND key GLOB ? "
+      "SELECT key,value FROM sync_meta WHERE user_id=? AND key>=? AND key<? "
       "${before == null ? '' : 'AND key<?'} ORDER BY key DESC LIMIT 20",
-      [scope.ownerUid, '$_prefix*', ?before],
+      [
+        scope.ownerUid,
+        _prefix,
+        '${_prefix.substring(0, _prefix.length - 1)};',
+        ?before,
+      ],
     );
     return [
       for (final row in rows)
@@ -98,6 +103,25 @@ class ProfileHistoryReview {
     }
     return row;
   }
+
+  // A visit referenced by a payment cannot move independently of its debt.
+  bool _dependent(String id) =>
+      repos.db.queryFirst(
+        """
+    SELECT 1 FROM debts d WHERE d._deleted=0 AND d.owner_uid=?
+    AND CASE WHEN json_valid(d.data) THEN
+      ? IN (json_extract(d.data,'\$.recordId'),json_extract(d.data,'\$.record_id'),
+            json_extract(d.data,'\$.prostheticId'),json_extract(d.data,'\$.prosthetic_id'))
+      OR EXISTS (SELECT 1 FROM json_each(d.data,'\$.installments') i
+        WHERE CASE WHEN i.type='object' THEN ? IN (
+          json_extract(i.value,'\$.recordId'),json_extract(i.value,'\$.record_id'),
+          json_extract(i.value,'\$.prostheticId'),json_extract(i.value,'\$.prosthetic_id'))
+        ELSE 0 END)
+      ELSE 1 END LIMIT 1
+    """,
+        [scope.ownerUid, id, id],
+      ) !=
+      null;
 
   void link(LegacyHistoryCard card) => repos.db.transaction(() {
     final target = _check();
@@ -136,13 +160,7 @@ class ProfileHistoryReview {
           'analysisOf',
           'prostheticId',
         ].any((k) => !const {null, '', 0, false}.contains(row[k])) ||
-        repos.db
-            .query(
-              """SELECT 1 FROM debts WHERE _deleted=0 AND owner_uid=? AND json_valid(data)
-          AND (json_extract(data,'\$.recordId')=? OR json_extract(data,'\$.prostheticId')=?) LIMIT 1""",
-              [scope.ownerUid, card.storageId, card.storageId],
-            )
-            .isNotEmpty) {
+        _dependent(card.storageId)) {
       throw StateError('Conflicting identity or dependent history');
     }
     _repo(
@@ -180,6 +198,7 @@ class ProfileHistoryReview {
     final entry = _entry(key, data);
     final row = _row(entry.entity, entry.id);
     if (entry.undone ||
+        _dependent(entry.id) ||
         row['patient_id'] != scope.patientId ||
         row['_hlc'] != data['hlc'] ||
         (data['prior'] != null &&
@@ -255,7 +274,7 @@ Future<void> showHistoryReview(
           );
         }
         final description =
-            '${review.scope.name} · ${review.scope.clinic} · ملف ${target['file_code'] ?? '—'}';
+            '${review.scope.name} · ${review.scope.clinic} · ملف ${target['file_code'] ?? review.scope.patientId}';
         Future<void> run(String label, VoidCallback action) async {
           final ok = await showDialog<bool>(
             context: ctx,
@@ -331,7 +350,7 @@ Future<void> showHistoryReview(
                       ),
                       trailing: TextButton(
                         onPressed: () => run(
-                          'ربط ${c.service} بتاريخ ${c.date}؟',
+                          'ربط ${c.service} بتاريخ ${c.date}؟\n${c.phone.isEmpty ? 'بلا هاتف' : c.phone} · ${c.storageId}',
                           () => review.link(c),
                         ),
                         child: const Text('ربط'),

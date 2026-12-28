@@ -29,7 +29,8 @@ import '../../app/providers.dart';
 import '../../core/widgets/logo_source_picker.dart'
     show chooseLogoImage, logoDataUrlFromPick;
 import '../../core/utils/uid.dart' show genId;
-import '../../core/utils/js_compat.dart' show getCurrentDate;
+import '../../core/money.dart' show validMoneyInput, moneyInputError;
+import '../../core/utils/js_compat.dart' show getCurrentDate, jsNumOr0;
 import '../../data/rates/rate_snapshot.dart'
     show clinicRatePeriodsKey, resolveDoctorPct;
 import '../../data/rates/rate_period_actions.dart'
@@ -2399,9 +2400,13 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
           setState(() => _formError = 'التركيبة «$t» مكررة في المختبر «$nm»');
           return;
         }
+        if (!validMoneyInput(tp.text)) {
+          setState(() => _formError = moneyInputError);
+          return;
+        }
         types.add({
           'name': t,
-          'defaultPrice': num.tryParse(tp.text.trim()) ?? 0,
+          'defaultPrice': jsNumOr0(tp.text),
         });
       }
       if (types.isEmpty) {

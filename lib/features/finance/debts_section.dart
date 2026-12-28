@@ -11,6 +11,7 @@
 /// «دفعة N» أحدث أولاً + إلغاء بنقرتين خلال 3 ثوانٍ).
 library;
 
+import '../../core/widgets/money_input.dart';
 import '../../core/theme/phone_glass_theme.dart';
 import '../../core/widgets/full_text_toast.dart';
 import 'dart:async';
@@ -1102,8 +1103,8 @@ class _DebtsSectionState extends ConsumerState<DebtsSection> {
     // م191/ب-١ — الحراسة في منطق الفعل لا في إخفاء الزر (قرار المالك).
     if (!gateStaff(context, 'debts.pay')) return;
     final outcome = await showInstallmentDialog(context, ref, debt);
-    if (outcome == null) return;
-    _bump();
+    if (outcome == null || !mounted) return;
+    setState(() {});
     _snack(outcome.isFull ? 'تم سداد الدين بالكامل!' : 'تم تسجيل الدفعة');
   }
 
@@ -1192,7 +1193,10 @@ class _DebtsSectionState extends ConsumerState<DebtsSection> {
               ),
               FilledButton(
                 key: const Key('edit-debt-save'),
-                onPressed: () => Navigator.pop(context, true),
+                onPressed: () {
+                  if (!checkMoneyInput(context, [totalCtl.text])) return;
+                  Navigator.pop(context, true);
+                },
                 child: const Text('حفظ'),
               ),
             ],

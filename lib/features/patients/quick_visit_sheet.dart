@@ -15,6 +15,7 @@
 /// الفورية (upsertLocal يختم dirty ويركل المحرك).
 library;
 
+import '../../core/widgets/money_input.dart';
 import '../../core/money.dart' show formatEditableAmount;
 import '../../core/theme/phone_glass_theme.dart';
 import 'package:flutter/material.dart';
@@ -281,6 +282,13 @@ class _QuickVisitSheetState extends ConsumerState<_QuickVisitSheet> {
   Future<void> _save() async {
     // م127 — بوابة دفاعية مركزية (كل المنادين محكومون أصلاً).
     if (!gateStaff(context, 'records.add')) return;
+    if (!checkMoneyInput(context, [
+      amountCtl.text,
+      if (isDebt) firstPayCtl.text,
+      if (isProsthetic(service)) ...[labValueCtl.text, prosUnitPriceCtl.text],
+    ])) {
+      return;
+    }
     final amount = jsNumOr0(amountCtl.text);
     if (service.isEmpty) {
       _snack('اختر المعالجة');

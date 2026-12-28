@@ -12,7 +12,7 @@ library;
 
 import '../../core/file_code.dart' show normalizeFileCode;
 import '../../core/error_log.dart' show recordError;
-import '../../core/money.dart' show fromCents, quantize, shareCents, toCents;
+import '../../core/money.dart' show isLedgerAmount, moneyInputError, fromCents, quantize, shareCents, toCents;
 import '../../core/locked_services.dart' show isDocumentationOnly;
 import '../../core/utils/js_compat.dart';
 import '../../core/utils/uid.dart';
@@ -135,7 +135,8 @@ bool addAnalysisToVisit(
     return false;
   }
   if (!triAnalysesEnabled(cfg)) return false;
-  final aPrice = quantize(triAnalysesPrice(cfg));
+  final aPrice = triAnalysesPrice(cfg);
+  if (!isLedgerAmount(aPrice)) return false;
   if (aPrice <= 0) return false;
   // م149 — حارس قاعدة التكرار في الكاتب نفسه (دفاعٌ في العمق): أي مسارِ
   // استدعاءٍ مستقبلي لا يفحص مسبقاً يُصَدُّ هنا أيضاً — فلا صف يخالف المدة.
@@ -315,6 +316,13 @@ String? validateRecordInput(SaveRecordInput f) {
     return isDocumentationOnly(f.service)
         ? 'قيمة المراجعة صفر — لا تُدخل قيمةً سالبة'
         : 'يرجى إدخال قيمة صحيحة أكبر من صفر';
+  }
+  if (!isLedgerAmount(f.amount) ||
+      (f.analysis != null && !isLedgerAmount(f.analysis!.price)) ||
+      (f.isDebt && !isLedgerAmount(f.firstPay)) ||
+      (isProsthetic(f.service) &&
+          (!isLedgerAmount(f.labValue) || !isLedgerAmount(f.prosUnitPrice)))) {
+    return moneyInputError;
   }
   if (f.clinic.isEmpty) return 'يرجى اختيار العيادة';
   if (f.service.isEmpty) return 'يرجى اختيار الخدمة';

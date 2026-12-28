@@ -31,6 +31,11 @@ import 'merge/recompute.dart' show recomputeDebts;
 import 'space_maintenance.dart'
     show EvictedMonth, addEvictedIndexInTx, evictedIndex;
 
+typedef _DebtProtection = ({
+  Set<String> openDebtIds, Set<String> linked, Set<String> allDebtIds,
+  Set<String> settledSources,
+});
+
 const String kWindowEvictedKey = 'window.evicted.v1';
 const String kWindowPinnedKey = 'window.pinned.v1';
 const Duration kWindowPinTtl = Duration(hours: 24);
@@ -313,8 +318,18 @@ class LocalWindowEvictor {
     final rep = LocalWindowReport('');
     _prune(rep);
     final start = windowStart();
-    final edits = editedPatients(db, start);
+    final owner = db.getOwnerUid();
     final months = _candidateMonths(start);
+    // The eviction work itself never mutates debts. Between months the event
+    // loop can accept new writes on this connection or an external connection.
+    // Reuse the projection only when neither change counter has moved.
+    Object stamp() => (
+      db.queryFirst('SELECT total_changes() AS n')!['n'],
+      db.queryFirst('PRAGMA data_version')!['data_version'],
+    );
+    Object? previous;
+    _DebtProtection? protection;
+    Set<String>? edits;
     for (final m in months) {
       await Future<void>.delayed(Duration.zero);
       final g2 = _gate();
@@ -323,7 +338,17 @@ class LocalWindowEvictor {
         break;
       }
       try {
-        final n = _evictMonth(m, start, rep, edits);
+        if (owner != db.getOwnerUid()) {
+          rep.stopped = 'account_changed';
+          break;
+        }
+        final n = _evictMonth(m, start, rep, () {
+          if (previous != stamp()) {
+            protection = _debtSets();
+            edits = editedPatients(db, start);
+          }
+          return (protection!, edits!);
+        }, () { previous = stamp(); });
         if (n > 0) {
           rep.months.add(m);
           try {
@@ -360,8 +385,8 @@ class LocalWindowEvictor {
 
   /// (مفتوحة: معرّفاتُ الدين + معرّفاتُ السجلات/التراكيب المرتبطة بها،
   ///  معرّفاتُ كلِّ الديون المحلية).
-  ({Set<String> openDebtIds, Set<String> linked, Set<String> allDebtIds})
-      _debtSets() {
+  _DebtProtection _debtSets() {
+    final paid = <String>{};
     final open = <String>{}, linked = <String>{}, all = <String>{};
     final oc = db.ownerClause();
     for (final raw
@@ -371,7 +396,7 @@ class LocalWindowEvictor {
       all.add(id);
       final rc = recomputeDebts(Map<String, Object?>.from(d));
       final remC = toCents(rc['remaining']);
-      if (remC > 0) {
+      if (remC > 0 || _truthy(raw['_dirty']) || _truthy(d['_dirty'])) {
         open.add(id);
         void add(Object? v) {
           if (v != null && '$v'.isNotEmpty && '$v' != 'null') linked.add('$v');
@@ -380,18 +405,25 @@ class LocalWindowEvictor {
         add(d['recordId']);
         add(d['prostheticId']);
         add(d['record_id']);
+        add(d['prosthetic_id']);
         final ins = d['installments'];
         if (ins is List) {
           for (final i in ins) {
             if (i is Map) {
               add(i['recordId']);
               add(i['prostheticId']);
+              add(i['record_id']);
+              add(i['prosthetic_id']);
             }
           }
         }
+      } else {
+        for (final key in ['recordId', 'prostheticId', 'debtId', 'record_id', 'prosthetic_id']) {
+          if (d[key] != null) paid.add('${d[key]}');
+        }
       }
     }
-    return (openDebtIds: open, linked: linked, allDebtIds: all);
+    return (openDebtIds: open, linked: linked, allDebtIds: all, settledSources: paid);
   }
 
   Set<String> _queued(String table) {
@@ -413,10 +445,13 @@ class LocalWindowEvictor {
 
   /// معرّفاتُ صفوفٍ **قابلةٌ للحذف** في (جدول، شهر) — تُحسب داخل المعاملة.
   List<String> _plan(String table, String month, String windowStart,
-      ({Set<String> openDebtIds, Set<String> linked, Set<String> allDebtIds}) ds,
+      _DebtProtection ds,
       Set<String> queued, Set<String> edits, Set<String>? eligible) {
     final oc = db.ownerClause();
     final out = <String>[];
+    final reading = eligible == null
+        ? expiredCopies(db, table, month, _now(), active: true)
+        : const <String>{};
     final rows = db.query(
         'SELECT * FROM $table WHERE _deleted = 0 AND IFNULL(_dirty,0) = 0 '
         'AND server_seq IS NOT NULL AND server_seq > 0 '
@@ -425,7 +460,7 @@ class LocalWindowEvictor {
     for (final raw in rows) {
       final id = '${raw['id']}';
       if (eligible != null && !eligible.contains(id)) continue;
-      if (queued.contains(id)) continue;
+      if (queued.contains(id) || reading.contains(id)) continue;
       if (ds.linked.contains(id)) continue;
       Map<String, Object?> r;
       try {
@@ -466,12 +501,12 @@ class LocalWindowEvictor {
         }
         if (_truthy(r['isDebt']) && !ds.allDebtIds.contains(id) ) {
           // أصلُ دَين لا نجد دَينَه مرتبطاً بنا: نحتاط.
-          if (!_hasPaidDebtFor(id, ds)) continue;
+          if (!ds.settledSources.contains(id)) continue;
         }
         final inc = '${r['incomeDate'] ?? ''}';
         if (inc.compareTo(windowStart) >= 0 && inc.isNotEmpty) continue;
       } else if (table == 'prosthetics') {
-        if (_truthy(r['isDebt']) && !_hasPaidDebtFor(id, ds)) continue;
+        if (_truthy(r['isDebt']) && !ds.settledSources.contains(id)) continue;
       }
       out.add(id);
     }
@@ -495,29 +530,10 @@ class LocalWindowEvictor {
     }
   }
 
-  /// هل لهذا السجلّ/التركيبة دينٌ **محلي مسدَّد** يشير إليه؟ (وإلا نحتاط.)
-  bool _hasPaidDebtFor(String id, dynamic ds) {
-    final oc = db.ownerClause();
-    for (final raw in db.query(
-      'SELECT * FROM debts WHERE _deleted = 0 AND json_valid(data) '
-      "AND (json_extract(data, '\$.recordId') = ? "
-      "OR json_extract(data, '\$.prostheticId') = ? "
-      "OR json_extract(data, '\$.debtId') = ?)${oc.sql}",
-      [id, id, id, ...oc.params],
-    )) {
-      final d = parseRowDataInPlace(Map<String, Object?>.from(raw));
-      if ('${d['recordId']}' == id ||
-          '${d['prostheticId']}' == id ||
-          '${d['debtId']}' == id) {
-        return !(ds.openDebtIds as Set<String>).contains('${d['id']}');
-      }
-    }
-    return false;
-  }
-
-  /// يُخلي شهراً **في معاملة واحدة**. يعيد عددَ المحذوف.
+  /// يُخلي شهراً في معاملة واحدة، ويعيد عدد الصفوف المحلية المحذوفة.
   int _evictMonth(String month, String windowStart, LocalWindowReport rep,
-      Set<String> edits) {
+      (_DebtProtection, Set<String>) Function() protections,
+      void Function() remember) {
     final svc = _port();
     final already = {
       for (final e in _evictedNow()) '${e.entity}|${e.month}'
@@ -554,13 +570,16 @@ class LocalWindowEvictor {
         }
         if (!svc.hasValid(month, pct)) throw _Abort('error');
       }
-      final ds = _debtSets();
+      final (ds, edits) = protections();
       final del = <String, List<String>>{};
       for (final t in kWindowEntities) {
         del[t] = eligible[t]?.isEmpty == true ? [] :
             _plan(t, month, windowStart, ds, _queued(t), edits, eligible[t]);
       }
-      if (del.values.every((l) => l.isEmpty)) return;
+      if (del.values.every((l) => l.isEmpty)) {
+        remember();
+        return;
+      }
       // (4) المحفّزات موقوفةٌ داخل المعاملة وحدَها.
       svc.runWithTriggersSuspended(() {
         final idx = <EvictedMonth>[];
@@ -615,6 +634,7 @@ class LocalWindowEvictor {
           setMetaValue(db, kWindowEvictedKey, jsonEncode(cur));
         }
       });
+      remember();
     });
     return total;
   }

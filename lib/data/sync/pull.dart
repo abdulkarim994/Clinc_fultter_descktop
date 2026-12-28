@@ -134,8 +134,7 @@ int mergePage(SyncContext ctx, List<PullRow> rows) {
   // تبديل) لا يُدمج — وإلا عادت صفوفُ حسابٍ سابق إلى قاعدةٍ مُسحت للتو.
   if (ctx.isStaleEpoch) return 0;
   try {
-    ctx.db.execute('BEGIN');
-    try {
+    return ctx.db.transaction(() {
       var merged = 0;
       for (final sr in rows) {
         if (sr.entity.trim().isEmpty || sr.id.trim().isEmpty) {
@@ -145,16 +144,9 @@ int mergePage(SyncContext ctx, List<PullRow> rows) {
         ctx.touchedEntities.add(sr.entity);
         merged++;
       }
-      ctx.db.execute('COMMIT');
       return merged;
-    } catch (_) {
-      try {
-        ctx.db.execute('ROLLBACK');
-      } catch (_) {/* ignore */}
-      // fall through to the row-by-row path
-    }
-  } catch (_) {/* transaction unsupported — row-by-row */}
-  // Salvage the entire page, but never let a failed row certify completeness.
+    });
+  } catch (_) {/* retry each row atomically */}
   final failed = <String>[];
   var failedCount = 0;
   var merged = 0;

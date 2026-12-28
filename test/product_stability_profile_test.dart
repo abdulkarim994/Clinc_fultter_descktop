@@ -155,6 +155,26 @@ void main() {
     expect(f.repos.patientReads.readVisitPage(s).items.single['id'], 'b');
   });
 
+  test('a debt installment blocks a historical move and a later undo', () {
+    f.repos.records.upsert({...visit('loose'), 'patient_id': null});
+    final review = ProfileHistoryReview(f.repos, scope(), () => true);
+    final card = review.candidates().cards.single;
+    review.link(card);
+    f.repos.debts.upsert({
+      ...visit('debt'),
+      'installments': [
+        {'record_id': 'loose', 'amount': 5},
+      ],
+    });
+    expect(() => review.undo(review.journal().single.key), throwsStateError);
+    expect(f.repos.records.getById('loose')!['patient_id'], id);
+    f.repos.records.upsert({...visit('loose'), 'patient_id': null});
+    expect(
+      () => review.link(review.candidates().cards.single),
+      throwsStateError,
+    );
+  });
+
   test(
     'only an explicit audited action can associate an unlinked row, undo survives reopening',
     () {

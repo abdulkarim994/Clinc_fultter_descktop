@@ -108,12 +108,13 @@ int countDirty(LocalDb db, Iterable<String> tables) {
 }
 
 /// Read one row raw by id (tombstones included), blob merged back.
-Row? getRowRaw(LocalDb db, String table, String? id) {
+Row? getRowRaw(LocalDb db, String table, String? id, {bool strict = false}) {
   if (id == null || id.isEmpty) return null;
   try {
     final row = db.queryFirst('SELECT * FROM $table WHERE id = ?', [id]);
     return mergeRow(row);
   } catch (_) {
+    if (strict) rethrow;
     return null;
   }
 }

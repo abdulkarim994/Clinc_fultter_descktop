@@ -7,7 +7,7 @@ cd "$(dirname "$0")/.."
 dart analyze \
   lib/data/cloud/supabase_transport.dart \
   lib/data/db/local_db.dart \
-  lib/data/sync/{db_sync,engine,push,transport,merge/shadow_store}.dart \
+  lib/data/sync/{conflict,pull,db_sync,engine,push,transport,merge/shadow_store}.dart \
   test/product_stability_sync_test.dart
 
 suites=(

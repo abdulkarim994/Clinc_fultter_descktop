@@ -5,7 +5,7 @@
 ///  Applies a remote row pulled from the server into the local repositories.
 ///    - HLC last-writer-wins at row granularity (LEGACY path, default).
 ///    - Flag-gated STRUCTURE-DRIVEN field-level merge in parallel; verify mode
-///      maintains the shadow + logs divergences without changing data.
+///      logs divergences without changing the data or its baseline.
 ///    - `settings` = per-key HLC LWW; `app.config` decomposed when enabled.
 ///    - A dirty local row is NEVER clobbered unless the remote is strictly newer.
 ///    - NO destructive path: deletes are soft tombstones through the same
@@ -78,6 +78,15 @@ String mergeRemoteRow(SyncContext ctx, String entity, Row? remote) {
   if (remote == null || remote['id'] == null || remote['id'] == '') {
     return 'noop';
   }
+  // A single history row and the per-row retry after a failed page need
+  // the same atomicity as a complete pull page.
+  if (ctx.db.db.autocommit) {
+    return ctx.db.transaction(() => _merge(ctx, entity, remote));
+  }
+  return _merge(ctx, entity, remote);
+}
+
+String _merge(SyncContext ctx, String entity, Row remote) {
   ctx.receive(remote['_hlc'] as String?);
 
   if (entity == 'settings') return _mergeSetting(ctx, remote);
@@ -86,14 +95,17 @@ String mergeRemoteRow(SyncContext ctx, String entity, Row? remote) {
   if (repo == null) return 'noop';
 
   final id = remote['id'] as String;
-  final local = getRowRaw(ctx.db, entity, id);
+  final local = getRowRaw(ctx.db, entity, id, strict: true);
+  // A delayed history page can predate a more recent push receipt or pull.
+  final seq = jsNumOr0(remote['server_seq']);
+  if (seq > 0 && jsNumOr0(local?['server_seq']) > seq) return 'noop';
 
   // ── Field-level merge (PARALLEL, flag-gated) ─────────────────────────────
   final fmOn = isFieldMergeEnabled(entity);
   final fmVerify = isFieldMergeVerifyEnabled();
   if (fmOn || fmVerify) {
     try {
-      final shadow = getShadow(ctx.db, entity, id);
+      final shadow = getShadow(ctx.db, entity, id, strict: isDirty(local));
       final plan = planFieldMerge(
         entity: entity,
         local: local,
@@ -107,7 +119,7 @@ String mergeRemoteRow(SyncContext ctx, String entity, Row? remote) {
       // (inserted/updated/merged). كان التقدّم يحدث أيضاً على «صدى دفعنا
       // نحن» (noop/kept-local) فتصير قيمتنا غير المشتركة أساساً مشتركاً
       // زائفاً ⇒ غيابها من دفع الجهاز الآخر يُقرأ حذفاً فتُمسح بياناتنا.
-      if (plan.status != 'noop' && plan.status != 'kept-local') {
+      if (fmOn && plan.status != 'noop' && plan.status != 'kept-local') {
         applyShadowPlan(ctx.db, entity, id, plan.baseline);
       }
 
@@ -133,7 +145,8 @@ String mergeRemoteRow(SyncContext ctx, String entity, Row? remote) {
         return plan.status;
       }
     } catch (_) {
-      // fall through to the legacy path — never break sync.
+      // A failed merge must never silently replace a pending edit via LWW.
+      if (fmOn) rethrow;
     }
   }
 
@@ -191,7 +204,7 @@ num? _setupStepValue(Object? raw) {
 
 String _mergeSetting(SyncContext ctx, Row remote) {
   final id = remote['id'] as String;
-  final local = getRowRaw(ctx.db, 'settings', id);
+  final local = getRowRaw(ctx.db, 'settings', id, strict: true);
 
   // ══ م323 — 🔴 **الجذرُ المُشخَّصُ لعطلِ بوابة الدخول** ══
   //
@@ -252,7 +265,7 @@ String _mergeSetting(SyncContext ctx, Row remote) {
       !_isDeletedRow(remote) &&
       !_isDeletedRow(local)) {
     try {
-      final shadow = getShadow(ctx.db, 'settings', id);
+      final shadow = getShadow(ctx.db, 'settings', id, strict: isDirty(local));
       final plan = planConfigMerge(
         local: local != null ? decodeConfigValue(local['value']) : null,
         remote: decodeConfigValue(remote['value']),
@@ -325,12 +338,9 @@ String _mergeSetting(SyncContext ctx, Row remote) {
       // status == 'updated' → accept the server config wholesale.
       _putSettingServer(ctx, {...remote, 'value': plan.value});
       return 'updated';
-    } catch (e) {
-      // v27 — كان السقوط صامتاً: أي استثناء هنا يعيدنا للحسم بالساعة
-      // الأحدث (فقدان صامت محتمل لعمل الجهاز الآخر). نسجّله في قناة
-      // الانحراف القابلة للفحص بدل ابتلاعه.
-      divergenceLog
-          .add('settings/app.config: field-merge failed → LWW ($e)');
+    } catch (_) {
+      // Keep the old config and cursor for retry, including its unsent leaves.
+      rethrow;
     }
   }
 
@@ -374,6 +384,9 @@ void _putSettingLocal(
       encoded, cid, jsNow(), hlc, origin, owner,
     ],
   );
+  if (ctx.db.db.updatedRows != 1) {
+    throw StateError('Setting write was ignored');
+  }
 }
 
 /// Write a server-origin setting row (`_dirty = 0`), tombstone-aware.
@@ -399,6 +412,9 @@ void _putSettingServer(SyncContext ctx, Row remote) {
       encoded, clinicId, jsNow(), hlc, origin, del, owner,
     ],
   );
+  if (ctx.db.db.updatedRows != 1) {
+    throw StateError('Setting write was ignored');
+  }
 }
 
 /// Best-effort audit: persist the value about to be overwritten (recoverable).

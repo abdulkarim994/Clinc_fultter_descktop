@@ -185,3 +185,24 @@ String formatEditableAmount(num v) {
   return '$prefix$whole.$fracStr';
 }
 
+const moneyInputError =
+    'أدخل مبلغًا بمنزلتين عشريتين كحد أقصى مثل 12.50 أو ١٢٫٥٠. لم يتم الحفظ.';
+
+// Verify the original text before double parsing can erase trailing digits.
+// Blank optional fields keep their existing required/zero semantics.
+final _enteredMoney = RegExp(r'^[+-]?(?:[0-9]+(?:\.[0-9]{0,2}0*)?|\.[0-9]{1,2}0*)$');
+bool validMoneyInput(String input) {
+  final raw = input.trim();
+  if (raw.isEmpty) return true;
+  if (raw.length > 64 || raw.contains(RegExp('[,،٬]'))) return false;
+  final value = foldArabicDigits(raw);
+  if (!_enteredMoney.hasMatch(value)) return false;
+  final parts = _decimalFraction(value);
+  final cents = parts.numerator * BigInt.from(100) ~/ parts.denominator;
+  if (cents.abs() > BigInt.from(9007199254740991)) return false;
+  return toCents(double.parse(value)) == cents.toInt() &&
+      toCents(fromCents(cents.toInt())) == cents.toInt();
+}
+
+bool isLedgerAmount(num value) =>
+    value.isFinite && validMoneyInput(value.toString());

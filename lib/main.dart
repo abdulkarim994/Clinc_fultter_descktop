@@ -106,10 +106,10 @@ Future<void> main() async {
     configureImageCacheLimits();
     // م196 — النسخة الحقيقية المثبَّتة (تُعرض في «حول التطبيق» ويقارن بها
     // نظامُ إشعار التحديث). أفضل جهد: فشلُها يُبقي السقوط إلى kAppStage.
-    await initAppVersion();
+    final versionReady = initAppVersion();
     // م346 — بصمةُ الجهاز الفيزيائيّ لمقاعد الاشتراك (أندرويد ANDROID_ID ·
     // ويندوز MachineGuid). أفضل جهد بسقف ثانيتين: غيابُها لا يمنع الإقلاع.
-    await HardwareId.resolve();
+    final platformReady = Future.wait([versionReady, HardwareId.resolve()]);
 
     final prev = FlutterError.onError;
     FlutterError.onError = (details) {
@@ -173,6 +173,7 @@ Future<void> main() async {
     // م88 — الإقلاع السحابي: المخزن الآمن للجلسة + الحزمة الرسمية (PKCE)
     // وزرّ Google الحقيقي. كل خطوةٍ فيه تتدهور رشيقاً عند الفشل (يُسجَّل
     // ويُتجاوز) — فلا يؤخّر الأوفلاين ولا يمنع الإقلاع أبداً.
+    await platformReady;
     final cloudOverrides = await buildCloudAuthOverrides(boot.dataDir);
 
     // نسخة الكمبيوتر (قرار المالك §خامساً): كنس المؤقتات والصادرات عند

@@ -121,11 +121,12 @@ class PatientSearchSession extends ChangeNotifier {
     bool Function()? scopeValid,
     this.onDispose,
     String? Function()? clinicFilter,
-    this.debounce = const Duration(milliseconds: 300),
+    Duration? debounce,
     this.pageSize = 20,
     this.registeredOnly = false,
     this.onCancelInFlight,
-  }) : _transport = transport,
+  }) : debounce = debounce ?? Duration(milliseconds: deferTypedLocal ? 250 : 300),
+       _transport = transport,
        _isOnline = isOnline,
        _serverEnabled = serverEnabled ?? (() => true),
        _clinicFilter = clinicFilter ?? (() => null),
@@ -168,6 +169,7 @@ class PatientSearchSession extends ChangeNotifier {
   String _query = '';
   int _token = 0;
   Timer? _timer;
+  Timer? _preview;
   bool _disposed = false;
   bool _notifierDisposed = false;
   int _notificationDepth = 0;
@@ -286,6 +288,20 @@ class PatientSearchSession extends ChangeNotifier {
       _notify();
       return;
     }
+    // Show a bounded local page while waiting for the HTTP debounce.
+    // Debit it from the same four-page budget. Explicit submit and scope
+    // changes cancel both timers before any result can be published.
+    const previewDelay = Duration(milliseconds: 120);
+    if (_serverActive && deferTypedLocal && _local.more && debounce > previewDelay) {
+      _preview = Timer(previewDelay, () {
+        if (!_current(t) || _busy || _initialPages != 0) return;
+        _readLocal(t);
+        if (!_current(t)) return;
+        _initialPages = 1;
+        _mergeAvailable(provisional: true);
+        _notify();
+      });
+    }
     _timer = Timer(
       _serverActive
           ? debounce
@@ -310,6 +326,8 @@ class PatientSearchSession extends ChangeNotifier {
       return; // A new scope starts at the initial budget, never an old cursor.
     }
     if (_disposed || _busy || !hasMore) return;
+    _preview?.cancel();
+    _preview = null;
     _timer?.cancel();
     _timer = null;
     _budget += pageSize;
@@ -337,6 +355,8 @@ class PatientSearchSession extends ChangeNotifier {
     final oldRequest = _request;
     _request = null;
     final t = ++_token; // Invalidate BEFORE any user cancellation callback.
+    _preview?.cancel();
+    _preview = null;
     _timer?.cancel();
     _timer = null;
     _query = q;
@@ -380,6 +400,8 @@ class PatientSearchSession extends ChangeNotifier {
   /// Unselected source heads are one page at most; no history or result cache.
   Future<void> _drive(int t, {int usedPages = 0}) async {
     if (!_current(t) || _busy || _query.isEmpty) return;
+    _preview?.cancel();
+    _preview = null;
     _timer?.cancel();
     _timer = null;
     _busy = true;
@@ -714,6 +736,8 @@ class PatientSearchSession extends ChangeNotifier {
     if (!_disposed) {
       _disposed = true;
       ++_token;
+      _preview?.cancel();
+      _preview = null;
       _timer?.cancel();
       _timer = null;
       final request = _request;
