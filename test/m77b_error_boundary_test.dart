@@ -109,16 +109,17 @@ void main() {
       initErrorLog(tmp.path);
       for (var i = 0; i < 400; i++) {
         recordError(StateError('error number $i padding-padding-padding'),
-            StackTrace.current);
+            StackTrace.current,
+            context: i == 399 ? 'add_record:_save' : i == 0 ? 'sync:merge-page' : 'zone');
       }
       final f = errorLogFile(tmp.path)!;
       expect(f.lengthSync(), lessThanOrEqualTo(kErrorLogMaxBytes * 2),
           reason: 'لا ينمو بلا حدّ على جهاز عيادة');
 
       final t = logText();
-      expect(t, contains('error number 399'),
+      expect(t, contains('context: add_record:_save'),
           reason: 'الأحدث محفوظ — وهو المطلوب عند التشخيص');
-      expect(t, isNot(contains('error number 0 ')),
+      expect(t, isNot(contains('context: sync:merge-page')),
           reason: 'الأقدم قُصّ');
     });
 

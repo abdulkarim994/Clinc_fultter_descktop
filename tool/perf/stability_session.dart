@@ -115,6 +115,12 @@ void main() {
       for (int i = 0; i < n; i++) {
         final sw = Stopwatch()..start();
         final c = mode == 'cold' ? create() : retained;
+        if (mode == 'cold' &&
+            const bool.fromEnvironment('PROFILE_CLINIC_BOOT')) {
+          // Opt-in breakdown. The outer timer includes both steps.
+          timed('openDatabase', () => c.read(localDbProvider));
+          timed('restoreAccount', () => c.read(authProvider));
+        }
         await t.pumpWidget(
           UncontrolledProviderScope(container: c, child: const DentalApp()),
         );

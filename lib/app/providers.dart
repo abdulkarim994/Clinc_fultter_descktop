@@ -36,6 +36,7 @@ import '../features/auth/account_cleaner.dart'
         AccountSwitchBlocked,
         AccountWipeReport,
         PendingCounts,
+        PendingScopeChange,
         clearAccountWipeMarker,
         countAccountPending,
         countForeignPending,
@@ -63,7 +64,7 @@ import '../data/sync/archive/cold_archive.dart';
 import '../data/sync/account_epoch.dart'
     show bumpAccountEpoch, currentAccountEpoch;
 import '../data/sync/audit_push.dart' show AuditPusher, AuditTransport;
-import '../data/sync/db_sync.dart' show getMetaValue, setMetaValue;
+import '../data/sync/db_sync.dart' show getMetaValue, setMetaValue, writeMetaValue;
 // م331 — أخطاءُ العميل تصل إلى المالك بعد كلِّ مزامنةٍ ناجحة.
 import '../data/sync/error_push.dart'
     show
@@ -514,6 +515,7 @@ final membershipTransportProvider = Provider<MembershipTransport?>((ref) {
 const String kMembershipCacheKey = 'membership.cache';
 const String kMembershipRenewedKey = 'membership.last_renewed_ms';
 const String kMembershipRevokedKey = 'membership.revoked';
+const String kMembershipHoldKey = 'membership.scope_hold';
 
 /// أدنى فاصلٍ بين تجديدين ناجحين (12 ساعة).
 const Duration kMembershipRenewEvery = Duration(hours: 12);
@@ -529,6 +531,7 @@ class MembershipState {
     this.revoked = false,
     this.leaseExpired = false,
     this.permissionLeaseExpired = false,
+    this.scopeHeld = false,
   });
 
   /// null = غير معروفة (وضع محلي، أو لم يصل تجديدٌ بعد، أو خادمٌ بلا الدالة).
@@ -546,12 +549,13 @@ class MembershipState {
   /// Sensitive clinic sections require a process-scoped monotonic 15-minute
   /// display lease. It is intentionally not persisted across restarts.
   final bool permissionLeaseExpired;
+  final bool scopeHeld;
 
   bool get isMember => membership?.isMember ?? false;
   bool get isOwner => membership?.isOwner ?? false;
 
   /// أيُّ قفلٍ يحجب استعمال التطبيق (لا يمسح شيئاً أبداً).
-  bool get locked => revoked || leaseExpired;
+  bool get locked => revoked || leaseExpired || scopeHeld || membership?.active == false;
 }
 
 class MembershipController extends Notifier<MembershipState> {
@@ -561,6 +565,8 @@ class MembershipController extends Notifier<MembershipState> {
   int _generation = 0;
   DateTime? _lastAttemptAt;
   Duration? _permissionGrantedAt;
+  bool _scopeHeld = false;
+  bool _foreignCache = false;
 
   static const permissionLease = Duration(minutes: 15);
 
@@ -573,23 +579,46 @@ class MembershipController extends Notifier<MembershipState> {
     _lastAttemptAt = null;
     // A restart invalidates the monotonic lease. The persisted membership is
     // metadata only; sensitive sections stay closed until an online renewal.
+    _scopeHeld = false;
+    _foreignCache = false;
     _permissionGrantedAt = null;
     Membership? m;
     DateTime? last;
     var revoked = false;
     try {
       final db = ref.read(localDbProvider);
-      final raw = getMetaValue(db, kMembershipCacheKey);
+      final cached = {
+        for (final r in db.query(
+          'SELECT key,value FROM sync_meta WHERE key IN (?,?,?,?)',
+          [kMembershipCacheKey, kMembershipRenewedKey, kMembershipRevokedKey, kMembershipHoldKey],
+        )) r['key']: r['value'],
+      };
+      _scopeHeld = cached[kMembershipHoldKey] == '1';
+      final raw = cached[kMembershipCacheKey];
       if (raw is String && raw.isNotEmpty) {
-        m = Membership.parse(jsonDecode(raw));
+        final value = jsonDecode(raw);
+        final candidate = Membership.parse(value);
+        final actor = db.getOwnerUid();
+        final bound = value['local_actor_uid'];
+        _foreignCache = (bound != null && bound != actor) ||
+            (actor != null && candidate.isOwner &&
+              candidate.tenantId.isNotEmpty && actor != candidate.tenantId);
+        if (_foreignCache) {
+          _scopeHeld = true;
+        } else if (actor != null && candidate.isMember && bound == null) {
+          // Legacy member caches need an online renewal on this device.
+          _scopeHeld = true;
+        } else {
+          m = candidate;
+        }
       }
       final ms = int.tryParse(
-        '${getMetaValue(db, kMembershipRenewedKey) ?? ''}',
+        '${cached[kMembershipRenewedKey] ?? ''}',
       );
       if (ms != null) last = DateTime.fromMillisecondsSinceEpoch(ms);
-      revoked = '${getMetaValue(db, kMembershipRevokedKey) ?? ''}' == '1';
+      revoked = cached[kMembershipRevokedKey] == '1';
     } catch (_) {
-      /* تخبئةٌ تالفة = عضويةٌ غير معروفة (لا نقفل على فسادٍ) */
+      _scopeHeld = true;
     }
     return _compose(m, last, revoked);
   }
@@ -601,7 +630,15 @@ class MembershipController extends Notifier<MembershipState> {
         m.isClinicScoped &&
         (_permissionGrantedAt == null ||
             mono - _permissionGrantedAt! >= permissionLease);
-    ref.read(localDbProvider).guardMemberWrite = (table, row) {
+    final db = ref.read(localDbProvider);
+    final actor = db.getOwnerUid();
+    db.guardMemberWrite = (table, row) {
+      // An open editor may outlive the last periodic lease check.
+      if (_scopeHeld || revoked ||
+          (m != null && (actor != db.getOwnerUid() ||
+              membershipLeaseExpired(membership: m, lastRenewed: last, now: _now())))) {
+        throw const ClinicPermissionDeniedException('inactive_session');
+      }
       if (ref.read(initialDataPendingProvider) &&
           const {'patients','records','prosthetics','debts','expenses','appointments','queue_patients','xrays'}.contains(table)) {
         throw StateError('انتظر اكتمال تحميل بيانات القسم قبل التعديل');
@@ -616,6 +653,7 @@ class MembershipController extends Notifier<MembershipState> {
           m != null &&
           membershipLeaseExpired(membership: m, lastRenewed: last, now: _now()),
       permissionLeaseExpired: permissionExpired,
+      scopeHeld: _scopeHeld,
     );
   }
 
@@ -632,6 +670,9 @@ class MembershipController extends Notifier<MembershipState> {
       setMetaValue(ref.read(localDbProvider), kMembershipRevokedKey, '1');
     } catch (_) {
       /* أفضل جهد */
+    }
+    if (!state.revoked) {
+      ref.read(accountEpochProvider.notifier).state = bumpAccountEpoch();
     }
     state = _compose(state.membership, state.lastRenewedAt, true);
   }
@@ -700,6 +741,19 @@ class MembershipController extends Notifier<MembershipState> {
       return false;
     }
     final previous = state.membership;
+    // Older owner responses omit tenant_id. Their center is the signed-in
+    // actor. Never infer continuity from an unbound employee response.
+    final tenant = m.isOwner && m.tenantId.isEmpty ? actorUid : m.tenantId;
+    if (_foreignCache ||
+        (m.isOwner && actorUid != null && tenant != actorUid) ||
+        (previous != null && previous.tenantId.isNotEmpty &&
+            tenant != null && previous.tenantId != tenant)) {
+      // A different tenant requires a clean account transition, never a
+      // renewal on top of existing rows, uploads or an old outbox.
+      _holdScope(db);
+      return false;
+    }
+    final wasLocked = state.locked;
     final changed =
         m.isClinicScoped &&
         (previous == null ||
@@ -715,15 +769,18 @@ class MembershipController extends Notifier<MembershipState> {
       // old permission epoch cannot repopulate the cleared database.
       ref.read(accountEpochProvider.notifier).state = bumpAccountEpoch();
       try {
+        // A crash or failed cleanup must not resurrect the old projection.
+        writeMetaValue(db, kMembershipHoldKey, '1');
         purgeClinicPermissionData(
           db,
           dataDir: ref.read(dbDirProvider),
           membership: m,
         );
       } catch (e, st) {
-        _permissionGrantedAt = null;
-        recompute();
-        recordError(e, st, context: 'clinic-permission-cleanup');
+        _holdScope(db, epochChanged: true);
+        if (e is! PendingScopeChange) {
+          recordError(e, st, context: 'clinic-permission-cleanup');
+        }
         return false;
       }
       ref.invalidate(patientSearchProvider);
@@ -740,27 +797,38 @@ class MembershipController extends Notifier<MembershipState> {
       ref.read(queueRevProvider.notifier).state++;
       ref.read(xrayVersionProvider.notifier).state++;
     }
-    _permissionGrantedAt = ref.read(membershipMonotonicClockProvider)();
-    final nowMs = now.millisecondsSinceEpoch;
+    final renewed = _now();
     try {
-      // SQLite belongs to the authenticated actor, even when sync_rows
-      // belongs to the clinic owner's tenant. Bind only a verified renewal.
-      setMetaValue(db, kMembershipCacheKey, jsonEncode({
-        ...m.toJson(),
-        if (actorUid != null && actorUid.isNotEmpty) 'local_actor_uid': actorUid,
-      }));
-      setMetaValue(db, kMembershipRenewedKey, '$nowMs');
-      setMetaValue(db, kMembershipRevokedKey, '');
+      db.transaction(() {
+        writeMetaValue(db, kMembershipCacheKey, jsonEncode({
+          ...m.toJson(),
+          if (actorUid != null && actorUid.isNotEmpty) 'local_actor_uid': actorUid,
+        }));
+        writeMetaValue(db, kMembershipRenewedKey, '${renewed.millisecondsSinceEpoch}');
+        writeMetaValue(db, kMembershipRevokedKey, '');
+        writeMetaValue(db, kMembershipHoldKey, '');
+      });
     } catch (_) {
-      /* أفضل جهد */
+      _holdScope(db);
+      return false;
     }
-    state = _compose(m, now, false);
-    if (changed) db.kickSync();
+    _scopeHeld = false;
+    _permissionGrantedAt = ref.read(membershipMonotonicClockProvider)();
+    state = _compose(m, renewed, false);
+    if (changed || wasLocked) db.kickSync();
     return true;
   }
 
-  /// «إعادة المحاولة» من شاشة الإيقاف/العقد: تجديدٌ قسريّ؛ إن نجح بعد إيقافٍ
-  /// سابق (المالك أعاد التفعيل) يُستأنف المحرّك. يعيد true إن انفتح القفل.
+  void _holdScope(LocalDb db, {bool epochChanged = false}) {
+    if (!_scopeHeld && !epochChanged) {
+      ref.read(accountEpochProvider.notifier).state = bumpAccountEpoch();
+    }
+    _scopeHeld = true;
+    _permissionGrantedAt = null;
+    setMetaValue(db, kMembershipHoldKey, '1');
+    recompute();
+  }
+
   Future<bool> retry() async {
     final wasRevoked = state.revoked;
     final ok = await renewIfDue(force: true);
@@ -799,6 +867,7 @@ final clinicSectionAllowedProvider = Provider.family<bool, ClinicSection>((
   section,
 ) {
   final state = ref.watch(membershipProvider);
+  if (state.locked) return false;
   final m = state.membership;
   if (m == null) return ref.watch(cloudConfigProvider) == null;
   if (!m.isClinicScoped) return !state.locked;
@@ -821,6 +890,7 @@ final initialDataPendingProvider = StateProvider<bool>((ref) {
 final clinicMutationAllowedProvider = Provider<bool>((ref) {
   if (ref.watch(initialDataPendingProvider)) return false;
   final state = ref.watch(membershipProvider);
+  if (state.locked) return false;
   if (state.membership == null) return ref.watch(cloudConfigProvider) == null;
   return state.membership?.isClinicScoped != true && !state.locked;
 });
@@ -831,7 +901,9 @@ final clinicDestinationAllowedProvider = Provider.family<bool, String>((
   ref,
   id,
 ) {
-  final m = ref.watch(membershipProvider).membership;
+  final state = ref.watch(membershipProvider);
+  if (state.locked) return false;
+  final m = state.membership;
   if (m?.isClinicScoped != true) {
     return m != null ||
         ref.watch(cloudConfigProvider) == null ||
@@ -853,7 +925,8 @@ final clinicDestinationAllowedProvider = Provider.family<bool, String>((
 /// عضو، وعن الوضع المحلي، وعن من لم تُعرف عضويتُه بعد — فشلٌ آمن).
 final clinicAccountsVisibleProvider = Provider<bool>((ref) {
   if (ref.watch(cloudConfigProvider) == null) return false;
-  return ref.watch(membershipProvider).isOwner;
+  final state = ref.watch(membershipProvider);
+  return state.isOwner && !state.locked;
 });
 
 /// م-عزل — عميلُ دالة الحافة (null في الوضع المحلي). تُبدَّل في الاختبارات.
@@ -967,13 +1040,14 @@ final accountPendingGateProvider = Provider<bool>(
 final syncContextProvider = Provider<SyncContext>((ref) {
   // م-خروج آمن — سياقٌ جديد لكلّ حقبة حساب (القديم تُسقَط ردودُه المتأخرة).
   ref.watch(accountEpochProvider);
-  return SyncContext(
+  final locked = ref.watch(membershipProvider.select((s) => s.locked));
+  final context = SyncContext(
     db: ref.watch(localDbProvider),
     repos: ref.watch(reposProvider),
     transport: ref.watch(transportProvider),
     // بوابة المحرك — توأم getIsOnline: دورة أوفلاين تعود 'offline'
     // بلا نداء شبكة، ويستأنفها محفز إعادة الاتصال فور العودة.
-    isOnline: () => ref.read(onlineProvider),
+    isOnline: () => ref.mounted && !locked && ref.read(onlineProvider),
     // م65 — عامل R2 مضبوط ⇒ مصغّرات الأشعة تُستثنى من حمولة المزامنة
     // (العامل يخدمها بـ`?v=thumb`). تُقرأ حيّةً فتعطيلُ R2 يعيدها فوراً.
     hasCloudImages: () => ref.read(cloudConfigProvider)?.hasImages ?? false,
@@ -982,6 +1056,11 @@ final syncContextProvider = Provider<SyncContext>((ref) {
       return member?.isClinicScoped == true ? member!.permissions : null;
     },
   );
+  // Direct push/pull calls can bypass the engine's network check. Retire a
+  // locked context permanently, including responses that race a later retry.
+  if (locked) context.invalidate();
+  ref.onDispose(context.invalidate);
+  return context;
 });
 
 /// م70 — الأرشفة الباردة: لا تُبنى إلا بوضع سحابي كامل (ناقل Supabase
@@ -2286,6 +2365,7 @@ final configRevProvider = StateProvider<int>((ref) => 0);
 /// SQLite بـ`LIMIT 1` لكلِّ (اسم، كيان) فلا تنمو مع حجم القاعدة. ويبقى
 /// مزوّداً مخبوءاً بالنبضات لا حساباً في `build` (قواعدُ الأداء §17).
 final archivedClinicsShownProvider = Provider<List<String>>((ref) {
+  if (ref.watch(membershipProvider.select((m) => m.locked))) return const [];
   ref.watch(patientsRevProvider);
   ref.watch(financeRevProvider);
   ref.watch(apptRevProvider);
@@ -2296,6 +2376,7 @@ final archivedClinicsShownProvider = Provider<List<String>>((ref) {
 });
 
 final clinicsProvider = Provider<List<String>>((ref) {
+  if (ref.watch(membershipProvider.select((m) => m.locked))) return const [];
   final cfg = ref.watch(appConfigProvider);
   final membership = ref.watch(membershipProvider).membership;
   final c = membership?.isClinicScoped == true ? membership!.clinics : cfg['clinics'];
@@ -2355,6 +2436,7 @@ final subscriptionReadOnlyProvider = Provider<bool>(
 /// (الرئيسي وبطاقة المريض) هاتفاً وسطح مكتب. تقرأ القائمة الكاملة من
 /// الإعدادات مباشرةً (لا عبر مزوّدٍ مشتق — انظر قاعدة البناء أعلاه).
 final writableClinicsProvider = Provider<List<String>>((ref) {
+  if (ref.watch(membershipProvider.select((m) => m.locked))) return const [];
   ref.watch(configRevProvider);
   final ro = ref.watch(clinicAccessProvider).readonlyClinics;
   final cfg = ref.read(reposProvider).settings.get('app.config');

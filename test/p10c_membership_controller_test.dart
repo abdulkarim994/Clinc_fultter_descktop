@@ -348,6 +348,8 @@ void main() {
       c.read(reposProvider).settings.set('app.config', {
         'clinics': ['عيادة 1', 'عيادة 2', 'عيادة 3'],
       });
+      // This fixture represents downloaded settings, not unsent edits.
+      _markAllClean(c.read(localDbProvider));
       c.read(configRevProvider.notifier).state++;
     }
 

@@ -657,7 +657,9 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
         setState(() {
           _membershipFailure = true;
           _state = _GateState.verifying;
-          _verifyError = access.revoked
+          _verifyError = access.scopeHeld
+              ? 'تعذّر تبديل الصلاحيات بأمان. بيانات الجهاز محفوظة. راجع مدير المركز وأعد المحاولة.'
+              : access.revoked
               ? 'تم إيقاف صلاحية هذا الحساب. راجع مدير المركز.'
               : m?.isClinicScoped == true && m!.clinics.isEmpty
                   ? 'لم يتم تعيين عيادة لهذا الحساب. راجع مدير المركز.'

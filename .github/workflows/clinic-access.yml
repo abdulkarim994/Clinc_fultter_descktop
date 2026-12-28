@@ -1,0 +1,34 @@
+name: Clinic access
+on:
+  push:
+    branches: ['fix/clinic-dec22-performance']
+    paths:
+      - '.github/workflows/clinic-access.yml'
+      - 'lib/app/providers.dart'
+      - 'lib/core/error_log.dart'
+      - 'lib/features/auth/**'
+      - 'lib/features/staff/**'
+      - 'lib/features/patients/patient_profile_export_guard.dart'
+      - 'lib/data/cloud/membership_transport.dart'
+      - 'lib/data/sync/error_push.dart'
+      - 'test/product_stability_access_test.dart'
+      - 'test/p10*.dart'
+      - 'tool/check_stability_phase5.sh'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  access:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.44.8'
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: bash tool/check_stability_phase5.sh

@@ -74,10 +74,56 @@ const Set<String> kDeviceMetaKeys = {
 /// والمؤقتات/المخابئ (نفس قائمة الخروج المصنعي لسطح المكتب).
 const List<String> kAccountDirs = ['xray_images', 'exports', 'tmp', 'cache'];
 
-/// Remove local rows and pending writes that a clinic account can no longer
-/// access after an epoch/assignment change. Owner accounts are deliberately
-/// untouched. Appointments and queue remain available only for assigned
-/// clinics. Sensitive projections are refetched under the new server flags.
+/// A projection reset may remove downloaded copies, never unsent mutations.
+/// Check inside the write transaction so another connection cannot dirty a
+/// row between the eligibility check and the eviction.
+class PendingScopeChange implements Exception {
+  const PendingScopeChange();
+}
+
+void _protectPending(LocalDb db, Set<String> clinics) {
+  final allowed = clinics.where((c) => c.isNotEmpty).toList();
+  final marks = List.filled(allowed.length, '?').join(',');
+  const booking = {'appointments', 'queue_patients'};
+  for (final entity in syncEntities) {
+    final keep = booking.contains(entity) && allowed.isNotEmpty;
+    final scope = keep
+        ? " AND (COALESCE(_deleted,0) <> 0 OR COALESCE(TRIM(clinic),'') NOT IN ($marks))"
+        : '';
+    if (db.queryFirst(
+          'SELECT 1 FROM "$entity" WHERE (_dirty=1 OR (${pendingWhere(db, entity)}))$scope LIMIT 1',
+          keep ? allowed : const [],
+        ) != null) {
+      throw const PendingScopeChange();
+    }
+  }
+  // A legacy outbox item is retained only if its actual destination row
+  // will also be retained. Never rely on a clinic label in the payload.
+  for (final item in db.query(
+    "SELECT table_name, record_id, action FROM sync_queue "
+    "WHERE COALESCE(status,'pending') NOT IN ('uploaded','done','synced') "
+    "AND (COALESCE(record_id,'') <> '' OR COALESCE(data,'') <> '')",
+  )) {
+    final table = item['table_name'];
+    if (!booking.contains(table) || allowed.isEmpty ||
+        const {'delete','remove'}.contains(item['action']) ||
+        db.queryFirst(
+          'SELECT 1 FROM "$table" WHERE id=? AND COALESCE(_deleted,0)=0 '
+          'AND TRIM(clinic) IN ($marks)',
+          [item['record_id'], ...allowed],
+        ) == null) {
+      throw const PendingScopeChange();
+    }
+  }
+  if (db.queryFirst("SELECT 1 FROM xrays WHERE IFNULL(_deleted,0)=0 "
+          "AND upload_status='pending' LIMIT 1") != null ||
+      db.queryFirst("SELECT 1 FROM pending_uploads WHERE "
+          "COALESCE(status,'pending') NOT IN ('uploaded','done') LIMIT 1") != null) {
+    throw const PendingScopeChange();
+  }
+}
+
+/// Re-fetch sensitive projections only after proving local work is safe.
 void purgeClinicPermissionData(
   LocalDb db, {
   required String dataDir,
@@ -87,6 +133,7 @@ void purgeClinicPermissionData(
   final allowed = membership.clinics.map((c) => c.trim()).toSet();
   final tables = accountTablesOf(db).toSet();
   db.transaction(() {
+    _protectPending(db, allowed);
     // Refetch every sensitive projection: a newly hidden finance field may be
     // embedded in records/prosthetics JSON, FTS, audit/conflict logs or snapshots.
     // Keeping a partially redacted old row would merge hidden keys back in.
@@ -152,11 +199,22 @@ void purgeClinicPermissionData(
       "OR (table_name='appointments' AND record_id NOT IN (SELECT id FROM appointments)) "
       "OR (table_name='queue_patients' AND record_id NOT IN (SELECT id FROM queue_patients))",
     );
-    // Reset cursors, section/range coverage, quarantine and shadow rows so the
+    // Retain merge baselines only for assignments still on the device.
+    for (final table in const ['appointments','queue_patients']) {
+      db.execute(
+        "DELETE FROM sync_meta WHERE substr(key,1,length(?))=? "
+        "AND NOT EXISTS (SELECT 1 FROM $table WHERE id=substr(sync_meta.key,length(?)+1))",
+        List.filled(3, 'shadow:$table:'),
+      );
+    }
+    // Reset cursors, section/range coverage and other shadow rows so the
     // next sync repopulates precisely the server-authorized projection.
     db.execute(
       "DELETE FROM sync_meta WHERE key NOT LIKE 'membership.%' "
-      "AND key NOT LIKE 'auth.%' AND key <> ?",
+      "AND key NOT LIKE 'auth.%' AND key <> ? "
+      "AND key NOT IN ('sync.attempts','sync.attemptVersions','sync.quarantine') "
+      "AND key NOT LIKE 'shadow:appointments:%' "
+      "AND key NOT LIKE 'shadow:queue_patients:%'",
       [kErrorPushMarkerKey],
     );
     db.execute(

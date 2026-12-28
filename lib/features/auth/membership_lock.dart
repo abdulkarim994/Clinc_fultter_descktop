@@ -58,7 +58,7 @@ class _MembershipLockGateState extends ConsumerState<MembershipLockGate>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    // إعادةُ حساب انتهاء العقد بالساعة الحالية كل 5 دقائق (تطبيقٌ مفتوحٌ
+    // إعادةُ حساب انتهاء العقد بالساعة الحالية كل 15 ثانية (تطبيقٌ مفتوحٌ
     // لأيام لا يُعيد بناء المزوّد وحدَه).
     _tick = Timer.periodic(const Duration(seconds: 15), (_) {
       if (!mounted) return;
@@ -107,7 +107,15 @@ class _MembershipLockGateState extends ConsumerState<MembershipLockGate>
     );
     ref.listen(
       membershipProvider.select(
-        (s) => (s.membership?.tenantId, s.membership?.epoch),
+        (s) => (
+          s.membership?.tenantId,
+          s.membership?.epoch,
+          s.membership?.permissionEpoch,
+          s.membership?.role,
+          s.membership?.clinics.join('\u0000'),
+          s.membership?.permissions.finance,
+          s.membership?.permissions.patientsRecords,
+        ),
       ),
       (previous, current) {
         if (previous != null && previous != current) {
@@ -135,10 +143,13 @@ class _MembershipLockGateState extends ConsumerState<MembershipLockGate>
     return Stack(
       fit: StackFit.expand,
       children: [
-        Offstage(offstage: st.locked, child: widget.child),
+        ExcludeFocus(
+          excluding: st.locked,
+          child: Offstage(offstage: st.locked, child: widget.child),
+        ),
         if (st.locked)
           Positioned.fill(
-            child: st.revoked
+            child: st.revoked || st.scopeHeld
                 ? const MembershipRevokedScreen()
                 : const MembershipLeaseScreen(),
           ),
@@ -328,11 +339,14 @@ class _MembershipRevokedScreenState
       pending = null;
     }
     final hasPending = pending != null && !pending.isClean;
+    final held = ref.watch(membershipProvider.select((s) => s.scopeHeld));
     return _lockScaffold(
       key: const Key('membership-revoked-lock'),
       icon: Icons.block_rounded,
-      title: kRevokedTitleAr,
-      body: hasPending
+      title: held ? 'تغيّرت صلاحيات الحساب' : kRevokedTitleAr,
+      body: held
+          ? 'توقف عرض البيانات والمزامنة لحماية العمل المحفوظ. راجع صلاحياتك مع مدير المركز ثم أعد المحاولة.'
+          : hasPending
           ? 'لديك تغييرات لم تُرفع (${pending.describeAr()}) ولا يمكن رفعها بعد '
                 'إيقاف الحساب. بياناتك محفوظة على الجهاز.'
           : 'المزامنة متوقفة على هذا الجهاز.',

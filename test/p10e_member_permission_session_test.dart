@@ -122,19 +122,19 @@ void main() {
   );
 
   test(
-    'epoch change clears sensitive rows, exports, outbox, and removed bookings',
+    'epoch change clears downloaded projections and preserves authorized pending bookings',
     () async {
       final controller = container.read(membershipProvider.notifier);
       await controller.renewIfDue(force: true);
       final db = container.read(localDbProvider);
       db.execute(
-        "INSERT INTO records(id, patient_name, clinic, amount, data, _dirty) VALUES('r','P','A',200,'{}',1)",
+        "INSERT INTO records(id, patient_name, clinic, amount, data, _dirty) VALUES('r','P','A',200,'{}',0)",
       );
       db.execute(
-        "INSERT INTO appointments(id, clinic, data, _dirty) VALUES('keep','A','{}',1),('remove','B','{}',1)",
+        "INSERT INTO appointments(id, clinic, data, _dirty) VALUES('keep','A','{}',1),('remove','B','{}',0)",
       );
       db.execute(
-        "INSERT INTO sync_queue(action,table_name,record_id) VALUES('upsert','records','r'),('upsert','appointments','keep'),('upsert','appointments','remove')",
+        "INSERT INTO sync_queue(action,table_name,record_id,status) VALUES('upsert','records','r','done'),('upsert','appointments','keep','pending'),('upsert','appointments','remove','done')",
       );
       setMetaValue(db, 'cursor', '999');
       final export = File('${dir.path}/exports/private.csv')

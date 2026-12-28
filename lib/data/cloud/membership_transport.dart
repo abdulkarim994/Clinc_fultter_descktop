@@ -149,12 +149,19 @@ class Membership {
       throw const MembershipRevokedException();
     }
     if (data is! Map) {
-      throw FormatException('membership payload is not an object: $data');
+      throw const FormatException('membership payload is not an object');
     }
     final isOwner = data['is_owner'] == true;
     final tenant = '${data['tenant_id'] ?? ''}';
     if (!isOwner && tenant.isEmpty) {
       throw const FormatException('membership payload has no tenant_id');
+    }
+    final role = isOwner ? 'owner' : data['role'] ?? 'clinic';
+    if (role != 'admin' && role != 'clinic' && !isOwner) {
+      throw const FormatException('Unknown membership role');
+    }
+    if (data.containsKey('active') && data['active'] is! bool) {
+      throw const FormatException('Invalid membership state');
     }
     final rawClinics = data['clinics'] ?? data['clinic_ids'];
     final lease = data['lease_days'];
@@ -162,7 +169,7 @@ class Membership {
     final last = data['last_renewed_at'];
     return Membership(
       tenantId: tenant,
-      role: isOwner ? 'owner' : '${data['role'] ?? 'clinic'}',
+      role: role as String,
       clinics: rawClinics is List
           ? [
               for (final c in rawClinics)
@@ -189,9 +196,12 @@ void guardClinicWrite(
   Map<String, Object?>? row, {
   bool revoked = false,
 }) {
-  if (!m.isClinicScoped) return;
   if (revoked || !m.active) {
     throw const ClinicPermissionDeniedException('membership_revoked');
+  }
+  if (m.isOwner || m.role == 'admin') return;
+  if (!m.isClinicScoped) {
+    throw const ClinicPermissionDeniedException('invalid_role');
   }
   if (table != 'appointments' && table != 'queue_patients') {
     throw ClinicPermissionDeniedException('read_only:$table');
