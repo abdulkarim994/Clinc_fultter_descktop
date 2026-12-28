@@ -3,7 +3,7 @@
 /// ============================================================================
 library;
 
-import 'dart:async' show unawaited;
+import 'dart:async' show Timer, unawaited;
 import 'dart:convert' show jsonDecode, jsonEncode, utf8;
 import 'dart:io' show Directory, File, Platform;
 
@@ -55,6 +55,7 @@ import '../data/cloud/supabase_auth_service.dart';
 import '../data/cloud/supabase_transport.dart';
 import '../data/push/android_booking_push.dart';
 import '../data/license/clinic_access.dart';
+import '../data/license/license_state.dart' show currentLicenseProvider;
 import '../data/db/blob_vault.dart' show closeVaultsIn;
 import '../data/db/db_boot.dart' show dbFactoryResetInProgress, kDbFileName;
 import '../data/db/db_key.dart' show DbKeyStore, MemoryDbKeyStore;
@@ -888,7 +889,7 @@ final initialDataPendingProvider = StateProvider<bool>((ref) {
 });
 
 final clinicMutationAllowedProvider = Provider<bool>((ref) {
-  if (ref.watch(initialDataPendingProvider)) return false;
+  if (ref.watch(initialDataPendingProvider) || ref.watch(subscriptionReadOnlyProvider)) return false;
   final state = ref.watch(membershipProvider);
   if (state.locked) return false;
   if (state.membership == null) return ref.watch(cloudConfigProvider) == null;
@@ -1128,7 +1129,10 @@ void _detachLifecycleObserver(WidgetsBindingObserver observer) {
 final xrayPipelineProvider = Provider<XrayPipeline?>((ref) {
   final remote = ref.watch(r2ClientProvider);
   if (remote == null) return null;
+  final epoch = ref.watch(accountEpochProvider);
   return XrayPipeline(
+    sessionAllowsWrite: () => ref.mounted && epoch == currentAccountEpoch &&
+        ref.read(clinicMutationAllowedProvider),
     db: ref.watch(localDbProvider),
     repos: ref.watch(reposProvider),
     store: ref.watch(xrayStoreProvider),
@@ -1341,8 +1345,13 @@ final syncEngineProvider = Provider<SyncEngine>((ref) {
     if (now - last < 30 * 60 * 1000) return;
     ref.read(_lastLicenseProbeProvider.notifier).state = now;
     try {
-      await ref.read(licenseServiceProvider).evaluate();
+      final license = await ref.read(licenseServiceProvider).evaluate();
+      if (!ref.mounted || engine.ctx.isStaleEpoch) return;
+      ref.read(currentLicenseProvider.notifier).state = license;
       ref.read(clinicAccessRevProvider.notifier).state++;
+      if (license.result == LicenseGateResult.sessionRevoked) {
+        await ref.read(authProvider.notifier).logout();
+      }
     } catch (_) {
       /* أوفلاين — التخبئة تحكم */
     }
@@ -1353,7 +1362,13 @@ final syncEngineProvider = Provider<SyncEngine>((ref) {
   };
   engine.onReadonlyRejected = (count) async {
     try {
-      await ref.read(licenseServiceProvider).evaluate();
+      final license = await ref.read(licenseServiceProvider).evaluate();
+      if (!ref.mounted || engine.ctx.isStaleEpoch) return;
+      ref.read(currentLicenseProvider.notifier).state = license;
+      if (license.result == LicenseGateResult.sessionRevoked) {
+        await ref.read(authProvider.notifier).logout();
+        return;
+      }
     } catch (_) {
       /* أوفلاين — التخبئة القائمة تبقى */
     }
@@ -1410,7 +1425,7 @@ final syncEngineProvider = Provider<SyncEngine>((ref) {
     //  العملُ إلى ما بعد الإطار لا يُنفَّذ داخلَه.
     Future.microtask(() {
       try {
-        if (engine.ctx.isStaleEpoch ||
+        if (engine.ctx.isStaleEpoch || ref.read(subscriptionReadOnlyProvider) ||
             ref.read(membershipProvider).membership?.isClinicScoped == true) {
           return;
         }
@@ -1927,6 +1942,8 @@ class AuthController extends Notifier<AuthState> {
   void _resetAccountScopedState() {
     ref.invalidate(storageMeterProvider);
     ref.invalidate(licenseServiceProvider);
+    ref.invalidate(currentLicenseProvider);
+    ref.invalidate(clinicAccessProvider);
     ref.invalidate(patientSearchProvider);
     ref.invalidate(openClinicProvider);
     ref.invalidate(addVisitDraftProvider);
@@ -2082,6 +2099,7 @@ class AuthController extends Notifier<AuthState> {
     _handleAccountSwitch(user.uid);
     final db = ref.read(localDbProvider);
     db.setOwnerUid(user.uid);
+    ref.read(licenseServiceProvider).afterInteractiveLogin();
     // م79 — مُتحقِّق فتح القفل: مغلّف PBKDF2 بملح، لا كلمة المرور نفسها.
     // يُخزَّن هنا لأنها **اللحظة الوحيدة** التي تمرّ فيها الكلمة الصريحة
     // بالتطبيق، ووجوده يجعل فتح القفل ممكناً بلا إنترنت.
@@ -2156,6 +2174,7 @@ class AuthController extends Notifier<AuthState> {
       _handleAccountSwitch(res.uid);
       final db = ref.read(localDbProvider);
       db.setOwnerUid(res.uid);
+      ref.read(licenseServiceProvider).afterInteractiveLogin();
       recordAudit(db, action: AuditAction.login);
       justLoggedIn = true;
       state = SignedIn(
@@ -2223,6 +2242,8 @@ class AuthController extends Notifier<AuthState> {
         ref.read(localDbProvider).setOwnerUid(null);
         ref.invalidate(storageMeterProvider);
         ref.invalidate(licenseServiceProvider);
+        ref.invalidate(currentLicenseProvider);
+        ref.invalidate(clinicAccessProvider);
         justLoggedIn = false;
         state = const SignedOut();
       }
@@ -2236,7 +2257,8 @@ class AuthController extends Notifier<AuthState> {
   }) async {
     final db = ref.read(localDbProvider);
     final before = countAccountPending(db);
-    if (before.dirty == 0 || !ref.read(accountPendingGateProvider) ||
+    if (before.dirty == 0 || subscriptionReadOnly(db) ||
+        !ref.read(accountPendingGateProvider) ||
         !ref.read(onlineProvider)) {
       return before;
     }
@@ -2412,7 +2434,14 @@ final clinicAccessRevProvider = StateProvider<int>((ref) => 0);
 final clinicAccessProvider = Provider<ClinicAccess>((ref) {
   ref.watch(configRevProvider); // كل كتابة إعدادات (قائمة العيادات)
   ref.watch(clinicAccessRevProvider); // كل تحقق ترخيص (الحد/النشطة)
-  return clinicAccessOf(ref.read(localDbProvider));
+  final access = clinicAccessOf(ref.read(localDbProvider));
+  final remaining = access.untilExpiry;
+  if (remaining != null && remaining > Duration.zero) {
+    // This also updates screens that stay open offline, without polling.
+    final timer = Timer(remaining + const Duration(milliseconds: 1), ref.invalidateSelf);
+    ref.onDispose(timer.cancel);
+  }
+  return access;
 });
 
 /// م192/ب — العيادات القراءة-فقط (فارغة حين لا تخفيض) — للتلوين والتعطيل.
@@ -2438,7 +2467,9 @@ final subscriptionReadOnlyProvider = Provider<bool>(
 final writableClinicsProvider = Provider<List<String>>((ref) {
   if (ref.watch(membershipProvider.select((m) => m.locked))) return const [];
   ref.watch(configRevProvider);
-  final ro = ref.watch(clinicAccessProvider).readonlyClinics;
+  final access = ref.watch(clinicAccessProvider);
+  if (access.subscriptionExpired) return const [];
+  final ro = access.readonlyClinics;
   final cfg = ref.read(reposProvider).settings.get('app.config');
   final raw = cfg is Map ? cfg['clinics'] : null;
   final allRaw = raw is List ? [for (final e in raw) '$e'] : const <String>[];

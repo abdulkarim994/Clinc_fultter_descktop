@@ -663,6 +663,11 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
   /// يرفض كتابةً على صفّ المريض المشترك برسالةٍ واضحة (حارسٌ في كل مسار دخول:
   /// الورقة، النقر المزدوج على الهاتف، رقم الملف).
   bool _blockSharedWrite() {
+    if (ref.read(subscriptionReadOnlyProvider) ||
+        ref.read(membershipProvider).membership?.isClinicScoped == true) {
+      _snackMsg('هذا الملف متاح للقراءة فقط');
+      return true;
+    }
     if (!_sharedReadOnly) return false;
     _snackMsg(kSharedPatientBannerAr);
     return true;
@@ -4765,7 +4770,9 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     // م192/ب — عيادةٌ قراءة-فقط (بعد تخفيض الخطة): بطاقة المريض تُفتح
     // وتُعرض بياناته القديمة كاملةً، لكن كل أزرار الإضافة (زيارة/دفعة/
     // موعد/أشعة) تختفي — والصدّ الفعلي في طبقة الكتابة لا هنا فقط.
-    if (ref.watch(readonlyClinicsProvider).contains(clinic.trim())) {
+    if (ref.watch(subscriptionReadOnlyProvider) ||
+        ref.watch(membershipProvider).membership?.isClinicScoped == true ||
+        ref.watch(readonlyClinicsProvider).contains(clinic.trim())) {
       return null;
     }
     switch (activeSection) {
@@ -6432,6 +6439,8 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     );
     final result = await showMedicalInfoDialog(
       context,
+      readOnly: ref.read(subscriptionReadOnlyProvider) || _sharedReadOnly ||
+          ref.read(membershipProvider).membership?.isClinicScoped == true,
       patientName: name,
       initial: saved is Map ? Map<String, Object?>.from(saved) : const {},
       conditions: medConditionsOf(cfg),
@@ -6446,7 +6455,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
               ref.read(accountEpochProvider),
               ref.read(reposProvider),
             ) ||
-        !gateStaff(context, 'patients.medical')) {
+        _blockSharedWrite() || !gateStaff(context, 'patients.medical')) {
       return;
     }
     final repos = ref.read(reposProvider);

@@ -192,7 +192,7 @@ class _DebtsCloudSearchPanelState extends ConsumerState<DebtsCloudSearchPanel> {
             ),
       staffClinics: staffClinicsOf(staff),
       membership: membership.membership,
-      membershipRevoked: membership.revoked || membership.leaseExpired,
+      membershipRevoked: membership.locked,
       lastRenewedAt: membership.lastRenewedAt,
       now: now,
       selectedClinic: widget.clinic,

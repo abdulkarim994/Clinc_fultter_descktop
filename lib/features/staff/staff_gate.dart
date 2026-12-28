@@ -15,6 +15,8 @@ library;
 import '../../core/theme/phone_glass_theme.dart';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart' show ProviderScope;
+import '../../app/providers.dart' show subscriptionReadOnlyProvider, membershipProvider;
 import '../../data/audit/audit_trail.dart' show recordAudit;
 import '../../data/db/local_db.dart' show LocalDb;
 import '../../data/repositories/settings_repository.dart';
@@ -45,6 +47,21 @@ bool staffSystemEnabled(SettingsRepository settings) =>
 
 /// فحص صلاحية مع رسالة منعٍ موحدة عند الرفض.
 bool gateStaff(BuildContext context, String perm) {
+  // Medical history, month selection, printing and viewing are reads.
+  // The medical editor independently checks authorization at commit.
+  final scope = ProviderScope.containerOf(context, listen: false);
+  final member = scope.read(membershipProvider);
+  if (member.locked) return false;
+  if (!const {'patients.view','patients.medical','months.nav','print'}.contains(perm)) {
+    if (scope.read(subscriptionReadOnlyProvider)) {
+      showAppToast(context, 'انتهى الاشتراك. يمكنك عرض البيانات وتجديد الاشتراك من الإعدادات.');
+      return false;
+    }
+    if (member.membership?.isClinicScoped == true &&
+        !const {'appointments.manage', 'queue.manage'}.contains(perm)) {
+      return false;
+    }
+  }
   if (staffAllowed(perm)) return true;
   showAppToast(context, 'تتطلب صلاحية «${staffPermLabel(perm)}» — راجع الإدارة');
   return false;

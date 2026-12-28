@@ -27,7 +27,7 @@ class _ClinicCloseZonesState extends ConsumerState<ClinicCloseZones> {
   }
 
   Future<void> _load([String? key, String? zone]) async {
-    if (_busy || !_authorized) return;
+    if (_busy || !_authorized || (zone != null && ref.read(subscriptionReadOnlyProvider))) return;
     setState(() {
       _busy = true;
       _failed = false;
@@ -145,7 +145,7 @@ class _ClinicCloseZonesState extends ConsumerState<ClinicCloseZones> {
                         _zones[key] ?? _zones['*'] ?? 'Africa/Tripoli',
                         textDirection: TextDirection.ltr,
                       ),
-                      onTap: _busy ? null : () => _choose(key),
+                      onTap: _busy || ref.watch(subscriptionReadOnlyProvider) ? null : () => _choose(key),
                     ),
               ],
             ],

@@ -48,6 +48,7 @@ Set<String> pruneConditionsFor(String gender, Set<String> current) =>
 Future<Map<String, Object?>?> showMedicalInfoDialog(
   BuildContext context, {
   required String patientName,
+  bool readOnly = false,
   Map<String, Object?> initial = const {},
   // م345 — قائمةُ الأمراض من الإعدادات (`medConditionsOf(cfg)`)؛ الغيابُ
   // يعني الافتراضياتَ الثمانية.
@@ -57,6 +58,7 @@ Future<Map<String, Object?>?> showMedicalInfoDialog(
     context: context,
     builder: (_) => _MedicalDialog(
       patientName: patientName,
+      readOnly: readOnly,
       initial: initial,
       conditionsList: conditions ?? kDefaultMedConditions,
     ),
@@ -77,11 +79,13 @@ List<String> _splitLines(Object? v) {
 class _MedicalDialog extends StatefulWidget {
   const _MedicalDialog({
     required this.patientName,
+    required this.readOnly,
     required this.initial,
     required this.conditionsList,
   });
 
   final String patientName;
+  final bool readOnly;
   final Map<String, Object?> initial;
 
   /// م345 — القائمةُ المضبوطةُ في الإعدادات.
@@ -123,7 +127,7 @@ class _MedicalDialogState extends State<_MedicalDialog> {
     };
     diagnosisLines = _splitLines(widget.initial['diagnosis']);
     notesLines = _splitLines(widget.initial['notes']);
-    viewMode = _hasAnyData();
+    viewMode = widget.readOnly || _hasAnyData();
   }
 
   @override
@@ -555,7 +559,7 @@ class _MedicalDialogState extends State<_MedicalDialog> {
                   ),
                 ),
                 // م66 — قلم التحرير (في وضع الورقة فقط) بجانب X.
-                if (viewMode)
+                if (viewMode && !widget.readOnly)
                   IconButton(
                     key: const Key('med-edit'),
                     tooltip: 'تعديل',

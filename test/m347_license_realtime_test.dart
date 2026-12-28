@@ -16,12 +16,14 @@
 ///
 /// §أ نبضةٌ مع خطةٍ مخفَّضة (3←1 وعنده 3 عيادات) ⇒ نافذةُ الاختيار **فوراً**.
 /// §ب نبضةٌ بلا تغييرٍ ⇒ لا نافذة (لا إزعاجَ بلا سبب).
-/// §ج على شاشة التفعيل (منتهٍ) ثم تجديدٌ من اللوحة + نبضة ⇒ يعود إلى الصدفة.
+/// §ج منتهي الاشتراك يبقى في الصدفة وتعود الكتابة عند التجديد.
 /// §د الحسمُ من `verify_license` الرسمي لا من الحدث: النبضةُ بلا حمولة.
 library;
 
 import 'dart:async';
 import 'dart:io';
+import 'package:dental_clinic_flutter/core/desktop_ui.dart';
+import 'package:dental_clinic_flutter/features/shell/app_shell.dart' show AppShellScreen;
 
 import 'package:dental_clinic_flutter/app/providers.dart';
 import 'package:dental_clinic_flutter/data/license/license_state.dart';
@@ -105,8 +107,10 @@ void main() {
   setUp(() => tmp = Directory.systemTemp.createTempSync('m347_'));
   tearDown(() => tmp.deleteSync(recursive: true));
 
-  Future<(_Cloud, _Pokes)> boot(WidgetTester t, Map<String, Object?> p) async {
-    t.view.physicalSize = const Size(420, 1200);
+  Future<(_Cloud, _Pokes)> boot(WidgetTester t, Map<String, Object?> p, {bool desktop=false}) async {
+    debugForceDesktopUi = desktop;
+    addTearDown(() => debugForceDesktopUi = null);
+    t.view.physicalSize = desktop ? const Size(1440,940) : const Size(420, 1200);
     t.view.devicePixelRatio = 1.0;
     addTearDown(t.view.reset);
     final cloud = _Cloud(p);
@@ -186,7 +190,7 @@ void main() {
   });
 
   testWidgets(
-    '🔴 §ج منتهٍ على شاشة التفعيل ثم تجديدٌ من اللوحة + نبضة ⇒ الصدفة',
+    '🔴 §ج انتهاء ثم تجديد من اللوحة دون مغادرة الصدفة',
     (t) async {
       final (cloud, pokes) = await boot(
         t,
@@ -196,22 +200,8 @@ void main() {
         t.element(find.byType(DentalApp)),
       );
 
-      // ══ م372 — تصحيحُ ادّعاءٍ لا إضعافُ اختبار ══
-      //
-      // كان هذا السطرُ يحرس `findsNothing` مع «منتهٍ ⇒ لا صدفة» — أي أنّه
-      // كان يحرس **السياسةَ القديمة**: المنتهي يُحجز على جدار التفعيل فلا
-      // يرى سجلاتِ مرضاه. وقرارُ المالك (م372) عكسَها: **يدخل في وضع
-      // القراءة**، ويبقى العرضُ والتصديرُ وحفظُ الصور.
-      //
-      // ولو تركنا الادّعاءَ القديمَ لسقط الاختبارُ على سلوكٍ **صحيح**؛ ولو
-      // حذفناه لضاعت قيمتُه. فالمُميِّزُ تبدّل من «صدفةٌ أم جدار» إلى
-      // **«قراءةٌ أم كتابة»** — وهو أدقُّ ممّا كان: يُثبت أنّ النبضةَ نقلت
-      // التجديدَ حيّاً *وأنّ* وضعَ القراءة رُفع فعلاً.
-      expect(
-        find.byKey(const Key('fab-add')),
-        findsOneWidget,
-        reason: '🔴 م372: المنتهي يدخل الصدفةَ (قراءةً) لا جدارَ التفعيل',
-      );
+      expect(find.byType(AppShellScreen), findsOneWidget);
+      expect(find.byKey(const Key('fab-add')),findsNothing);
       expect(
         container.read(subscriptionReadOnlyProvider),
         isTrue,
@@ -234,6 +224,29 @@ void main() {
       );
     },
   );
+
+  for (final desktop in [true,false]) {
+    testWidgets('live expiry and renewal retain the workspace, desktop=$desktop', (t) async {
+      final (cloud,pokes) = await boot(t,_payload(maxClinics:3),desktop:desktop);
+      final c=ProviderScope.containerOf(t.element(find.byType(DentalApp)));
+      final add=find.byKey(Key(desktop?'desk-new-visit':'fab-add'));
+      expect(add,findsOneWidget);
+      cloud.payload=_payload(maxClinics:1,status:'expired');
+      await poke(t,pokes);
+      expect(find.byType(AppShellScreen), findsOneWidget);
+      expect(find.byKey(const Key('clinics-pick-save')),findsNothing);
+      expect(add,findsNothing);
+      expect(c.read(clinicsProvider),hasLength(3));
+      expect(c.read(writableClinicsProvider),isEmpty);
+      expect(c.read(xrayAllowedProvider),isTrue);
+      expect(c.read(xrayUploadAllowedProvider),isFalse);
+      cloud.payload=_payload(maxClinics:3);
+      await poke(t,pokes);
+      expect(add,findsOneWidget);
+      expect(c.read(writableClinicsProvider),hasLength(3));
+      expect(t.takeException(),isNull);
+    });
+  }
 
   testWidgets('§د اللقطةُ الحيّةُ تُنشر للواجهات (allow_xray يتبدّل بالنبضة)', (
     t,

@@ -10,10 +10,12 @@
 ///   بلا المفتاح)؛ و`false` الصريحُ وحدَه يوقف.
 library;
 
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/legacy.dart' show StateProvider;
 
-import '../../app/providers.dart' show licenseServiceProvider;
+import '../../app/providers.dart' show licenseServiceProvider, membershipProvider, subscriptionReadOnlyProvider;
 import '../../core/license/license_contract.dart' show LicenseSnapshot;
 import 'license_pokes.dart';
 
@@ -28,12 +30,17 @@ final licensePokeSourceProvider = Provider<LicensePokeSource?>((ref) => null);
 /// الفحصُ الدوريُّ الاحتياطيُّ للرخصة داخل الصدفة (حين تسقط القناة الفورية).
 const Duration kLicenseRecheckEvery = Duration(minutes: 15);
 
-/// هل رفعُ صور الأشعة متاحٌ لهذا الحساب الآن؟
+/// تصفّح الصور يبقى متاحًا لصاحب الصلاحية بعد انتهاء الاشتراك.
 final xrayAllowedProvider = Provider<bool>((ref) {
   final snap = ref.watch(currentLicenseProvider);
-  if (snap != null) return snap.xrayAllowed;
+  final membership = ref.watch(membershipProvider);
+  if (membership.locked || membership.membership?.isClinicScoped == true) return false;
+  if (snap != null) return (snap.allowed || snap.readOnlyEntry) && snap.xrayAllowed;
   return ref.watch(licenseServiceProvider).cachedXrayAllowed();
 });
+
+final xrayUploadAllowedProvider = Provider<bool>((ref) =>
+    ref.watch(xrayAllowedProvider) && !ref.watch(subscriptionReadOnlyProvider));
 
 /// م371 — الأيامُ الباقيةُ للاشتراك من اللقطة الحيّة، أو `null` حين لا انتهاءَ
 /// معروفٌ (خطةٌ بلا حدٍّ، أو قبل أوّل حسمٍ للبوابة).
@@ -44,7 +51,14 @@ final xrayAllowedProvider = Provider<bool>((ref) {
 /// **رقمان مختلفان لنفس الاشتراك** في شاشتين، وذلك بلاغُ عطلٍ مضمون.
 /// و`inDays` يقصّ الكسر: فما بقي 30 ساعةً = «يوم».
 final licenseDaysLeftProvider = Provider<int?>((ref) {
-  final expires = ref.watch(currentLicenseProvider)?.expiresAt;
+  final snap = ref.watch(currentLicenseProvider);
+  if (snap?.readOnlyEntry == true) return -1;
+  final expires = snap?.expiresAt;
   if (expires == null) return null;
-  return expires.difference(DateTime.now()).inDays;
+  final left = expires.difference(DateTime.now());
+  if (left <= Duration.zero) return -1;
+  final timer = Timer(left - Duration(days:left.inDays) +
+      const Duration(milliseconds: 1), ref.invalidateSelf);
+  ref.onDispose(timer.cancel);
+  return left.inDays;
 });

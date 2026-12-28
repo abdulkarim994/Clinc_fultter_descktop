@@ -17,6 +17,7 @@ import 'dart:async';
 import 'dart:math';
 
 import '../db/local_db.dart' show Row;
+import '../license/clinic_access.dart' show subscriptionReadOnly;
 import '../cloud/membership_transport.dart' show MembershipRevokedException;
 import 'context.dart';
 import 'conflict.dart' show mergeRemoteRow;
@@ -368,7 +369,7 @@ class SyncEngine {
         final lower = int.tryParse('${getMetaValue(ctx.db, cursorKey)}') ?? 0;
         const blocked = CycleResult(
             ok: false, status: 'pending', pushed: 0, merged: 0);
-        if (lower <= 0 ||
+        if (subscriptionReadOnly(ctx.db) || lower <= 0 ||
             '${getMetaValue(ctx.db, pullResumeKey) ?? ''}'.isNotEmpty) {
           ok = false;
           return blocked;
@@ -454,7 +455,7 @@ class SyncEngine {
       }
       // Reset failed work only once the previous cycle has committed and
       // the retry has successfully pulled. A failed pull leaves it untouched.
-      if (reason == 'retry') {
+      if (reason == 'retry' && !subscriptionReadOnly(ctx.db)) {
         if (ctx.isStaleEpoch || genAtStart != _engineGeneration) return _stoppedCycle;
         if (!ctx.isOnline()) {
           ok = false;

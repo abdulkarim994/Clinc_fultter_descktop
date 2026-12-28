@@ -68,8 +68,7 @@ class _PatientViewOnlyState extends ConsumerState<PatientViewOnly> {
     return actor is SignedIn &&
         actor.user.uid == widget.owner &&
         member.isOwner &&
-        !member.revoked &&
-        !member.leaseExpired;
+        !member.locked;
   }
 
   @override

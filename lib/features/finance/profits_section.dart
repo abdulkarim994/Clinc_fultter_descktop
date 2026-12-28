@@ -16,7 +16,6 @@ library;
 
 import 'month_reopen_screen.dart';
 import 'money_server_close.dart';
-import '../staff/staff_session.dart' show currentStaffProvider, staffCan;
 import '../../core/theme/phone_glass_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -202,17 +201,6 @@ class ProfitsSection extends ConsumerStatefulWidget {
   ConsumerState<ProfitsSection> createState() => _ProfitsSectionState();
 }
 
-/// Owner, or an account-wide (not clinic-scoped) member holding finance.view
-/// plus reopen_month. The server enforces the real permission regardless.
-bool _canSeeReopen(WidgetRef ref) {
-  final m = ref.watch(membershipProvider).membership;
-  if (m == null) return true; // local/owner mode
-  if (m.isOwner) return true;
-  if (m.isClinicScoped) return false;
-  return staffCan(ref.watch(currentStaffProvider), 'reopen_month') &&
-      staffCan(ref.watch(currentStaffProvider), 'finance.view');
-}
-
 class _ProfitsSectionState extends ConsumerState<ProfitsSection> {
   late String view = widget.initialView;
   String selectedYear = '${DateTime.now().year}';
@@ -307,7 +295,7 @@ class _ProfitsSectionState extends ConsumerState<ProfitsSection> {
                 ),
               ),
             ]),
-          if (_canSeeReopen(ref) &&
+          if (ref.watch(canReopenMonthProvider) &&
               ref.watch(moneyCloseTransportProvider) != null &&
               view != 'statement')
             Align(

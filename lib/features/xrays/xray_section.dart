@@ -40,7 +40,7 @@ import 'xray_ingest.dart' show ingestXrayBatch;
 import 'xray_store.dart';
 import 'xray_viewer.dart';
 import '../staff/staff_gate.dart' show gateStaff;
-import '../../data/license/license_state.dart' show xrayAllowedProvider;
+import '../../data/license/license_state.dart' show xrayUploadAllowedProvider;
 import 'xray_delete.dart' show applyXrayDeletes;
 import '../../core/widgets/app_toast.dart' show captureAppToast, showAppToast;
 import '../../widgets/app_skeleton.dart'
@@ -326,7 +326,7 @@ class _XraySectionState extends ConsumerState<XraySection> {
   /// م348 — رفعُ الأشعة موقوفٌ للحساب (من الخطة أو من اللوحة)؟ دفاعٌ ثانٍ
   /// خلف إخفاء التبويب والأزرار — والخادمُ (storage_can_upload) ثالث.
   bool _xrayBlocked() {
-    if (ref.read(xrayAllowedProvider)) return false;
+    if (ref.read(xrayUploadAllowedProvider)) return false;
     if (mounted) {
       showAppToast(context, 'رفع صور الأشعة غير متاح في خطتك الحالية.');
     }
@@ -510,8 +510,7 @@ class _XraySectionState extends ConsumerState<XraySection> {
     final secs = _undoSecs();
     if (secs <= 0) {
       // معطَّلة ⇒ حذفٌ فوري بلا شريط تراجع.
-      _commitDelete(keys);
-      onCommit();
+      if (_commitDelete(keys)) onCommit();
       return;
     }
     final messenger = captureAppToast(context); // م239
@@ -522,8 +521,7 @@ class _XraySectionState extends ConsumerState<XraySection> {
       // نزيل شريط «سيُحذف بعد N ثوانٍ» قبل رسالة التأكيد كي تظهر الأخيرة فوراً
       // بدل أن تصطف خلف شريطٍ لا يزال يتلاشى.
       messenger.hide();
-      _commitDelete(keys);
-      onCommit();
+      if (_commitDelete(keys)) onCommit();
     });
     _pendingDeletes[timer] = List<String>.of(keys);
     messenger.show(
@@ -541,8 +539,8 @@ class _XraySectionState extends ConsumerState<XraySection> {
   /// مفاتيح المعرض من config بكتابةٍ واحدة + حذف محلي + تحرير الحصة + حارس
   /// المحذوف + طابور حذف R2، ثم تصريفٌ فوري لطابور R2 عند الاتصال كي يُحذف
   /// الكائن الآن لا في مزامنة الثلاثين ثانية القادمة، مع تبليغ الخادم.
-  void _commitDelete(List<String> keys) {
-    if (keys.isEmpty) return;
+  bool _commitDelete(List<String> keys) {
+    if (keys.isEmpty || !ref.read(xrayUploadAllowedProvider)) return false;
     _applyDelete(keys);
     // النبضة بعد الإطار — إشعار وسط بناء طبقة الحوار يستأنف اشتراكات
     // موقوفة فيرمي تأكيد Riverpod (النمط المعتمد في المشروع).
@@ -551,6 +549,7 @@ class _XraySectionState extends ConsumerState<XraySection> {
       ref.read(configRevProvider.notifier).state++;
     });
     setState(() {});
+    return true;
   }
 
   /// م191/أ — يبني منفّذ الحذف: يلتقط المزوّدات مرةً واحدة ثم يعمل

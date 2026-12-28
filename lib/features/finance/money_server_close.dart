@@ -470,7 +470,7 @@ final profitPeriodProvider = StreamProvider.autoDispose
             return;
           }
           changed = pending.toList()..sort();
-          if (attempt == 15) {
+          if (attempt == 15 || (missing.isNotEmpty && ref.read(subscriptionReadOnlyProvider))) {
             scheduleRefresh();
             if (!complete) throw StateError('Pending month close');
             yield (

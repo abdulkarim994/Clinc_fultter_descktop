@@ -5,6 +5,23 @@ on:
     paths:
       - '.github/workflows/clinic-access.yml'
       - 'lib/app/providers.dart'
+      - 'lib/data/license/**'
+      - 'lib/data/repositories/base_repository.dart'
+      - 'lib/data/repositories/patient_read_repository.dart'
+      - 'lib/data/sync/push.dart'
+      - 'lib/data/sync/engine.dart'
+      - 'lib/features/shell/**'
+      - 'lib/features/desktop/**'
+      - 'lib/features/finance/**'
+      - 'lib/features/patients/**'
+      - 'lib/features/records/**'
+      - 'lib/features/settings/**'
+      - 'lib/features/xrays/**'
+      - 'supabase/worker/**'
+      - 'supabase/**/*_clinic_access_phase5.sql'
+      - 'test/phase5_*.dart'
+      - 'tool/check_stability_phase5.sql'
+      - 'tool/phase5_access_fixture.py'
       - 'lib/core/error_log.dart'
       - 'lib/features/auth/**'
       - 'lib/features/staff/**'
@@ -32,3 +49,31 @@ jobs:
           cache: true
       - run: flutter pub get
       - run: bash tool/check_stability_phase5.sh
+
+  database-and-images:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: clinic_phase5_ci
+          POSTGRES_PASSWORD: local_fixture_only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d clinic_phase5_ci"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: |
+          set -euo pipefail
+          for suite in supabase/worker/test/*.mjs; do node "$suite"; done
+          python3 tool/phase5_access_fixture.py | psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -U postgres -d clinic_phase5_ci
+        env:
+          PGPASSWORD: local_fixture_only

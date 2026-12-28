@@ -232,7 +232,7 @@ void main() {
   });
 
   // ══════════════════════════════════════════════════════════════════════
-  group('م372/هـ — الحذف: مصدودٌ للمتزامن، ومسموحٌ لما لم يغادر الجهاز', () {
+  group('م372/هـ — حماية السجلات المتزامنة والمعلّقة', () {
     test('🔴 صفٌّ وصل الخادمَ ⇒ الحذفُ مصدود', () {
       _seed(db, status: 'active', expiresIn: const Duration(days: 10));
       final repo = RecordsRepository(db);
@@ -244,16 +244,14 @@ void main() {
       expect(repo.getById('d1'), isNotNull, reason: 'لم يُمسّ');
     });
 
-    test('صفٌّ لم يصله الخادمُ قط ⇒ تطهيرٌ محليٌّ مسموح', () {
-      // استثناءٌ مقصودٌ لا ثغرة: حذفٌ محليٌّ خالصٌ لا يمسّ السحابة، ومنعُه
-      // يُعيد عقدةَ «صورٌ معلّقةٌ لا تُحذف ولا خروج» التي حسمها المالك.
+    test('لا يجوز حذف سجل معلّق قبل مزامنته عند انتهاء الاشتراك', () {
       _seed(db, status: 'active', expiresIn: const Duration(days: 10));
       final repo = RecordsRepository(db);
       repo.upsertLocal({'id': 'd2', 'clinic': 'أ', 'value': 1});
       db.execute("UPDATE records SET server_seq = NULL WHERE id = 'd2'");
       _seed(db, status: 'none');
-      repo.delete('d2');
-      expect(repo.getById('d2'), isNull, reason: 'طُهِّر محلياً');
+      expect(() => repo.delete('d2'),throwsA(isA<SubscriptionReadOnlyException>()));
+      expect(repo.getById('d2'), isNotNull);
     });
   });
 }

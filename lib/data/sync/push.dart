@@ -17,6 +17,7 @@ import '../../core/utils/js_compat.dart';
 import '../cloud/membership_transport.dart' show MembershipRevokedException;
 import '../cloud/supabase_transport.dart' show TransportException;
 import '../db/local_db.dart';
+import '../license/clinic_access.dart' show subscriptionReadOnly;
 import '../db/local_tiers.dart';
 import 'context.dart';
 import 'db_sync.dart';
@@ -269,7 +270,7 @@ class PushResult {
 Future<PushResult> pushOnce(SyncContext ctx, {Duration? requestTimeout}) async {
   // م-خروج آمن — سياقٌ من حقبةِ حسابٍ انتهت (خروج/تبديل) لا يدفع ولا يختم
   // ساعاتٍ على صفوف القاعدة الحاضرة.
-  if (ctx.isStaleEpoch) {
+  if (ctx.isStaleEpoch || subscriptionReadOnly(ctx.db)) {
     return const PushResult(pushed: 0, failed: 0, attempted: 0, hasMore: false);
   }
   final quarantined = _quarantine(ctx.db);

@@ -701,6 +701,7 @@ class BaseRepository {
   /// Bulk insert/update records (one transaction).
   void bulkUpsert(List<Row> records) {
     if (records.isEmpty) return;
+    if (subscriptionReadOnly(db)) throw const SubscriptionReadOnlyException();
     for (final r in records) {
       if (r['id'] != null && r['id'] != '') {
         // Bulk imports are still local writes. Keep the same membership
@@ -730,33 +731,9 @@ class BaseRepository {
     if (id.isEmpty) return;
     final existing = getById(id);
     db.guardMemberWrite?.call(tableName, {...?existing, '_deleted': 1});
-    // م372 — الحسابُ كلُّه قراءةٌ فقط: الحذفُ كتابةٌ فيُصدّ. ويسري على
-    // `settings` وعلى الصفوف التي لا عيادةَ لها — وهو ما لا يغطّيه حارسُ
-    // العيادة أدناه.
-    //
-    // 🔴 **ويُستثنى صفٌّ لم يصله الخادمُ قط** (`server_seq` فارغ) بنفس منطق
-    // م193: حذفُه محليٌّ خالصٌ لا يمسّ السحابةَ ولا يحتاج شاهدَ قبر، ومنعُه
-    // يُعيد عقدةَ «صورٌ معلّقةٌ لا تُحذف ولا خروج» التي حسمها المالكُ صريحاً
-    // (وشاهدُه على الخادم سيُرفض أصلاً فلا معنى لإبقائه). أي أنّ الاستثناءَ
-    // هنا **ليس ثغرةً في وضع القراءة** بل تطهيرُ ما لم يُغادر الجهازَ يوماً.
-    if (existing != null && subscriptionReadOnly(db)) {
-      final seqRow = db.queryFirst(
-        'SELECT server_seq FROM $tableName WHERE id = ?',
-        [id],
-      );
-      final neverSynced = seqRow == null || seqRow['server_seq'] == null;
-      if (!neverSynced) throw const SubscriptionReadOnlyException();
-      db.execute('DELETE FROM $tableName WHERE id = ?', [id]);
-      db.kickSync();
-      return;
-    }
-    // م192/ب + م193 — عيادة قراءة-فقط: الحذف كتابةٌ يُصدّ هنا (منفذ
-    // الكتابة الوحيد)… **إلا لصفٍّ لم يصله الخادم قط** (server_seq فارغ:
-    // التُقط أوفلاين بتخبئةٍ باردة قبل وصول التخفيض). هذا يُطهَّر محلياً
-    // تطهيراً حقيقياً بلا شاهد قبر — لا شيء على الخادم يخصّه، وشاهدُه
-    // سيُرفض أصلاً — فتنحل عقدة «صور معلقة لا تُحذف ولا خروج» (قرار
-    // المالك: لو حصل التقاطٌ أوفلاين تُحذف عادي). البيانات التاريخية
-    // المتزامنة تبقى مصدودة.
+    // An expired plan never authorizes discarding unsent work or stamping
+    // a new tombstone. Keep it for the next authorized session.
+    if (subscriptionReadOnly(db)) throw const SubscriptionReadOnlyException();
     if (existing != null && tableName != 'settings') {
       final clinic = '${existing['clinic'] ?? existing['clinic_id'] ?? ''}'
           .trim();

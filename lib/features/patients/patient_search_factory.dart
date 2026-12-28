@@ -101,7 +101,7 @@ PatientSearchSession createAppPatientSearchSession(
             ),
       staffClinics: staffClinicsOf(staff),
       membership: membership.membership,
-      membershipRevoked: membership.revoked,
+      membershipRevoked: membership.locked,
       lastRenewedAt: membership.lastRenewedAt,
       now: now,
       selectedClinic: clinicFilter?.call(),

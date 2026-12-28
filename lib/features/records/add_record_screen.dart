@@ -440,7 +440,8 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
   bool _saving = false;
   PatientSearchCancellation? _checkingRegistry;
 
-  bool get _saveDisabled => _saving || ref.watch(initialDataPendingProvider);
+  bool get _saveDisabled => _saving || ref.watch(initialDataPendingProvider) ||
+      ref.watch(subscriptionReadOnlyProvider);
 
   void _updatePhone(VoidCallback change) => setState(change);
   @override
@@ -1218,7 +1219,10 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
 
   Future<void> _save({bool keepOpen = false}) async {
     // يشمل الاختصارات والاستدعاءات القديمة، لا تعطيل الزر المرئي وحده.
-    if (_saving || ref.read(initialDataPendingProvider)) return;
+    if (_saving || ref.read(initialDataPendingProvider) ||
+        ref.read(subscriptionReadOnlyProvider)) {
+      return;
+    }
     if (!checkMoneyInput(context, [
       amountCtl.text,
       if (isDebt) firstPayCtl.text,

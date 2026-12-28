@@ -141,7 +141,7 @@ PatientSearchScopeSnapshot readPatientSearchScope(
   final metadata = {
     for (final row in repos.db.query(
       "SELECT key,value FROM sync_meta WHERE key IN "
-      "('membership.cache','membership.revoked','membership.last_renewed_ms')",
+      "('membership.scope_hold','membership.cache','membership.revoked','membership.last_renewed_ms')",
     ))
       row['key']: row['value'],
   };
@@ -152,7 +152,7 @@ PatientSearchScopeSnapshot readPatientSearchScope(
   final cachedRenewed = renewedMs == null
       ? null
       : DateTime.fromMillisecondsSinceEpoch(renewedMs);
-  var valid = contextValid && !membershipRevoked && revoked != '1';
+  var valid = contextValid && !membershipRevoked && revoked != '1' && metadata['membership.scope_hold'] != '1';
   Set<String>? allowed;
   DateTime? expiry;
 

@@ -160,9 +160,11 @@ void main() {
   });
 
   group('قسم «حسابات العيادات»', () {
-    Widget section(_FakeApi api) => ProviderScope(
+    Widget section(_FakeApi api, {bool readOnly=false, bool owner=true}) => ProviderScope(
       overrides: [
         clinicAccountsApiProvider.overrideWithValue(api),
+        clinicAccountsVisibleProvider.overrideWithValue(owner),
+        subscriptionReadOnlyProvider.overrideWithValue(readOnly),
         clinicsProvider.overrideWithValue(const ['عيادة 1', 'عيادة 2']),
       ],
       child: const MaterialApp(
@@ -171,6 +173,21 @@ void main() {
         ),
       ),
     );
+
+    testWidgets('انتهاء الاشتراك يبقي قائمة الحسابات ويعطّل الإنشاء والتعديل', (t) async {
+      await t.pumpWidget(section(_FakeApi(),readOnly:true));
+      await t.pumpAndSettle();
+      expect(find.byKey(const Key('ca-row-u1')), findsOneWidget);
+      expect(t.widget<FilledButton>(find.byKey(const Key('ca-add'))).onPressed,isNull);
+      expect(t.widget<PopupMenuButton<String>>(find.byKey(const Key('ca-menu-u1'))).enabled,isFalse);
+    });
+
+    testWidgets('لا تظهر قائمة الحسابات لغير المالك حتى عند فتح الوجهة مباشرة', (t) async {
+      await t.pumpWidget(section(_FakeApi(), owner:false));
+      await t.pumpAndSettle();
+      expect(find.byKey(const Key('ca-row-u1')), findsNothing);
+      expect(find.byKey(const Key('ca-add')), findsNothing);
+    });
 
     testWidgets('تحميلٌ ثم قائمة الأعضاء بحالتهم', (tester) async {
       await tester.pumpWidget(section(_FakeApi()));

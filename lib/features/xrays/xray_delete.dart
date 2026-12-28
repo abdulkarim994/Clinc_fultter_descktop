@@ -13,6 +13,7 @@ library;
 import 'dart:async' show unawaited;
 
 import '../../data/db/local_db.dart';
+import '../../data/license/clinic_access.dart' show subscriptionReadOnly;
 import '../../data/repositories/repositories.dart';
 import '../../data/sync/context.dart' show SyncContext;
 import 'storage_meter.dart' show StorageMeter;
@@ -35,7 +36,7 @@ int applyXrayDeletes({
   required XrayUploadQueue? queue,
   required List<XrayDeleteTarget> targets,
 }) {
-  if (targets.isEmpty) return 0;
+  if (targets.isEmpty || syncCtx.isStaleEpoch || subscriptionReadOnly(db)) return 0;
   // م355/ج — لا كتابةَ إعداداتٍ بعدُ: المعرضُ في جدول `xrays` (الشاهدةُ على
   // الصف هي الحذفُ المتزامن)، والحارسُ يبقى ضدّ صفٍّ يعود من جهازٍ قديم.
   for (final t in targets) {

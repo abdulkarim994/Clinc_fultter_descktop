@@ -29,6 +29,7 @@ class ClinicAccess {
     required this.activeClinics,
     required this.allClinics,
     this.subscriptionExpired = false,
+    this.untilExpiry,
   });
 
   /// م372 — الاشتراكُ منتهٍ والإجبارُ مُشغَّل ⇒ **الحسابُ كلُّه قراءةٌ فقط**.
@@ -40,6 +41,7 @@ class ClinicAccess {
   /// يُصلَح أحدُهما يوماً ويُنسى الآخر (درسُ المشروع: أصلحتَ نسخةً فابحث عن
   /// نظيرها فوراً).
   final bool subscriptionExpired;
+  final Duration? untilExpiry;
 
   /// حد الخطة — 0 يعني بلا حدّ.
   final int maxClinics;
@@ -202,7 +204,7 @@ class ClinicAccess {
       (maxClinics <= 0 || (!enforcementUnresolved && remainingSlots > 0));
 
   /// هل هذه العيادة قراءةٌ فقط؟
-  bool isReadonly(String clinic) => readonlyClinics.contains(clinic.trim());
+  bool isReadonly(String clinic) => subscriptionExpired || readonlyClinics.contains(clinic.trim());
 }
 
 /// رسالة الصدّ الموحّدة (تظهر في الواجهة عند محاولة كتابةٍ محظورة).
@@ -254,7 +256,7 @@ class SubscriptionReadOnlyException implements Exception {
 /// مشتركاً دافعاً؛ ولو كان **أرخى** لسمح بكتابةٍ يرفضها الخادمُ فتبقى الصفوفُ
 /// قذرةً وتُحجَر بعد ثماني دوراتٍ ⇒ **تباينٌ صامت** بين الجهاز والسحابة.
 bool subscriptionReadOnly(LocalDb db) =>
-    _expiredFromCache(_licenseCacheOf(db));
+    _expiredFromCache(_licenseCacheOf(db), db);
 
 /// حمولةُ `license.cache` المفكوكة، أو خريطةٌ فارغةٌ إن غابت أو تلفت.
 Map<String, Object?> _licenseCacheOf(LocalDb db) {
@@ -298,7 +300,8 @@ ClinicAccess clinicAccessOf(LocalDb db) {
       if (f is Map) features = f.cast<String, Object?>();
     } catch (_) {/* تخبئة تالفة = بلا حدود */}
   }
-  final expired = _expiredFromCache(cache);
+  final expired = _expiredFromCache(cache,db);
+  final deadline = expired || cache['enforce'] != true ? null : _timeLeft(cache);
   final maxClinics = int.tryParse('${features['max_clinics'] ?? ''}') ?? 0;
   final activeRaw = features['active_clinics'];
   final active = activeRaw is List
@@ -319,6 +322,7 @@ ClinicAccess clinicAccessOf(LocalDb db) {
   if (maxClinics <= 0 && !expired) {
     return ClinicAccess(
       maxClinics: 0,
+      untilExpiry: deadline,
       activeClinics: active,
       allClinics: const [],
     );
@@ -338,17 +342,33 @@ ClinicAccess clinicAccessOf(LocalDb db) {
     activeClinics: active,
     allClinics: all,
     subscriptionExpired: expired,
+    untilExpiry: deadline,
   );
 }
 
 /// م372 — حكمُ الانتهاء من حمولةٍ مفكوكةٍ سلفاً (بلا قراءةِ قاعدةٍ ثانية).
 /// و[subscriptionReadOnly] غلافُها الذي يقرأ الصفَّ — والحكمُ واحد.
-bool _expiredFromCache(Map<String, Object?> cache) {
+Duration? _timeLeft(Map<String, Object?> cache) {
+  final end = DateTime.tryParse('${cache['expires_at'] ?? ''}');
+  if (end == null) return null;
+  final now = DateTime.now();
+  final server = DateTime.tryParse('${cache['server_time'] ?? ''}');
+  final received = cache['_received_at_ms'];
+  if (server == null) return end.difference(now);
+  final elapsed = received is int ? now.millisecondsSinceEpoch - received : 0;
+  final estimate = elapsed > 0 ? server.add(Duration(milliseconds: elapsed)) : server;
+  return end.difference(estimate.isAfter(now) ? estimate : now);
+}
+
+bool _expiredFromCache(Map<String, Object?> cache, LocalDb db) {
+  if (cache['_session_revoked'] == true ||
+      (cache['_actor'] != null && cache['_actor'] != db.getOwnerUid())) {
+    return true;
+  }
   if (cache.isEmpty) return false;
   if (cache['enforce'] != true) return false;
   final status = '${cache['status'] ?? ''}';
   if (status != 'active' && status != 'trial') return true;
-  final expires = DateTime.tryParse('${cache['expires_at'] ?? ''}');
-  if (expires == null) return false;
-  return !expires.isAfter(DateTime.now());
+  final left = _timeLeft(cache);
+  return cache['device_block'] == true || (left != null && left <= Duration.zero);
 }

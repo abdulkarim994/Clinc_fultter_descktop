@@ -814,6 +814,8 @@ class _AppShellScreenState extends ConsumerState<AppShellScreen> {
         // م179 — الزر العائم **ظاهر دائماً** (خيار fabVisible أُلغي): يبقى
         // حارس الصلاحية وحده (من لا يملك إضافة السجلات لا يراه).
         floatingActionButton:
+            ref.watch(subscriptionReadOnlyProvider) ||
+            (active == 'home' && ref.watch(membershipProvider).membership?.isClinicScoped == true) ||
             !(staffU == null || staffCan(staffU, 'records.add'))
             ? null
             : Builder(

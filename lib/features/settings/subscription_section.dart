@@ -22,7 +22,7 @@ import '../../features/auth/license_service.dart';
 import '../../features/auth/clinic_pick_dialog.dart'
     show maybeShowClinicPick;
 import '../../features/xrays/storage_meter.dart';
-import '../../data/license/license_state.dart' show xrayAllowedProvider;
+import '../../data/license/license_state.dart' show xrayAllowedProvider, currentLicenseProvider;
 import '../../core/widgets/app_toast.dart' show showAppToast;
 
 class SubscriptionSection extends ConsumerStatefulWidget {
@@ -54,6 +54,13 @@ class _SubscriptionSectionState extends ConsumerState<SubscriptionSection> {
     try {
       final svc = ref.read(licenseServiceProvider);
       final snap = await svc.evaluate();
+      if (!mounted) return;
+      if (snap.result == LicenseGateResult.sessionRevoked) {
+        await ref.read(authProvider.notifier).logout();
+        return;
+      }
+      ref.read(currentLicenseProvider.notifier).state = snap;
+      ref.read(clinicAccessRevProvider.notifier).state++;
       // حصة/استهلاك محدّثان قبل العرض.
       await ref.read(storageMeterProvider).refreshFromServer();
       final t = ref.read(transportProvider);
@@ -141,11 +148,13 @@ class _SubscriptionSectionState extends ConsumerState<SubscriptionSection> {
 
     final snap = _snap!;
     final meter = ref.read(storageMeterProvider);
-    final status = '${_sub['status'] ?? snap.status}';
+    final status = ref.watch(subscriptionReadOnlyProvider) &&
+        const {'active','trial'}.contains(snap.status)
+        ? 'expired' : '${_sub['status'] ?? snap.status}';
     final chip = _statusChip(status);
     final expires = _t(_sub['expires_at']) ?? snap.expiresAt;
     final starts = _t(_sub['starts_at']);
-    final daysLeft = expires?.difference(DateTime.now()).inDays;
+    final daysLeft = status == 'expired' ? -1 : expires?.difference(DateTime.now()).inDays;
     final planName = '${_sub['plan_name'] ?? ''}'.isNotEmpty
         ? '${_sub['plan_name']}'
         : (snap.planCode.isEmpty ? '—' : snap.planCode);
@@ -441,8 +450,14 @@ class _SubscriptionSectionState extends ConsumerState<SubscriptionSection> {
     if (code == null || code.isEmpty) return;
     setState(() => _busy = true);
     try {
-      await ref.read(licenseServiceProvider).activate(code);
+      final activated = await ref.read(licenseServiceProvider).activate(code);
       if (!mounted) return;
+      ref.read(currentLicenseProvider.notifier).state = activated;
+      if (!activated.allowed) {
+        ref.read(clinicAccessRevProvider.notifier).state++;
+        throw const LicenseException('لم يُفعّل الاشتراك. تحقق من حالته ثم أعد المحاولة.');
+      }
+      ref.read(localDbProvider).kickSync();
       showAppToast(context, 'تم التفعيل — حُدِّث اشتراكك.');
       // م195 — الحدود الجديدة تسري **فوراً**: ننبض وصولَ العيادات كي
       // يُعاد حسمُه من الحمولة المخزَّنة لتوّها، ثم — إن أوجب الحدُّ الجديد

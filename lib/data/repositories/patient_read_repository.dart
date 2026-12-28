@@ -186,11 +186,11 @@ class PatientReadRepository {
     }
     final values = {
       for (final r in _query(
-        "SELECT key, value FROM sync_meta WHERE key IN ('membership.cache', 'membership.revoked', 'membership.last_renewed_ms')",
+        "SELECT key, value FROM sync_meta WHERE key IN ('membership.scope_hold','membership.cache', 'membership.revoked', 'membership.last_renewed_ms')",
       ))
         r['key']: r['value'],
     };
-    if (values['membership.revoked'] == '1') {
+    if (values['membership.scope_hold'] == '1' || values['membership.revoked'] == '1') {
       throw StateError('Membership revoked');
     }
     final raw = values['membership.cache'];

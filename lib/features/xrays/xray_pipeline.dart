@@ -117,10 +117,14 @@ class XrayPipeline {
     this.verifyChecksum = true,
     this.meter,
     this.findUploaded,
+    this.sessionAllowsWrite,
   });
 
   final LocalDb db;
   final Repositories repos;
+  final bool Function()? sessionAllowsWrite;
+  bool get _mayWrite =>
+      (sessionAllowsWrite?.call() ?? true) && !subscriptionReadOnly(db);
   final XrayStore store;
   final XrayRemote remote;
 
@@ -258,6 +262,7 @@ class XrayPipeline {
   /// تصريف رفعة معلقة واحدة — _reconcilePendingItem حرفي الدلالات.
   /// يعيد true عند اكتمال التوفيق (لم يعد معلقاً).
   Future<bool> reconcileOne(Row row) async {
+    if (!_mayWrite) return false;
     final id = '${row['id']}';
     // م378 — رحلةٌ جاريةٌ على هذا الصفِّ الآن ⇒ لا نبدأ ثانيةً. والقفلُ في
     // الأنبوب فيغطّي المنادينَ الثلاثة (انظر [_inFlight]).
@@ -301,6 +306,7 @@ class XrayPipeline {
       if (_intent(id) != null && finder != null) {
         final found = await finder(patient, fileName) ??
             await finder(patient, safeR2Segment(fileName, fileName));
+        if (!_mayWrite) return false;
         if (found != null) {
           serverKey = found;
           setMetaValue(db, '$_reservedPrefix$id', serverKey);
@@ -322,6 +328,7 @@ class XrayPipeline {
       //   أثرٍ لأنّ محاولةً بدأت**. فـ`pending` كانت تعني «لم يبدأ» و«جارٍ
       //   الآن» و«ضاعت استجابتُه» معاً — وهذا الالتباسُ هو الذي جعل كلَّ
       //   مُنادٍ يبدأ من الصفر.
+      if (!_mayWrite) return false;
       setMetaValue(db, '$_intentPrefix$id', '${jsNow()}');
       serverKey = await remote.upload(
         bytes,
@@ -330,6 +337,7 @@ class XrayPipeline {
         fileName: fileName,
         contentType: 'image/jpeg',
       );
+      if (!_mayWrite) return false;
       // الحجز — وعلامةُ النيّة تُرفع بعده (صار لدينا نتيجةٌ موثوقة).
       setMetaValue(db, '$_reservedPrefix$id', serverKey);
       setMetaValue(db, '$_intentPrefix$id', null);
@@ -346,6 +354,7 @@ class XrayPipeline {
       patient: patient,
       fileName: fileName,
     );
+    if (!_mayWrite) return false;
     if (!v.ok) {
       throw Exception(
         'upload verification failed (${v.reason}); keeping pending',
@@ -361,7 +370,7 @@ class XrayPipeline {
         if (thumbBytes == null || thumbBytes.isEmpty) {
           thumbBytes = await generateXrayThumbAsync(bytes);
         }
-        if (thumbBytes.isNotEmpty) {
+        if (thumbBytes.isNotEmpty && _mayWrite) {
           await r2.uploadThumb(
             thumbBytes,
             storageKey,
@@ -374,6 +383,7 @@ class XrayPipeline {
       }
     }
 
+    if (!_mayWrite) return false;
     final checksum = _sha256Hex(bytes);
     if (storageKey != id) {
       // بايتات ومصغرة (.thumb.jpg) وصف تحت المفتاح الفعلي.
@@ -446,7 +456,9 @@ class XrayPipeline {
   Future<({int deleted, int kept})> drainDeletes() async {
     var deleted = 0;
     final remaining = <String>[];
-    for (final key in pendingDeletes(db)) {
+    final original = pendingDeletes(db);
+    for (final key in original) {
+      if (!_mayWrite) return (deleted: deleted, kept: original.length - deleted);
       try {
         await remote.delete(key);
         deleted++;
@@ -454,6 +466,8 @@ class XrayPipeline {
         remaining.add(key);
       }
     }
+    if (!_mayWrite) return (deleted: deleted, kept: original.length - deleted);
+    remaining.addAll(pendingDeletes(db).where((k) => !original.contains(k)));
     _writeList(db, _pendingDeletesKey, remaining);
     if (deleted > 0) {
       unawaited(meter?.reportUp() ?? Future<void>.value());

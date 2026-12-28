@@ -526,8 +526,7 @@ class _HistoryState extends ConsumerState<_HistoryPage> {
     final auth = ref.read(authProvider);
     final staff = ref.read(currentStaffProvider);
     return m.isOwner &&
-        !m.revoked &&
-        !m.leaseExpired &&
+        !m.locked &&
         (staff == null || staffIsAdmin(staff)) &&
         auth is SignedIn &&
         auth.user.uid == ref.read(reposProvider).db.getOwnerUid() &&

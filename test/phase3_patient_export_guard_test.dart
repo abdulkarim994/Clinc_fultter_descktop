@@ -208,6 +208,16 @@ void main() {
     expect(request.exported, 0);
   });
 
+  test('assignment hold blocks an export already in progress', () async {
+    final request = _SuspendedExport(fixture.repos, fixture.scope());
+    final pending = request.run();
+    fixture.db.execute(
+      "INSERT OR REPLACE INTO sync_meta(key,value) VALUES ('membership.scope_hold','1')",
+    );
+    await request.finish(pending);
+    expect(request.exported, 0);
+  });
+
   test('lost current scope blocks suspended completion', () async {
     final request = _SuspendedExport(fixture.repos, fixture.scope());
     final pending = request.run();

@@ -87,6 +87,9 @@ function makeEnv({
       if (authOutcome === "garbage") return new Response("not json", { status: 200 });
       return new Response(JSON.stringify({ id: authUserId }), { status: 200 });
     }
+    if (s.endsWith("/rpc/xray_access_v1")) {
+      return Response.json({actor:authUserId,tenant_id:authUserId,read:true,write:true});
+    }
     if (s.endsWith("/rpc/storage_can_upload")) {
       if (quotaOutcome === "down") throw new Error("network");
       if (quotaOutcome === "http500") return new Response("boom", { status: 500 });
@@ -206,7 +209,7 @@ console.log("م363/ز — تنقيةُ مقاطع المفتاح");
     body: new Uint8Array(8),
   });
   const key = env._put[0].key;
-  ok(key.startsWith(OWNER + "/") && !key.includes("..") && key.split("/").length === 3,
+  ok(key.startsWith(OWNER + "/full/") && !key.includes("..") && key.split("/").length === 4,
     `مقاطعٌ منقّاةٌ (المفتاح: ${key.replace(OWNER, "UID")})`);
 }
 

@@ -591,11 +591,11 @@ Set<String>? _assertScope(Repositories repos, PatientReadScope scope) {
   final metadata = {
     for (final row in repos.db.query(
       "SELECT key, value FROM sync_meta WHERE key IN "
-      "('membership.cache', 'membership.revoked', 'membership.last_renewed_ms')",
+      "('membership.scope_hold','membership.cache', 'membership.revoked', 'membership.last_renewed_ms')",
     ))
       row['key']: row['value'],
   };
-  if (metadata['membership.revoked'] == '1') {
+  if (metadata['membership.scope_hold'] == '1' || metadata['membership.revoked'] == '1') {
     throw StateError('Membership revoked');
   }
   final rawMembership = metadata['membership.cache'];

@@ -171,7 +171,7 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
           identical(ctx.repos, repos) &&
           identical(ctx.db, repos.db),
       membership: membership.membership,
-      membershipRevoked: membership.revoked,
+      membershipRevoked: membership.locked,
       lastRenewedAt: membership.lastRenewedAt,
       staffClinics: staffClinicsOf(ref.read(currentStaffProvider)),
       now: ref.read(membershipClockProvider)(),

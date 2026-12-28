@@ -488,6 +488,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   }
 
   void _update(JMap Function(JMap cfg) mutate) {
+    if (!mounted || _repos == null || subscriptionReadOnly(_repos!.db)) return;
     final cfg = Map<String, Object?>.from(ref.read(appConfigProvider));
     // v30 — نمرّر اللقطة الأساس: يُكتب ما غيّرته هذه الشاشة فقط، فلا
     // تُرجَع قيمة قديمة فوق تعديل جهاز آخر وصل بين القراءة والحفظ.
@@ -503,6 +504,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   /// v30 — حذف عنصر قائمة **بنداء صريح** (شاهد قبر على صفه): حتمي على
   /// كل الأجهزة، ولا يمكن لحفظ من لقطة قديمة أن يمحو عنصراً أضافه غيرنا.
   void _removeItem(List<String> path, Object? item) {
+    if (!mounted || _repos == null || subscriptionReadOnly(_repos!.db)) return;
     ref.read(reposProvider).settings.configRemoveItem(path, item);
     ref.read(configRevProvider.notifier).state++;
     setState(() {});
@@ -510,6 +512,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
   /// إضافة عنصر قائمة (صف مستقل ⇒ إضافتان من جهازين تنجوان معاً).
   void _addItem(List<String> path, Object? item) {
+    if (!mounted || _repos == null || subscriptionReadOnly(_repos!.db)) return;
     ref.read(reposProvider).settings.configAddItem(path, item);
     ref.read(configRevProvider.notifier).state++;
     setState(() {});
@@ -623,6 +626,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final section = openSection == null
         ? null
         : _sections.firstWhere((s) => s.id == openSection);
+    // Keep the outer scroll view, account controls and renewal accessible.
+    final viewOnly = ref.watch(subscriptionReadOnlyProvider) && const {
+      'center', 'clinic', 'medical', 'rates', 'booking', 'booking-alerts',
+      'camera-scan', 'notif', 'expenses', 'theme', 'wa', 'labs',
+    }.contains(section?.id);
     // م163 — النمط أ «الصندوق الناعم» (قرار المالك): سمة حقول مركزية
     // تعيد تصميم كل حقول الإعدادات وقوائمها دفعةً واحدة — خلفية ناعمة
     // وزوايا 12 بلا خط سفلي، وإطار أخضر رقيق عند التركيز. لا مساس بأي
@@ -733,7 +741,20 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       ? ListView(
                           key: ValueKey('section-${section.id}'),
                           padding: const EdgeInsets.fromLTRB(14, 8, 14, 60),
-                          children: [section.body(cfg)],
+                          children: [
+                            if (viewOnly)
+                              const Padding(
+                                padding: EdgeInsets.symmetric(vertical: 8),
+                                child: Text('الإعدادات للقراءة فقط حتى تجديد الاشتراك'),
+                              ),
+                            ExcludeFocus(
+                              excluding: viewOnly,
+                              child: AbsorbPointer(
+                                absorbing: viewOnly,
+                                child: section.body(cfg),
+                              ),
+                            ),
+                          ],
                         )
                       : ListView(
                           key: const ValueKey('settings-hub'),
@@ -2283,6 +2304,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   }
 
   void _commitSvcPrice(String svc, {bool ui = true}) {
+    if (!mounted || _repos == null || subscriptionReadOnly(_repos!.db)) return;
     final ctl = svcPriceCtls[svc];
     if (ctl == null) return;
     final prices = _readConfig()['servicePrices'];
@@ -2437,6 +2459,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
   /// يلتزم بسعر التحاليل الثلاثية عند تغيّرٍ حقيقي فقط (توأم _commitSvcPrice).
   void _commitTriAnalPrice({bool ui = true}) {
+    if (!mounted || _repos == null || subscriptionReadOnly(_repos!.db)) return;
     // م179 — لا كتابة من حقلٍ لم يلمسه المستخدم (يحمي السعر المحفوظ).
     if (!_triAnalPriceTouched) return;
     final cfg = _readConfig();
@@ -2470,6 +2493,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   /// م149 — يلتزم بمدة إعادة التحليل (بالأشهر) عند تغيّرٍ حقيقي فقط.
   /// السالب يُقصّ إلى صفر (صفر = القاعدة معطّلة صراحةً).
   void _commitTriAnalRepeat({bool ui = true}) {
+    if (!mounted || _repos == null || subscriptionReadOnly(_repos!.db)) return;
     // م179 — نفس حارس السعر (تناظرٌ يمنع كتابة مدةٍ من حقلٍ غير مبنيّ).
     if (!_triAnalRepeatTouched) return;
     final cfg = _readConfig();

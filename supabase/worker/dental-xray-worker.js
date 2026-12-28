@@ -1,16 +1,8 @@
 // dental-xray-worker — عاملُ Cloudflare لصور الأشعة (R2 bucket: XRAY_BUCKET)
 //
-// م10-هـ (2026-10-22) — دعمُ حسابات العيادات (عزل العيادات على الخادم)
-//  • بعد التحقّق من الرمز (كما في م363 حرفياً) نسأل Supabase نفسَه
-//    `rpc/my_membership` بالرمز ذاته: المالك ⇒ النطاقُ معرّفُه هو (السلوكُ القديم
-//    حرفياً)؛ حسابُ عيادةٍ فعّال ⇒ النطاقُ معرّفُ المالك (tenant_id)؛ موقوف ⇒ 403.
-//  • النطاقُ (tenantId) يحلّ محلَّ userId في كلِّ حارس بادئة وفي اشتقاق المفتاح،
-//    فصورُ حساب العيادة تُخزَّن تحت مجلّد المالك، والمالكُ يرى صورَه كلَّها.
-//  • ترويسةُ X-Tenant-Id من العميل **لا يُوثَق بها**: إن أُرسلت وخالفت النطاقَ
-//    المتحقَّق منه ⇒ 403. الهويةُ من الخادم وحده.
-//  • فشلُ سؤال العضوية ⇒ منعٌ 503 (لا سماحَ ضمنياً) — نفسُ مبدأ م363.
-//  • النسخةُ السابقة محفوظةٌ في عمليات النشر (Deployments) ويمكن الرجوعُ إليها.
-//
+// Only identity may be cached. Storage authorization and tenant come from
+// the current Supabase session on every request, even on a cache hit.
+// A subscription expiry stops uploads and deletions but preserves reads.
 // ============================================================================
 //  م363 — W-01/W-02 (بلا تغيير): تحقّقٌ حقيقيٌّ عبر /auth/v1/user، وبوابةُ حصةٍ
 //  مانعةٌ عند الفشل، وحارسُ الملكية بالبادئة، ومفتاحٌ خادميٌّ حتميّ (م378).
@@ -31,7 +23,7 @@ const SUPABASE_TIMEOUT_MS = 6_000;
 /** أقصى عددِ مدخلاتٍ في الذاكرة (حمايةٌ من التضخّم في عاملٍ طويل العمر). */
 const AUTH_CACHE_MAX = 500;
 
-const authCache = new Map(); // بصمةُ الرمز → { userId, tenantId, until, staleUntil }
+const authCache = new Map(); // بصمةُ الرمز → { userId, until, staleUntil }
 
 const json = (body, status, cors, extraHeaders = {}) =>
   new Response(JSON.stringify(body), {
@@ -76,16 +68,10 @@ function localExpSeconds(token) {
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/**
- * م10-هـ — نطاقُ التخزين للمستخدم المتحقَّق منه. يعيد:
- *   { ok: true, tenantId }
- *   { ok: false, status: 403, reason: "membership_revoked", fatal: true }
- *   { ok: false, status: 503, reason, transient: true }   تعذّرُ السؤال ⇒ **منع** (أو سماحٌ بائتٌ للـGET فقط)
- */
-async function resolveTenant(env, token, userId) {
+async function resolveAccess(env, token, userId, readOnly) {
   let res;
   try {
-    res = await fetchWithTimeout(`${env.SUPABASE_URL}/rest/v1/rpc/my_membership`, {
+    res = await fetchWithTimeout(`${env.SUPABASE_URL}/rest/v1/rpc/xray_access_v1`, {
       method: "POST",
       headers: {
         apikey: env.SUPABASE_ANON_KEY,
@@ -112,31 +98,15 @@ async function resolveTenant(env, token, userId) {
   if (!m || typeof m !== "object") {
     return { ok: false, status: 503, reason: "membership_bad_shape", transient: true };
   }
-  if (m.error === "membership_revoked") {
-    return { ok: false, status: 403, reason: "membership_revoked", fatal: true };
+  if (m.read !== true || m.actor !== userId || !UUID_RE.test(m.tenant_id ?? "")) {
+    return { ok: false, status: 403, reason: "image_access_denied" };
   }
-  if (m.error) {
-    return { ok: false, status: 401, reason: String(m.error).slice(0, 40), fatal: true };
+  if (!readOnly && m.write !== true) {
+    return { ok: false, status: 403, reason: "read_only" };
   }
-  if (m.is_owner === true) {
-    // المالك: النطاقُ هو معرّفُه نفسُه (السلوكُ القديم حرفياً).
-    return { ok: true, tenantId: userId };
-  }
-  if (m.active !== true) {
-    return { ok: false, status: 403, reason: "membership_revoked", fatal: true };
-  }
-  const t = typeof m.tenant_id === "string" ? m.tenant_id : "";
-  if (!UUID_RE.test(t)) {
-    return { ok: false, status: 503, reason: "membership_bad_tenant", transient: true };
-  }
-  return { ok: true, tenantId: t };
+  return { ok: true, tenantId: m.tenant_id };
 }
 
-/**
- * التحقّقُ الموحَّد. يعيد:
- *   { ok: true,  userId, tenantId, authCache: "hit" | "fresh" | "stale" }
- *   { ok: false, status: 401|403|503, reason }
- */
 async function verifyToken(env, token, { allowStaleReadOnly = false } = {}) {
   if (!token || token.split(".").length !== 3) {
     return { ok: false, status: 401, reason: "malformed_token" };
@@ -151,10 +121,10 @@ async function verifyToken(env, token, { allowStaleReadOnly = false } = {}) {
     return { ok: false, status: 401, reason: "expired_token" };
   }
 
-  const fp = await tokenFingerprint(token);
+  const fp = env.SUPABASE_URL + ":" + await tokenFingerprint(token);
   const hit = authCache.get(fp);
   if (hit && hit.until > now) {
-    return { ok: true, userId: hit.userId, tenantId: hit.tenantId, authCache: "hit" };
+    return { ok: true, userId: hit.userId, authCache: "hit" };
   }
   const staleHit = (hit && hit.staleUntil > now) ? hit : null;
   if (hit && !staleHit) authCache.delete(fp);
@@ -170,7 +140,7 @@ async function verifyToken(env, token, { allowStaleReadOnly = false } = {}) {
     });
   } catch {
     if (allowStaleReadOnly && staleHit) {
-      return { ok: true, userId: staleHit.userId, tenantId: staleHit.tenantId, authCache: "stale" };
+      return { ok: true, userId: staleHit.userId, authCache: "stale" };
     }
     return { ok: false, status: 503, reason: "auth_unavailable" };
   }
@@ -181,7 +151,7 @@ async function verifyToken(env, token, { allowStaleReadOnly = false } = {}) {
   }
   if (!res.ok) {
     if (allowStaleReadOnly && staleHit) {
-      return { ok: true, userId: staleHit.userId, tenantId: staleHit.tenantId, authCache: "stale" };
+      return { ok: true, userId: staleHit.userId, authCache: "stale" };
     }
     return { ok: false, status: 503, reason: "auth_unavailable" };
   }
@@ -192,26 +162,13 @@ async function verifyToken(env, token, { allowStaleReadOnly = false } = {}) {
     userId = user && (user.id || (user.user && user.user.id));
   } catch {
     if (allowStaleReadOnly && staleHit) {
-      return { ok: true, userId: staleHit.userId, tenantId: staleHit.tenantId, authCache: "stale" };
+      return { ok: true, userId: staleHit.userId, authCache: "stale" };
     }
     return { ok: false, status: 503, reason: "auth_bad_response" };
   }
   if (!userId || typeof userId !== "string") {
     authCache.delete(fp);
     return { ok: false, status: 401, reason: "no_subject" };
-  }
-
-  const t = await resolveTenant(env, token, userId);
-  if (!t.ok) {
-    if (t.fatal) {
-      // عضويةٌ مسحوبةٌ أو موقوفةٌ أو رمزٌ غير صالح ⇒ إبطالٌ فوريٌّ للمخبأ بلا سماح بائت.
-      authCache.delete(fp);
-      return t;
-    }
-    if (allowStaleReadOnly && staleHit && staleHit.userId === userId) {
-      return { ok: true, userId: staleHit.userId, tenantId: staleHit.tenantId, authCache: "stale" };
-    }
-    return t;
   }
 
   const expMs = exp !== null ? exp * 1000 : now + AUTH_CACHE_TTL_MS + AUTH_STALE_GRACE_MS;
@@ -221,8 +178,8 @@ async function verifyToken(env, token, { allowStaleReadOnly = false } = {}) {
     const firstKey = authCache.keys().next().value;
     if (firstKey !== undefined) authCache.delete(firstKey);
   }
-  authCache.set(fp, { userId, tenantId: t.tenantId, until: ttlEnd, staleUntil: staleEnd });
-  return { ok: true, userId, tenantId: t.tenantId, authCache: "fresh" };
+  authCache.set(fp, { userId, until: ttlEnd, staleUntil: staleEnd });
+  return { ok: true, userId, authCache: "fresh" };
 }
 
 /** بوابةُ الحصة — **مانعةٌ عند الفشل** (م363/W-02). */
@@ -340,7 +297,9 @@ var index_default = {
       return json({ error: err, reason: v.reason }, v.status, cors);
     }
     const userId = v.userId;     // هويةُ الرافع — من نتيجة التحقّق وحدَها
-    const tenantId = v.tenantId; // نطاقُ التخزين — من الخادم وحده
+    const access = await resolveAccess(env, token, userId, isReadOnly);
+    if (!access.ok) return json({ error: access.reason }, access.status, cors);
+    const tenantId = access.tenantId;
     const staleHeaders = v.authCache === "stale" ? { "X-Auth-Cache": "stale" } : {};
 
     // ترويسةُ العميل تلميحٌ لا مصدرُ حقيقة: المخالفةُ ⇒ منع.

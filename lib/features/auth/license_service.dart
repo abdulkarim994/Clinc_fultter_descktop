@@ -8,8 +8,7 @@
 ///       ساعة الجهاز خلفه بوضوح فتلك محاولةُ تمديدٍ بتزوير التاريخ ⇒ حجب.
 ///
 ///  الإجبار علمٌ خادمي (gate.enforce): بينما هو false يُسمح دائماً (الوضع
-///  الحالي) فلا يتغيّر شيءٌ على المستخدمين. حين يُفعَّل: يُحجب المنتهي/
-///  المحظور/المجمَّد/بلا اشتراك، ويُعاد للتفعيل.
+///  المحلي). الانتهاء يمنع الكتابة ويُبقي القراءة، والحظر والتجميد يمنعان الدخول.
 library;
 
 import 'dart:convert';
@@ -50,6 +49,17 @@ class LicenseService {
       _now = now ?? DateTime.now;
 
   final LocalDb _db;
+  int _request = 0;
+
+  // Logout preserves the outbox. Only a successful explicit sign-in, never
+  // restore or a background verification, may clear the revocation marker.
+  void afterInteractiveLogin() {
+    _request++;
+    if (_cache['_session_revoked'] == true) {
+      _db.execute('DELETE FROM metadata WHERE key IN (?,?,?)',
+          [_kCache, _kCacheAt, _kEpoch]);
+    }
+  }
   final LicenseTransport? _cloud;
   final DateTime Function() _now;
 
@@ -98,7 +108,7 @@ class LicenseService {
     return {
       'device_id': _db.deviceId,
       'hw_id': ?hw,
-      'platform': 'android',
+      'platform': Platform.operatingSystem,
       'app_version': _appVersion,
       // المرحلة ج — إثراء الجهاز لإدارته من اللوحة. os_version من dart:io بلا
       // اعتمادية (يغطي «إصدار أندرويد»). model/brand يملؤهما تعزيزٌ لاحق
@@ -119,7 +129,10 @@ class LicenseService {
   set appVersion(String v) => _appVersion = v;
 
   /// خبّئ حمولة خادمٍ ناجحة + اختم وقتها ووقت الخادم (لكشف التلاعب).
-  void _store(Map<String, Object?> payload) {
+  void _store(Map<String, Object?> payload) => _db.transaction(() {
+    final actor = _db.getOwnerUid();
+    payload = {...payload, '_actor': ?actor,
+      '_received_at_ms': _now().millisecondsSinceEpoch};
     _writeMeta(_kCache, jsonencodeSafe(payload));
     _writeMeta(_kCacheAt, '${_now().millisecondsSinceEpoch}');
     // م194 — حقبة الجلسة: نخزّنها عند كل حمولةٍ حيّة. الكشف نفسه في
@@ -132,7 +145,7 @@ class LicenseService {
       final ms = st.millisecondsSinceEpoch;
       if (ms > prev) _writeMeta(_kLastServer, '$ms');
     }
-  }
+  });
 
   /// م194 — حقبة الجلسة من حمولة (null إن غابت — خادمٌ أقدم).
   static int? _epochOf(Map<String, Object?> p) {
@@ -156,6 +169,7 @@ class LicenseService {
 
   /// الحسم من حمولةٍ (حيّة أو مخبَّأة).
   LicenseGateResult _classify(Map<String, Object?> p, {required bool cached}) {
+    if (p['_session_revoked'] == true) return LicenseGateResult.sessionRevoked;
     final enforce = p['enforce'] == true;
     if (!enforce) return LicenseGateResult.allowed; // الإجبار مطفأ
 
@@ -165,7 +179,10 @@ class LicenseService {
 
     // انتهاء فعلي بالتاريخ (حتى لو بقيت الحالة active في التخبئة).
     final exp = DateTime.tryParse('${p['expires_at'] ?? ''}');
-    final expired = exp != null && exp.isBefore(_effectiveNow());
+    if (p['device_block'] == true) return LicenseGateResult.deviceLimit;
+    final server = DateTime.tryParse('${p['server_time'] ?? ''}');
+    final expired = exp != null && (!exp.isAfter(_effectiveNow()) ||
+        (server != null && !exp.isAfter(server)));
     if (status == 'expired' || expired) {
       return LicenseGateResult.needsActivation;
     }
@@ -173,7 +190,6 @@ class LicenseService {
       // المرحلة ج — حد الأجهزة: الخادم يقرّره خلف مفتاحه (device_block يكون
       // true فقط حين enforce_devices مفعّل وعدد الأجهزة تجاوز الحد). فالعميل
       // يطيعه دون قرارٍ محلي — لا حجب جديد حتى يقرّره المالك.
-      if (p['device_block'] == true) return LicenseGateResult.deviceLimit;
       return LicenseGateResult.allowed;
     }
     return LicenseGateResult.needsActivation; // none/غير معروف
@@ -208,6 +224,17 @@ class LicenseService {
       return _snap(LicenseGateResult.allowed, const {'enforce': false},
           cached: true);
     }
+    if (cache['_actor'] != null && cache['_actor'] != _db.getOwnerUid()) {
+      return _snap(LicenseGateResult.offlineExpired, const {}, cached: true);
+    }
+    final decision = _classify(cache, cached: true);
+    // Expired subscriptions have no write grace to enforce. Device and
+    // membership checks still run separately, including offline.
+    if (decision != LicenseGateResult.allowed &&
+        (decision != LicenseGateResult.needsActivation ||
+         const {'expired','active','trial'}.contains(cache['status']))) {
+      return _snap(decision, cache, cached: true);
+    }
     final atMs = int.tryParse(_readMeta(_kCacheAt) ?? '') ?? 0;
     final ageDays =
         (_effectiveNow().millisecondsSinceEpoch - atMs) / (24 * 3600 * 1000);
@@ -232,16 +259,22 @@ class LicenseService {
     }
 
     // ٢) المحاولة الحيّة.
+    if (_cache['_session_revoked'] == true) return evaluateCached();
     final cloud = _cloud;
     if (cloud != null) {
       try {
+        final actor = _db.getOwnerUid();
+        final ticket = ++_request;
         final p = await cloud.verifyLicense(_device());
+        if (actor != _db.getOwnerUid() || ticket != _request) {
+          return evaluateCached();
+        }
         if (p.isNotEmpty) {
           // م194 — إبطالُ الإدارة للجلسات يُحسم **قبل** أي شيء آخر: حقبةٌ
           // أعلى مما نعرف ⇒ خروجٌ فوري. يعمل ولو كان الجهاز أوفلاين منذ
           // الإبطال — اللحظة التي يتصل فيها هي لحظة اكتشافه.
           final revoked = _epochRevoked(p);
-          _store(p);
+          _store({...p, if (revoked) '_session_revoked':true});
           if (revoked) {
             return _snap(LicenseGateResult.sessionRevoked, p, cached: false);
           }
@@ -263,7 +296,15 @@ class LicenseService {
       throw const LicenseException('التفعيل يتطلّب اتصالاً بالخادم.');
     }
     try {
+      final actor = _db.getOwnerUid();
+      if (_cache['_session_revoked'] == true) {
+        throw const LicenseException('أعد تسجيل الدخول لتجديد الاشتراك.');
+      }
       final p = await cloud.activateCode(code.trim(), _device());
+      if (actor != _db.getOwnerUid() || _cache['_session_revoked'] == true) {
+        throw const LicenseException('تغيّرت الجلسة أثناء التفعيل.');
+      }
+      _request++;
       if (p.isEmpty) throw const LicenseException('ردٌّ فارغ من الخادم.');
       _store(p);
       // م195 — التفعيل نجح. إن حمل الردُّ تحذير مساحةٍ (الخطة الجديدة أصغر
@@ -336,6 +377,9 @@ class LicenseService {
   /// م192/ب — اختيار العيادات النشطة على الخادم ثم تحديث التخبئة بإعادة
   /// تحقق فوري (فتظهر القراءة-فقط في كل الواجهات بلا إعادة تشغيل).
   Future<LicenseSnapshot> setActiveClinics(List<String> clinics) async {
+    if (evaluateCached().readOnlyEntry) {
+      throw const LicenseException('اختيار العيادات متاح بعد تجديد الاشتراك.');
+    }
     final cloud = _cloud;
     if (cloud == null) {
       throw const LicenseException('اختيار العيادات النشطة يتطلب اتصالاً.');

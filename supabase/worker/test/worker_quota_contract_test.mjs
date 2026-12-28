@@ -18,7 +18,7 @@ for (const [guard,status] of [
   const writes=[];
   globalThis.fetch=async url=>{
     if(String(url).endsWith('/auth/v1/user'))return Response.json({id:uid});
-    if(String(url).endsWith('/rpc/my_membership'))return Response.json({tenant_id:uid,is_owner:true,active:true});
+    if(String(url).endsWith('/rpc/xray_access_v1'))return Response.json({tenant_id:uid,actor:uid,read:true,write:true});
     if(String(url).endsWith('/rpc/storage_can_upload'))return Response.json(guard);
     throw Error('unexpected request');
   };

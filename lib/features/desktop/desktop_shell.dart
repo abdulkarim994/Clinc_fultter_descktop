@@ -261,6 +261,8 @@ class DesktopShell extends ConsumerWidget {
                       onSelectTab: selectDesktopTab,
                       onBarcodeScan: prepareBarcodeScan,
                       onNewVisit:
+                          !ref.watch(subscriptionReadOnlyProvider) &&
+                          ref.watch(membershipProvider).membership?.isClinicScoped != true &&
                           (staffU == null || staffCan(staffU, 'records.add'))
                           ? () => _newVisit(context, ref)
                           : null,

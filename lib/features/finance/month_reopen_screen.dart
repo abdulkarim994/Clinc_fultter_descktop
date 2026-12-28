@@ -9,9 +9,21 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
-import '../staff/staff_session.dart' show currentStaffProvider, staffIsAdmin;
+import '../staff/staff_session.dart' show currentStaffProvider, staffIsAdmin, staffCan;
 import 'clinic_close_zones.dart';
 import '../../data/cloud/money_close_transport.dart';
+
+// Use the same permission at entry, after confirmation, and at dispatch.
+final canReopenMonthProvider = Provider<bool>((ref) {
+  final state = ref.watch(membershipProvider);
+  if (state.locked || state.membership?.isClinicScoped == true ||
+      ref.watch(subscriptionReadOnlyProvider)) {
+    return false;
+  }
+  final staff = ref.watch(currentStaffProvider);
+  if (staff == null) return state.membership?.isOwner ?? true;
+  return staffCan(staff, 'reopen_month') && staffCan(staff, 'finance.view');
+});
 
 class MonthReopenScreen extends ConsumerStatefulWidget {
   const MonthReopenScreen({super.key, this.initialYear});
@@ -72,6 +84,7 @@ class _MonthReopenScreenState extends ConsumerState<MonthReopenScreen> {
   }
 
   Future<void> _act(Future<void> Function(MoneyCloseTransport t) run) async {
+    if (!mounted || !ref.read(canReopenMonthProvider)) return;
     final t = ref.read(moneyCloseTransportProvider);
     if (t == null) return;
     try {
@@ -111,11 +124,12 @@ class _MonthReopenScreenState extends ConsumerState<MonthReopenScreen> {
   @override
   Widget build(BuildContext context) {
     final open = _openReopens;
+    final readOnly = !ref.watch(canReopenMonthProvider);
     return Scaffold(
       appBar: AppBar(
         title: const Text('إعادة فتح الشهر'),
         actions: [
-          if (ref.watch(clinicAccountsVisibleProvider) &&
+          if (!readOnly && ref.watch(clinicAccountsVisibleProvider) &&
               (ref.watch(currentStaffProvider) == null || staffIsAdmin(ref.watch(currentStaffProvider))))
             IconButton(
               tooltip: 'توقيت إغلاق العيادات',
@@ -168,11 +182,11 @@ class _MonthReopenScreenState extends ConsumerState<MonthReopenScreen> {
                           : 'مقفل · نسخة ${m.revision}'),
                       trailing: open.containsKey(m.month)
                           ? FilledButton(
-                              onPressed: () => _act((t) => t.finishReopen(open[m.month]!)),
+                              onPressed: readOnly ? null : () => _act((t) => t.finishReopen(open[m.month]!)),
                               child: const Text('إنهاء وإعادة الإقفال'),
                             )
                           : OutlinedButton(
-                              onPressed: m.pendingReclose ? null : () => _reopen(m.month),
+                              onPressed: readOnly || m.pendingReclose ? null : () => _reopen(m.month),
                               child: const Text('إعادة فتح'),
                             ),
                     ),

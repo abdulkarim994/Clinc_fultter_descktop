@@ -46,6 +46,8 @@ class _ClinicAccountsSectionState extends ConsumerState<ClinicAccountsSection> {
   ClinicAccountsApi? get _api => ref.read(clinicAccountsApiProvider);
 
   Future<void> _load() async {
+    if (!mounted || !ref.read(clinicAccountsVisibleProvider)) return;
+    final epoch = ref.read(accountEpochProvider);
     final api = _api;
     if (api == null) {
       setState(() {
@@ -60,7 +62,10 @@ class _ClinicAccountsSectionState extends ConsumerState<ClinicAccountsSection> {
     });
     try {
       final list = await api.list();
-      if (!mounted) return;
+      if (!mounted || ref.read(accountEpochProvider) != epoch ||
+          !ref.read(clinicAccountsVisibleProvider)) {
+        return;
+      }
       setState(() {
         _items = list;
         _loading = false;
@@ -91,7 +96,10 @@ class _ClinicAccountsSectionState extends ConsumerState<ClinicAccountsSection> {
     String okMsg,
   ) async {
     final api = _api;
-    if (api == null || _acting) return;
+    if (api == null || _acting || ref.read(subscriptionReadOnlyProvider) ||
+        !ref.read(clinicAccountsVisibleProvider)) {
+      return;
+    }
     setState(() => _acting = true);
     try {
       await action(api);
@@ -190,6 +198,7 @@ class _ClinicAccountsSectionState extends ConsumerState<ClinicAccountsSection> {
 
   @override
   Widget build(BuildContext context) {
+    if (!ref.watch(clinicAccountsVisibleProvider)) return const SizedBox.shrink();
     final items = _items;
     return Column(
       key: const Key('clinic-accounts-section'),
@@ -200,7 +209,7 @@ class _ClinicAccountsSectionState extends ConsumerState<ClinicAccountsSection> {
             Expanded(
               child: FilledButton.icon(
                 key: const Key('ca-add'),
-                onPressed: (_loading || _acting) ? null : _create,
+                onPressed: (_loading || _acting || ref.watch(subscriptionReadOnlyProvider)) ? null : _create,
                 icon: const Icon(Icons.person_add_alt_1_rounded, size: 18),
                 label: const Text('إضافة حساب عيادة'),
               ),
@@ -278,7 +287,7 @@ class _ClinicAccountsSectionState extends ConsumerState<ClinicAccountsSection> {
         ),
         trailing: PopupMenuButton<String>(
           key: Key('ca-menu-${a.userId}'),
-          enabled: !_acting,
+          enabled: !_acting && !ref.watch(subscriptionReadOnlyProvider),
           onSelected: (v) {
             switch (v) {
               case 'clinics':
