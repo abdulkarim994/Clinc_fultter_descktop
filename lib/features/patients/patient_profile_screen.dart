@@ -3765,7 +3765,15 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
         // م172 — صارت **سياقيةً بحسب التبويب** (قرار المالك): الزيارات «+»،
         // الديون «تسجيل دفعة» ذهبيةً إن وُجد دينٌ مفتوح، المواعيد «حجز
         // موعد»، الأشعة زرا «تصوير/رفع» متراصان، وخطة العلاج بلا زر.
-        floatingActionButton: ref.watch(initialDataPendingProvider) || opening ? null : _contextFab(activeDebts),
+        // Keep the Scaffold slot stable while checking access and switching
+        // sections. A newly inserted FAB starts at scale zero, which can send
+        // the first tap through to a visit row or leave an old action active.
+        floatingActionButton: KeyedSubtree(
+          key: const ValueKey('profile-section-action'),
+          child: ref.watch(initialDataPendingProvider) || opening
+              ? const SizedBox.shrink()
+              : _contextFab(activeDebts) ?? const SizedBox.shrink(),
+        ),
         floatingActionButtonLocation: FloatingActionButtonLocation.endFloat,
       ),
     );
@@ -6085,7 +6093,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                   TextField(
                     key: const Key('edit-amount-input'),
                     controller: amountCtl,
-                    keyboardType: TextInputType.number,
+                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
                     decoration: InputDecoration(
                       isDense: true,
                       labelText: isP ? 'الإجمالي' : 'القيمة',
@@ -6097,7 +6105,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                     TextField(
                       key: const Key('edit-lab-input'),
                       controller: labCtl,
-                      keyboardType: TextInputType.number,
+                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
                       decoration: const InputDecoration(
                         isDense: true,
                         labelText: 'قيمة المعمل',

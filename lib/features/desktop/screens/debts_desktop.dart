@@ -521,7 +521,9 @@ class _DesktopDebtsScreenState extends ConsumerState<DesktopDebtsScreen> {
     final nameCtl = TextEditingController(text: '${d['name'] ?? ''}');
     final phoneCtl = TextEditingController(text: '${d['phone'] ?? ''}');
     final notesCtl = TextEditingController(text: '${d['notes'] ?? ''}');
-    final originalTotal = jsNumOr0(jsOr(d['totalAmount'], d['total']));
+    final originalTotal = jsNumOr0(
+      d['total'] ?? d['totalAmount'] ?? d['total_amount'],
+    );
     final totalCtl = TextEditingController(
       text: formatEditableAmount(originalTotal),
     );
@@ -553,7 +555,7 @@ class _DesktopDebtsScreenState extends ConsumerState<DesktopDebtsScreen> {
                   TextField(
                     key: const Key('desk-edit-debt-total'),
                     controller: totalCtl,
-                    keyboardType: TextInputType.number,
+                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
                     decoration: InputDecoration(
                       labelText: 'المبلغ الإجمالي ($cur)',
                     ),
@@ -603,17 +605,22 @@ class _DesktopDebtsScreenState extends ConsumerState<DesktopDebtsScreen> {
         },
       ),
     );
-    if (ok != true) return;
+    if (ok != true || !mounted) return;
     try {
-      editDebt(
+      final saved = editDebt(
         ref.read(reposProvider),
         ref.read(appConfigProvider),
         '${d['id']}',
         name: nameCtl.text,
         phone: phoneCtl.text,
         notes: notesCtl.text,
+        expectedTotal: originalTotal,
         total: jsNumOr0(totalCtl.text) > 0 ? jsNumOr0(totalCtl.text) : null,
       );
+      if (!saved) {
+        _snack('تعذّر حفظ الدين. راجع السجل والصلاحيات.');
+        return;
+      }
     } on ArgumentError catch (e) {
       _snack('${e.message ?? 'قيمة غير صالحة'}');
       return;
@@ -638,13 +645,17 @@ class _DesktopDebtsScreenState extends ConsumerState<DesktopDebtsScreen> {
           'المتبقي: ${jsNumOr0(d['remaining'])}\n'
           'سيتم تعديل الإجمالي ليعكس المدفوع فعلياً.',
     );
-    if (!ok) return;
+    if (!ok || !mounted) return;
     final newTotal = forgiveDebt(
       ref.read(reposProvider),
       ref.read(appConfigProvider),
       '${d['id']}',
+      expectedRemaining: jsNumOr0(d['remaining']),
     );
-    if (newTotal == null) return;
+    if (newTotal == null) {
+      _snack('لم تتغيّر قيمة الدين. راجع الرصيد والأقساط قبل المسامحة.');
+      return;
+    }
     _bump();
     _snack('تم مسامحة المريض — الإجمالي الآن: ${formatNumber(newTotal)} $cur');
   }

@@ -23,6 +23,7 @@ dart analyze lib/app/providers.dart lib/features/print/treatment_tables.dart lib
   lib/features/finance/money_server_close.dart \
   lib/features/finance/treasury_overview.dart \
   lib/features/finance/treasury_section.dart \
+  lib/features/desktop/screens/debts_desktop.dart lib/features/finance/debts_section.dart \
   lib/features/desktop/screens/treasury_desktop.dart \
   lib/features/finance/treasury_logic.dart \
   lib/features/archive/month_stats.dart \
@@ -36,5 +37,7 @@ if [[ "$part" == all || "$part" == integration ]]; then
   flutter test --no-pub --no-track-widget-creation --reporter=expanded --concurrency=3 test/finance test/clinic_read_paths_test.dart \
     test/m10_records_section_test.dart test/m29_installment_reorder_test.dart \
     test/m66_debt_payment_no_loss_test.dart test/m85_money_test.dart \
-    test/m178_profits_logic_test.dart test/m99_statement_test.dart
+    test/m178_profits_logic_test.dart test/m99_statement_test.dart \
+    test/m181_identity_isolation_test.dart test/m58_quick_visit_test.dart \
+    test/m236_quick_visit_pay_fallback_test.dart test/m237_quick_visit_tri_hidden_test.dart
 fi

@@ -171,7 +171,7 @@ Future<InstallmentOutcome?> showInstallmentDialog(
                   key: const Key('inst-amount'),
                   controller: amountCtl,
                   autofocus: true,
-                  keyboardType: TextInputType.number,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
                   decoration: const InputDecoration(labelText: 'قيمة الدفعة'),
                   onChanged: (_) => setDialogState(() {}),
                 ),

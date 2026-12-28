@@ -331,6 +331,35 @@ void main() {
     expect(repos.records.getByDebtId(id), hasLength(1));
   });
 
+  test('editing or forgiving a debt rechecks the displayed balance and installments', () {
+    final fixture = Phase3PatientFixture();
+    addTearDown(fixture.dispose);
+    final repos = fixture.repos;
+    const id = 'debt-guard';
+    repos.debts.upsertLocal({
+      'id': id, 'clinic': 'A', 'date': '2025-01-04', 'type': 'regular',
+      'total': 20, 'remaining': 10, 'paidAmount': 10,
+      'status': 'partial', 'installments': <Row>[],
+    });
+    bool edit(num expected) => actions.editDebt(repos, const {}, id,
+        name: '', phone: '', notes: '', total: 15, expectedTotal: expected);
+    num? forgive(num remaining) => actions.forgiveDebt(
+        repos, const {}, id, expectedRemaining: remaining);
+    expect(() => edit(20), throwsArgumentError);
+    expect(forgive(10), isNull);
+    final stored = repos.debts.getById(id)!;
+    expect(stored['total'], 20);
+    repos.debts.upsertLocal({
+      ...stored, 'installments': [{'id': 'i', 'amount': 10}],
+    });
+    expect(() => edit(21), throwsArgumentError);
+    expect(edit(20), isTrue);
+    expect(forgive(10), isNull);
+    expect(repos.debts.getById(id)!['remaining'], 5);
+    expect(forgive(5), 10);
+    expect(repos.debts.getById(id)!['status'], 'paid');
+  });
+
   test('one confirmation posts once, fresh equal payment and void stay atomic', () {
     final fixture = Phase3PatientFixture();
     addTearDown(fixture.dispose);

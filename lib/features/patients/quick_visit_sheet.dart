@@ -766,7 +766,7 @@ class _QuickVisitSheetState extends ConsumerState<_QuickVisitSheet> {
                   child: TextField(
                     key: const Key('qv-unitprice'),
                     controller: prosUnitPriceCtl,
-                    keyboardType: TextInputType.number,
+                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
                     style: const TextStyle(fontSize: 12.5),
                     decoration: const InputDecoration(
                         labelText: 'السعر', isDense: true),
@@ -778,7 +778,7 @@ class _QuickVisitSheetState extends ConsumerState<_QuickVisitSheet> {
                   child: TextField(
                     key: const Key('qv-labvalue'),
                     controller: labValueCtl,
-                    keyboardType: TextInputType.number,
+                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
                     style: const TextStyle(
                         fontSize: 12.5, fontWeight: FontWeight.w700),
                     decoration: const InputDecoration(
@@ -803,7 +803,7 @@ class _QuickVisitSheetState extends ConsumerState<_QuickVisitSheet> {
                     : TextField(
                         key: const Key('qv-amount'),
                         controller: amountCtl,
-                        keyboardType: TextInputType.number,
+                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
                         style: const TextStyle(
                             fontSize: 13, fontWeight: FontWeight.w700),
                         decoration: InputDecoration(
@@ -886,7 +886,7 @@ class _QuickVisitSheetState extends ConsumerState<_QuickVisitSheet> {
               TextField(
                 key: const Key('qv-firstpay'),
                 controller: firstPayCtl,
-                keyboardType: TextInputType.number,
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
                 style: const TextStyle(fontSize: 12.5),
                 decoration: const InputDecoration(
                   labelText: 'الدفعة الأولى',

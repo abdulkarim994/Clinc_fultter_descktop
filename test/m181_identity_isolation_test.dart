@@ -261,10 +261,26 @@ void main() {
         'paidAmount': 100, 'remaining': 700,
         'installments': const [], '_t': 'd',
       });
+      // An aggregate without its first installment must not lose the 100
+      // already collected when the next payment is posted.
+      final incomplete = repos.debts.getById('d9')!;
+      expect(() => payDebtInstallment(
+        repos, cfg(), incomplete,
+        amount: 200, date: '2026-08-14', payment: 'كاش',
+      ), throwsArgumentError);
+      expect(repos.records.getByDebtId('d9'), isEmpty);
+      expect(repos.debts.getById('d9')!['remaining'], 700);
+      repos.debts.upsertLocal({
+        ...incomplete,
+        'installments': [
+          {'id': 'i9', 'date': '2026-08-10', 'amount': 100, 'payment': 'كاش'},
+        ],
+      });
       final res = payDebtInstallment(
         repos, cfg(), repos.debts.getById('d9')!,
         amount: 200, date: '2026-08-14', payment: 'كاش',
       );
+      expect(repos.debts.getById('d9')!['remaining'], 500);
       final pay = repos.records.getById(res.payRecordId)!;
       expect('${pay['phone']}', '0955555555',
           reason: 'م181: سجل الدفعة يرث هاتف دينه');

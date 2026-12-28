@@ -2360,7 +2360,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                           : TextField(
                               key: const Key('rec-amount'),
                               controller: amountCtl,
-                              keyboardType: TextInputType.number,
+                              keyboardType: const TextInputType.numberWithOptions(decimal: true),
                               textAlign: TextAlign.center, // م436
                               // م435 — الحاسبة داخل الحقل: أيقونةٌ داخليةٌ
                               // صغيرةٌ أقصى اليسار (prefix في LTRِ الحقل
@@ -2427,7 +2427,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                   child: TextField(
                     key: const Key('rec-firstpay'),
                     controller: firstPayCtl,
-                    keyboardType: TextInputType.number,
+                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
                     decoration: vdec('الدفعة الأولى', hint: '0'),
                   ),
                 ),
@@ -2513,7 +2513,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                             child: TextField(
                               key: const Key('rec-prosunitprice'),
                               controller: prosUnitPriceCtl,
-                              keyboardType: TextInputType.number,
+                              keyboardType: const TextInputType.numberWithOptions(decimal: true),
                               decoration: vdec('سعر الوحدة', hint: '0'),
                               onChanged: (_) => _onUnitsChange(),
                             ),
@@ -2523,7 +2523,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                             child: TextField(
                               key: const Key('rec-lab'),
                               controller: labValueCtl,
-                              keyboardType: TextInputType.number,
+                              keyboardType: const TextInputType.numberWithOptions(decimal: true),
                               decoration: vdec('قيمة المعمل', hint: '0'),
                               onChanged: (_) => setState(() {}),
                             ),
@@ -3149,7 +3149,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
             textInputAction: TextInputAction.next,
             controller: amountCtl,
             style: const TextStyle(height: 1.2, fontSize: 14),
-            keyboardType: TextInputType.number,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
             decoration: flatField('0').copyWith(
               prefixIcon: const SizedBox.shrink(),
               prefixIconConstraints: const BoxConstraints.tightFor(width: 40),
@@ -3505,7 +3505,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                     key: const Key('rec-firstpay'),
                     controller: firstPayCtl,
                     style: const TextStyle(height: 1.2, fontSize: 14),
-                    keyboardType: TextInputType.number,
+                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
                     decoration: flatField('0'),
                     onChanged: (_) => setState(() {}),
                   ),
@@ -3634,7 +3634,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                   key: const Key('rec-prosunitprice'),
                   controller: prosUnitPriceCtl,
                   style: const TextStyle(height: 1.2, fontSize: 14),
-                  keyboardType: TextInputType.number,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
                   decoration: ddec('سعر الوحدة'),
                   onChanged: (_) => _onUnitsChange(),
                 ),
@@ -3647,7 +3647,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                   key: const Key('rec-lab'),
                   controller: labValueCtl,
                   style: const TextStyle(height: 1.2, fontSize: 14),
-                  keyboardType: TextInputType.number,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
                   decoration: ddec('قيمة المعمل'),
                   onChanged: (_) => setState(() {}),
                 ),

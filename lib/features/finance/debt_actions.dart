@@ -386,14 +386,19 @@ bool editDebt(
   required String phone,
   required String notes,
   num? total,
+  num? expectedTotal,
 }) {
   if (!staffAllowed('debts.manage')) return false; // م191/ب-١
   final existing = repos.debts.getById(debtId);
   if (existing == null) return false;
   final base = Map<String, Object?>.from(existing);
   var debt = Map<String, Object?>.from(existing);
-  final originalTotal = jsNumOr0(jsOr(debt['totalAmount'], debt['total']));
-  final originalTotalC = toCents(originalTotal);
+  final originalTotalC = toCents(
+    debt['total'] ?? debt['totalAmount'] ?? debt['total_amount'],
+  );
+  if (expectedTotal != null && toCents(expectedTotal) != originalTotalC) {
+    throw ArgumentError('تغيّر إجمالي الدين. راجع المبلغ قبل الحفظ.');
+  }
 
   if (name.trim().isNotEmpty) debt['name'] = name.trim();
   debt['phone'] = phone.trim();
@@ -409,12 +414,16 @@ bool editDebt(
     final newTotalC = toCents(qTotal);
     totalChanged = newTotalC != originalTotalC;
     if (totalChanged) {
-      final paidC = toCents(debt['paidAmount']);
+      if (!completeInstallments(debt)) {
+        throw ArgumentError('تغيّرت الأقساط. أعد تحميل الدين قبل تعديل الإجمالي.');
+      }
+      final paidC = toCents(recomputeDebts(debt)['paidAmount']);
       if (newTotalC < paidC) {
         throw ArgumentError(
           'لا يمكن أن يقل الإجمالي عن المدفوع (${fromCents(paidC)})',
         );
       }
+      if (debt.containsKey('total_amount')) debt['total_amount'] = qTotal;
       debt['totalAmount'] = qTotal;
       debt['total'] = qTotal;
       debt = recomputeDebts(debt);
@@ -482,17 +491,30 @@ bool editDebt(
 
 /// forgiveDebt حرفياً — مسامحة بالمبلغ المتبقي: الإجمالي يصبح المدفوع
 /// فعلياً. يعيد الإجمالي الجديد، أو null إن كان الدين غير موجود/مسدداً.
-num? forgiveDebt(Repositories repos, JMap config, String debtId) {
+num? forgiveDebt(
+  Repositories repos,
+  JMap config,
+  String debtId, {
+  num? expectedRemaining,
+}) {
   if (!staffAllowed('debts.manage')) return null; // م191/ب-١
   final existing = repos.debts.getById(debtId);
   if (existing == null || existing['status'] == 'paid') return null;
   final base = Map<String, Object?>.from(existing);
-  final paidC = toCents(existing['paidAmount']);
+  if (!completeInstallments(existing)) return null;
+  final paidC = toCents(recomputeDebts(existing)['paidAmount']);
   final newTotal = fromCents(paidC);
-  final origTotalC = toCents(jsOr(existing['totalAmount'], existing['total']));
-  final forgivenC = origTotalC > paidC ? origTotalC - paidC : 0;
+  final origTotalC = toCents(
+    existing['total'] ?? existing['totalAmount'] ?? existing['total_amount'],
+  );
+  final forgivenC = origTotalC - paidC;
+  if (forgivenC <= 0 ||
+      (expectedRemaining != null && toCents(expectedRemaining) != forgivenC)) {
+    return null;
+  }
   final debt = recomputeDebts({
     ...existing,
+    if (existing.containsKey('total_amount')) 'total_amount': newTotal,
     'totalAmount': newTotal,
     'total': newTotal,
   });

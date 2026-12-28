@@ -45,7 +45,7 @@ void main() {
       'clinics': ['ع1'],
       'services': ['حشو', 'خلع', 'تركيبات'],
       'payments': ['كاش', 'تحويل'],
-      'servicePrices': {'حشو': 120},
+      'servicePrices': {'حشو': 120.35},
       'labs': ['مخبر النور'],
       'labTypes': [
         {'name': 'زيركون', 'defaultPrice': 300},
@@ -98,10 +98,9 @@ void main() {
     (tester) async {
       await boot(tester);
 
-      await tester.tap(
-        find.byKey(const Key('pp-add-visit')),
-        warnIfMissed: false,
-      );
+      final addVisit = find.byKey(const Key('pp-add-visit'));
+      expect(addVisit.hitTestable(), findsOneWidget);
+      await tester.tap(addVisit);
       await settle(tester);
       expect(
         find.text('زيارة جديدة — أحمد'),
@@ -120,10 +119,10 @@ void main() {
       final amount = tester.widget<TextField>(
         find.byKey(const Key('qv-amount')),
       );
-      expect(amount.controller!.text, '120');
+      expect(amount.controller!.text, '120.35');
 
       // تعديل حر ثم حفظ. م60 — طريقة الدفع صارت قائمة منسدلة (qv-pay).
-      await tester.enterText(find.byKey(const Key('qv-amount')), '150');
+      await tester.enterText(find.byKey(const Key('qv-amount')), '150.55');
       await tester.tap(find.byKey(const Key('qv-pay')), warnIfMissed: false);
       await settle(tester);
       await tester.tap(find.text('تحويل').last, warnIfMissed: false);
@@ -143,7 +142,7 @@ void main() {
       expect(recs, hasLength(1));
       expect(recs.first['name'], 'أحمد');
       expect(recs.first['clinic'], 'ع1');
-      expect(jsNumOr0(recs.first['amount']), 150);
+      expect(jsNumOr0(recs.first['amount']), 150.55);
       expect(recs.first['payment'], 'تحويل');
       expect(
         recs.first['phone'],
