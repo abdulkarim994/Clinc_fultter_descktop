@@ -53,6 +53,8 @@ insert into sync_rows values ('00000000000000000000000000000001','a','patients',
 """)
 print(migration.read_text())
 print(directory.read_text())
+totals, = (root/'supabase/migrations').glob('*_phase5_panel_totals.sql')
+print(totals.read_text())
 print("""
 set local role authenticated;
 do $$ begin
@@ -99,7 +101,20 @@ begin
   if has_function_privilege('anon','public.admin_panel_settings()','execute') then raise exception 'anonymous access'; end if;
 end $$;
 reset role;
+insert into sync_rows select id,'a','records',false from profiles cross join generate_series(1,1000);
+update sync_rows set _deleted=true where clinic_id='b';
+insert into sync_rows select id,'','patients',false from profiles;
+set local role authenticated;
+do $$ begin
+ if public.admin_user_entity_counts('00000000000000000000000000000001')
+      is distinct from '{"clinics":2,"patients":3,"xrays":0}'::jsonb
+   or public.admin_users_page(1,2)#>'{rows,0,counts}'
+      is distinct from '{"clinics":3,"patients":2,"xrays":0}'::jsonb
+ then raise exception 'stale or cross-tenant counts'; end if;
+end $$;
+reset role;
 """)
+print((root/'supabase/rollback'/totals.name).read_text())
 print((root/'supabase/rollback'/directory.name).read_text())
 print((root/'supabase/rollback'/migration.name).read_text())
 print(migration.read_text())

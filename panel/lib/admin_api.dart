@@ -878,9 +878,21 @@ class SupabaseAdminApi implements AdminApi, DirectoryApi {
 
   /// تغليف موحد: يترجم أخطاء PostgREST الشائعة لرسائل عربية مفهومة.
   Future<T> _guard<T>(Future<T> Function() call) async {
+    final token = _client.auth.currentSession?.accessToken;
     try {
       return await call();
     } on PostgrestException catch (e) {
+      if (e.code == 'PT401' && e.message == 'session_expired') {
+        // A delayed denial must not clear a newer login, even for the same user.
+        if (token != null && _client.auth.currentSession?.accessToken == token) {
+          try {
+            await _client.auth.signOut(scope: SignOutScope.local);
+          } on AuthException {
+            // The server has already closed this session.
+          }
+        }
+        throw const AdminApiException('انتهت جلسة الإدارة. سجّل الدخول مجددًا.');
+      }
       if (e.code == '42501' &&
               e.message.contains('permission denied for function') ||
           e.code == 'PGRST301' ||

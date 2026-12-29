@@ -7,6 +7,9 @@ on:
       - 'panel/**'
       - 'tool/panel_contract.py'
       - 'supabase/**/*_panel_*.sql'
+      - 'supabase/**/*_phase5_*.sql'
+      - 'supabase/functions/admin-monitor/**'
+      - 'supabase/functions/_shared/admin.ts'
       - 'test/m194_session_grace_slots_test.dart'
       - 'lib/app/providers.dart'
       - 'lib/data/license/**'
@@ -53,6 +56,31 @@ jobs:
           cache: true
       - run: flutter pub get
       - run: bash tool/check_stability_phase5.sh
+
+  windows-access:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.44.8'
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: >-
+          flutter test --no-pub --concurrency=3 -r expanded
+          test/desktop_security_test.dart
+          test/clinic_session_logout_test.dart
+          test/phase5_subscription_access_test.dart
+          test/p10c_membership_widgets_test.dart
+          test/p10e_member_permission_session_test.dart
+          test/m205_desktop_readonly_styling_test.dart
+          test/m210_readonly_clinic_rename_test.dart
+          test/m348_xray_gate_test.dart
+          test/product_stability_access_test.dart
 
   panel:
     runs-on: ubuntu-latest

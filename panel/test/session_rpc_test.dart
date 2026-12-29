@@ -11,10 +11,10 @@ void main() {
   late SupabaseClient client;
   late SupabaseAdminApi api;
   late int reads, refreshes, writes;
-  late bool denied, rejectSave;
+  late bool denied, rejectSave, expired;
   setUp(() async {
     reads = refreshes = writes = 0;
-    denied = rejectSave = false;
+    denied = rejectSave = expired = false;
     client = SupabaseClient(
       'https://panel.example.test',
       'test-only',
@@ -45,6 +45,9 @@ void main() {
         }
         if (request.url.path.endsWith('/admin_panel_settings')) {
           reads++;
+          if (expired) {
+            return reply({'code': 'PT401', 'message': 'session_expired'}, 401);
+          }
           if (denied) {
             return reply({
               'code': '42501',
@@ -73,6 +76,10 @@ void main() {
           }
           return reply({}, 200);
         }
+        if (request.url.path.endsWith('/logout')) {
+          expect(request.url.queryParameters['scope'], 'local');
+          return reply({}, 200);
+        }
         throw StateError('Unknown path');
       }),
     );
@@ -90,6 +97,12 @@ void main() {
   test('Missing administrator role is terminal', () async {
     denied = true;
     await expectLater(api.getConfig(), throwsA(isA<AdminApiException>()));
+    expect([refreshes, reads], [0, 1]);
+  });
+  test('Remote revocation clears only this session without retry', () async {
+    expired = true;
+    await expectLater(api.getConfig(), throwsA(isA<AdminApiException>()));
+    expect(api.hasSession, isFalse);
     expect([refreshes, reads], [0, 1]);
   });
   test('Rejected writes are never replayed', () async {

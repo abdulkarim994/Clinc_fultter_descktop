@@ -72,14 +72,25 @@ begin
     'app_private.money_enqueue_previous_month()',
     'public.finish_reopen_money_month(uuid)'
   ] loop
-    body := pg_get_functiondef(f::regprocedure);
+    -- After phase 5 the public SQL wrapper refers to a private implementation.
+    -- Copy the calculation itself into pg_temp, never the live wrapper.
+    if f like 'public.%' and to_regnamespace('clinic_rpc_v5') is not null then
+      select replace(pg_get_functiondef(i.oid),
+        'FUNCTION clinic_rpc_v5.'||i.proname||'(', 'FUNCTION public.'||p.proname||'(')
+        into strict body from pg_proc p join pg_proc i on i.proargtypes=p.proargtypes
+         and i.pronamespace='clinic_rpc_v5'::regnamespace
+         and i.proname='f'||p.pronargs||'_'||p.proname
+        where p.oid=f::regprocedure;
+    else
+      body := pg_get_functiondef(f::regprocedure);
+    end if;
     body := replace(body, 'app_private.financial_sync_rows', 'pg_temp.sync_rows');
     body := replace(replace(replace(body, 'public.', 'pg_temp.'), 'auth.', 'pg_temp.'), 'app_private.', 'pg_temp.');
     body := regexp_replace(body, 'pg_temp[.](m_ws|m_truthy|m_next_month|m_cash|money_live_from|money_close_cutoff_month)[(]', 'app_private.\1(', 'g');
     body := replace(body, 'SECURITY DEFINER', 'SECURITY INVOKER');
     body := replace(body, 'now()', 'pg_temp.test_now()');
     body := replace(body, 'perform set_config(''request.jwt.', '-- perform set_config(''request.jwt.');
-    if body not like 'CREATE OR REPLACE FUNCTION pg_temp.%' or body ~ '(public|auth)[.]' then
+    if body not like 'CREATE OR REPLACE FUNCTION pg_temp.%' or body ~ '(public|auth|clinic_rpc_v5)[.]' then
       raise exception 'Isolation failed for %', f;
     end if;
     execute body;
