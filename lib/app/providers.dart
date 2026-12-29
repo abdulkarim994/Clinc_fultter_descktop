@@ -23,6 +23,7 @@ import '../core/app_version.dart' show appVersion;
 import '../core/error_log.dart' show errorLogFile, recordError;
 import '../features/records/ledger_day.dart' show viewDayProvider;
 import '../data/cloud/money_close_transport.dart';
+import '../data/cloud/session_rpc_client.dart';
 import '../data/cloud/cloud_config.dart';
 import '../data/cloud/gotrue_client.dart';
 import '../data/cloud/session_store.dart' show SessionStore;
@@ -386,6 +387,24 @@ final accountAdminProvider = Provider<AccountAdmin?>((ref) {
   );
 });
 
+http.Client _sessionRpcClient(Ref ref, SupabaseAuthService auth) {
+  return SessionRpcClient(
+    http.Client(),
+    currentToken: () async => ref.mounted ? auth.validAccessToken() : null,
+    onClosed: () {
+      if (!ref.mounted || ref.read(authProvider) is! SignedIn) return;
+      try {
+        final service = ref.read(licenseServiceProvider);
+        service.markSessionClosed();
+        ref.read(currentLicenseProvider.notifier).state = service.evaluateCached();
+      } finally {
+        // The normal logout invalidates pending reads and preserves the outbox.
+        unawaited(ref.read(authProvider.notifier).logout().catchError((Object _) {}));
+      }
+    },
+  );
+}
+
 /// ناقل المزامنة — SupabaseTransport في الوضع السحابي، وإلا الخادم المحلي
 /// المزيف (الذي أثبت العقد نفسه في اختبارات التقارب).
 final transportProvider = Provider<SyncTransport>((ref) {
@@ -393,6 +412,7 @@ final transportProvider = Provider<SyncTransport>((ref) {
   final auth = ref.watch(supabaseAuthProvider);
   if (cfg != null && auth != null) {
     final transport = SupabaseTransport(
+      httpClient: _sessionRpcClient(ref, auth),
       rankedSearch: true,
       baseUrl: cfg.supabaseUrl,
       anonKey: cfg.anonKey,
@@ -414,7 +434,10 @@ final bookingAlertsTransportProvider =
       final auth = ref.watch(supabaseAuthProvider);
       final session = ref.watch(authProvider);
       if (cfg == null || auth == null || session is! SignedIn) return null;
+      final client = _sessionRpcClient(ref, auth);
+      ref.onDispose(client.close);
       return SupabaseBookingAlertsTransport(
+        httpClient: client,
         baseUrl: cfg.supabaseUrl,
         anonKey: cfg.anonKey,
         accessToken: auth.validAccessToken,
@@ -444,6 +467,7 @@ final moneyCloseTransportProvider = Provider<MoneyCloseTransport?>((ref) {
     return token;
   }
   final client = MoneyCloseTransport(
+    httpClient: _sessionRpcClient(ref, auth),
     baseUrl: cfg.supabaseUrl,
     anonKey: cfg.anonKey,
     accessToken: () => checked(auth.validAccessToken),
@@ -504,7 +528,10 @@ final membershipTransportProvider = Provider<MembershipTransport?>((ref) {
   final cfg = ref.watch(cloudConfigProvider);
   final auth = ref.watch(supabaseAuthProvider);
   if (cfg == null || auth == null) return null;
+  final client = _sessionRpcClient(ref, auth);
+  ref.onDispose(client.close);
   return SupabaseMembershipTransport(
+    httpClient: client,
     baseUrl: cfg.supabaseUrl,
     anonKey: cfg.anonKey,
     accessToken: auth.validAccessToken,

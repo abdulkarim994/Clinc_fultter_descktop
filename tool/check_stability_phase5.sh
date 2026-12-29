@@ -37,7 +37,7 @@ dart analyze lib/app/providers.dart lib/core/error_log.dart \
   lib/features/xrays/xray_section.dart \
   test/{phase5_subscription_access,m347_license_realtime,m372_subscription_readonly,p10c_membership_widgets,phase3_patient_export_guard}_test.dart \
   lib/features/auth/{account_cleaner,membership_lock,post_login_gate}.dart \
-  lib/data/{sync/error_push,cloud/membership_transport}.dart \
+  lib/data/{sync/error_push,cloud/membership_transport,cloud/session_rpc_client,cloud/supabase_transport,cloud/debts_cloud_transport}.dart \
   test/{product_stability_access,p10c_membership_controller,p10e_member_permission_session,m77b_error_boundary}_test.dart
 flutter test --no-pub --no-track-widget-creation --concurrency=3 -r expanded \
   test/{product_stability_access,p10e_member_permission_session,p10c_membership_controller,p10c_membership_widgets,p10c_membership_model,p10e_clinic_permission_model}_test.dart \

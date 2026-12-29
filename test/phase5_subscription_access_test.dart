@@ -1,6 +1,11 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:dental_clinic_flutter/data/cloud/session_rpc_client.dart';
+import 'package:dental_clinic_flutter/data/cloud/supabase_transport.dart';
+
 import 'package:dental_clinic_flutter/app/providers.dart';
 import 'package:dental_clinic_flutter/data/db/local_db.dart';
 import 'package:dental_clinic_flutter/data/license/clinic_access.dart';
@@ -81,6 +86,67 @@ void main() {
     return snapshot;
   }
 
+  test(
+    'A closed session blocks cached access without refreshing or clearing pending work',
+    () async {
+      await service.evaluate();
+      final repos = c.read(reposProvider);
+      repos.records.upsertLocal({'id': 'pending', 'clinic': 'A', 'value': 22});
+      var refreshes = 0;
+      var token = 'old';
+      var closed = 0;
+      var reply = '{"code":"PT401","message":"session_expired"}';
+      final client = SessionRpcClient(
+        MockClient((_) async => http.Response(reply, 401)),
+        currentToken: () async => token,
+        onClosed: () {
+          closed++;
+          service.markSessionClosed();
+        },
+      );
+      final cloud = SupabaseTransport(
+        baseUrl: 'https://example.test',
+        anonKey: 'test',
+        accessToken: () async => 'old',
+        onUnauthorized: () async {
+          refreshes++;
+          return null;
+        },
+        httpClient: client,
+      );
+      addTearDown(cloud.close);
+      token = 'new';
+      await expectLater(
+        cloud.verifyLicense({}),
+        throwsA(isA<http.ClientException>()),
+      );
+      expect([closed, refreshes], [0, 0]);
+      token = 'old';
+      reply = '{"code":"PGRST301","message":"JWT expired"}';
+      await expectLater(
+        cloud.verifyLicense({}),
+        throwsA(isA<TransportException>()),
+      );
+      expect([closed, refreshes], [0, 1]);
+      expect(service.evaluateCached().result, LicenseGateResult.allowed);
+      final pending = server.waiting = Completer<Map<String, Object?>>();
+      final lateVerification = service.evaluate();
+      reply = '{"code":"PT401","message":"session_expired"}';
+      await expectLater(
+        cloud.verifyLicense({}),
+        throwsA(isA<http.ClientException>()),
+      );
+      pending.complete(license());
+      expect((await lateVerification).result, LicenseGateResult.sessionRevoked);
+      expect([closed, refreshes], [1, 1]);
+      expect(service.evaluateCached().result, LicenseGateResult.sessionRevoked);
+      expect(repos.records.getById('pending'), isNotNull);
+      expect((await pushOnce(c.read(syncContextProvider))).attempted, 0);
+      service.afterInteractiveLogin();
+      expect((await service.evaluate()).result, LicenseGateResult.allowed);
+      expect((await pushOnce(c.read(syncContextProvider))).attempted, 1);
+    },
+  );
   test(
     'An open financial action checks the current staff and plan at dispatch',
     () async {

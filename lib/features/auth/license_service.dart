@@ -53,6 +53,15 @@ class LicenseService {
 
   // Logout preserves the outbox. Only a successful explicit sign-in, never
   // restore or a background verification, may clear the revocation marker.
+  void markSessionClosed() {
+    _request++;
+    _writeMeta(_kCache, jsonencodeSafe({
+      ..._cache,
+      '_actor': _db.getOwnerUid(),
+      '_session_revoked': true,
+    }));
+  }
+
   void afterInteractiveLogin() {
     _request++;
     if (_cache['_session_revoked'] == true) {

@@ -222,6 +222,7 @@ class SupabaseDebtsCloudSearch
       SupabaseDebtsCloudSearch(
         baseUrl: t.baseUrl,
         anonKey: t.anonKey,
+        httpClient: t.rpcClient,
         accessToken: t.accessToken,
         onUnauthorized: t.onUnauthorized,
         timeout: t.timeout,

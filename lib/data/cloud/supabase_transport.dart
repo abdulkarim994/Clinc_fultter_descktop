@@ -87,6 +87,8 @@ class SupabaseTransport
   /// false = القديمة فقط (مفتاحُ طوارئ).
   final bool useV2;
   final bool rankedSearch;
+  // Shared adapters borrow this client so session expiry is handled uniformly.
+  http.Client get rpcClient => _http;
   void close() => _http.close();
 
   /// S1 — دوالُّ v2 التي ردّ الخادمُ بأنها غير موجودة: تُحفظ **للجلسة** (عمر هذا
