@@ -155,6 +155,21 @@ class Recovery(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'server row digest mismatch'):
             restore(export(self.root, incorrect_page))
 
+    def test_private_postgres_restore(self):
+        self.cur.execute("insert into applied_ops values ('owner','123'),('second','123')")
+        self.cur.execute("update sync_rows set user_id='second' where entity='patients'")
+        self.cur.execute("update sync_rows set payload=payload || %s::jsonb where entity='xrays'",
+                         (json.dumps({'notes': 'مرحبا\n"quote",\\.\n; DROP TABLE sync_rows;'}),))
+        backup = export(self.root, self.query)
+        report = restore(backup, postgres=True)
+        self.assertEqual(report['postgres_tables'], len(KEYS))
+        self.assertEqual(report['unresolved_links'], 2)
+        self.assertEqual(report['checked_tables'], len(CHECKED_TABLES))
+        self.assertEqual(self.query('select count(*) n from sync_rows')[0]['n'], 2503)
+        with mock.patch.dict(os.environ, {'PGHOSTADDR': '127.0.0.1'}):
+            with self.assertRaisesRegex(ValueError, 'connection override'):
+                restore(backup, postgres=True)
+
     def test_legacy_backup(self):
         stamp = '20261228T122900Z'
         source = self.root / ('backup_' + stamp)
@@ -176,7 +191,8 @@ class Recovery(unittest.TestCase):
         tar = self.root/'old.tar.gz'
         with tarfile.open(tar,'w:gz') as out:
             out.add(source, arcname=source.name)
-        report = restore(tar)
+        report = restore(tar, postgres=True)
+        self.assertEqual(report['postgres_tables'], 0)
         self.assertEqual(report['format'],1)
         self.assertEqual(report['checked_tables'],0)
         self.assertEqual(report['rows'],2503)

@@ -54,6 +54,17 @@ jobs:
               echo "LEGACY_SOURCE=true" >> "$GITHUB_ENV"
             fi
           fi
+      - name: Prepare local PostgreSQL for recovery drills
+        if: env.RESTORE_ID != '' && env.LEGACY_SOURCE != 'true'
+        run: |
+          set -euo pipefail
+          test -x "$(pg_config --bindir)/initdb"
+          # CPython 3.12 on Ubuntu x86_64. Verify the wheel before any
+          # backup secrets or encrypted artifacts enter the job.
+          python3 -m pip install --only-binary=:all: --no-deps --require-hashes -r /dev/stdin <<'REQ'
+          psycopg2-binary==2.9.10 --hash=sha256:8cd9b4f2cfab88ed4a9106192de509464b75a906462fb846b936eabe45c2063e
+          REQ
+          echo 'RESTORE_POSTGRES=1' >> "$GITHUB_ENV"
       - uses: actions/download-artifact@v4
         if: env.RESTORE_ID != ''
         with:

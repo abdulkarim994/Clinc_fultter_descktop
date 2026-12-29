@@ -7,6 +7,7 @@ on:
       - '.github/workflows/backup.yml'
       - 'tool/agent/*backup*'
       - 'tool/agent/restore_check.py'
+      - 'tool/agent/restore_postgres.py'
       - 'tool/agent/restore_images.py'
       - 'supabase/**/*_phase6_*.sql'
       - 'test/m330_phase0_rest_test.dart'

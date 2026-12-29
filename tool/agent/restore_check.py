@@ -96,7 +96,7 @@ def balances(table, row, totals):
                     add('installments.amount', item.get('amount'))
 
 
-def replay(db, archive, root):
+def replay(db, archive, root, *, postgres=False):
     manifest, files = unpack(archive, root)
     version = manifest.get('format', 1)
     require(version in (1, 2), 'unsupported')
@@ -191,18 +191,22 @@ def replay(db, archive, root):
             if checksum:
                 require(item[0] == checksum, 'image mismatch')
             checked += 1
+    postgres_tables = 0
+    if postgres and not legacy:
+        from restore_postgres import verify_postgres
+        postgres_tables = verify_postgres(db, actual, (number, high, total), unresolved)
     return dict(format=version, tables=len(tables), rows=number, balances=len(actual),
                 unresolved_links=unresolved, images_verified=checked, object_mirror=mirror,
-                checked_tables=len(checks))
+                checked_tables=len(checks), postgres_tables=postgres_tables)
 
 
-def restore(archive):
+def restore(archive, *, postgres=False):
     start = time.monotonic()
     with tempfile.TemporaryDirectory() as tmp, localcontext() as ctx:
         ctx.prec = 80
         db = sqlite3.connect(Path(tmp) / 'recovery.sqlite')
         try:
-            result = replay(db, archive, Path(tmp))
+            result = replay(db, archive, Path(tmp), postgres=postgres)
         finally:
             db.close()
     return dict(result, elapsed_ms=round((time.monotonic() - start) * 1000))
@@ -210,9 +214,10 @@ def restore(archive):
 
 if __name__ == '__main__':
     try:
-        report = restore(Path(sys.argv[1]))
+        report = restore(Path(sys.argv[1]), postgres=os.environ.get('RESTORE_POSTGRES') == '1')
         Path(sys.argv[2]).write_text(json.dumps(report))
         print('Isolated restore verified. Format', report['format'], 'tables', report['tables'],
-              'elapsed_ms', report['elapsed_ms'], 'checked_tables', report['checked_tables'])
+              'elapsed_ms', report['elapsed_ms'], 'checked_tables', report['checked_tables'],
+              'postgres_tables', report['postgres_tables'])
     except Exception as error:
         sys.exit('Restore failed: ' + type(error).__name__)
