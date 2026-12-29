@@ -8,6 +8,8 @@ import 'package:dental_clinic_flutter/data/db/worker_db_isolate.dart';
 import 'package:dental_clinic_flutter/data/repositories/repositories.dart';
 import 'package:dental_clinic_flutter/features/auth/account_cleaner.dart';
 import 'package:dental_clinic_flutter/features/settings/system_health.dart';
+import 'package:dental_clinic_flutter/features/finance/installment_dialog.dart';
+import 'package:dental_clinic_flutter/features/staff/staff_session.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -105,6 +107,59 @@ void main() {
       expect(await rebuildPatientActivityInWorker(path, key), isTrue);
       expect(db.query('select * from records'), before);
       expect(countAccountPending(db).dirty, greaterThan(0));
+    },
+  );
+  testWidgets(
+    'payment stays single from opening and rechecks staff before commit',
+    (t) async {
+      final db = LocalDb.open(':memory:');
+      addTearDown(db.close);
+      const debt = {
+        'id': 'a',
+        'name': 'Synthetic',
+        'remaining': 20,
+        'totalAmount': 20,
+        'clinic': 'A',
+      };
+      final scope = ProviderContainer(
+        overrides: [
+          localDbProvider.overrideWithValue(db),
+          cloudConfigProvider.overrideWithValue(null),
+          dbDirProvider.overrideWithValue('.'),
+        ],
+      );
+      addTearDown(scope.dispose);
+      scope.read(reposProvider).debts.upsertLocal(debt);
+      late Future<InstallmentOutcome?> Function() open;
+      await t.pumpWidget(
+        UncontrolledProviderScope(
+          container: scope,
+          child: MaterialApp(
+            home: Consumer(
+              builder: (ctx, ref, _) {
+                open = () => showInstallmentDialog(ctx, ref, debt);
+                return const Scaffold();
+              },
+            ),
+          ),
+        ),
+      );
+      final first = open();
+      final duplicate = open();
+      await t.pumpAndSettle();
+      expect(find.byKey(const Key('inst-confirm')), findsOneWidget);
+      await t.tap(find.text('إلغاء'));
+      await t.pumpAndSettle();
+      expect(await first, isNull);
+      expect(await duplicate, isNull);
+      final next = open();
+      await t.pumpAndSettle();
+      await t.enterText(find.byKey(const Key('inst-amount')), '10');
+      scope.read(currentStaffProvider.notifier).state = {'role': 'staff'};
+      await t.tap(find.byKey(const Key('inst-confirm')));
+      await t.pumpAndSettle();
+      expect(await next, isNull);
+      expect(scope.read(reposProvider).records.getAll(), isEmpty);
     },
   );
   for (final width in [320.0, 1200.0]) {

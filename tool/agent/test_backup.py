@@ -18,8 +18,50 @@ from psycopg2.extras import RealDictCursor
 
 from clinic_backup import KEYS, LEGACY, PROJECT, capture, digest, export
 from restore_check import restore
+from restore_images import restore_images
 
 ROOT = Path(__file__).resolve().parents[2]
+
+
+class PrivateImages(unittest.TestCase):
+    def test_scoped_restore(self):
+        with tempfile.TemporaryDirectory() as work:
+            mirror = Path(work) / 'mirror'
+            out = Path(work) / 'staging'
+            owner = '00000000-0000-0000-0000-000000000001'
+            def store(folder, data):
+                key = folder + '/' + hashlib.sha256(data).hexdigest()
+                (mirror / folder).mkdir(parents=True, exist_ok=True)
+                (mirror / key).write_bytes(data)
+                return key
+
+            def page(name, previous=None):
+                item = dict(key=owner + '/' + name, path=asset, size=4)
+                return store('pages', json.dumps(dict(previous=previous, entries=[item])).encode())
+
+            def point_to(key):
+                (mirror / 'state.json').write_text(json.dumps(dict(
+                    owner=owner, complete=dict(manifest=key, count=2), cursor='unfinished')))
+
+            asset = store('objects', b'data')
+            latest = page('thumb/test', page('full/test'))
+            point_to(latest)
+            with self.assertRaises(ValueError):
+                restore_images(mirror, out, owner[:-1] + '2')
+            self.assertEqual(restore_images(mirror, out, owner), 2)
+            self.assertEqual((out / owner / 'full/test').read_bytes(), b'data')
+            with self.assertRaises(FileExistsError):
+                restore_images(mirror, out, owner)
+            new = Path(work) / 'new'
+            point_to(page('../wrong', latest))
+            with self.assertRaises(ValueError):
+                restore_images(mirror, new, owner)
+            self.assertFalse(new.exists())
+            point_to(latest)
+            (mirror / asset).write_bytes(b'edit')
+            with self.assertRaises(ValueError):
+                restore_images(mirror, new, owner)
+            self.assertFalse(new.exists())
 
 
 class Recovery(unittest.TestCase):

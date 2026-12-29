@@ -28,6 +28,7 @@ import '../../core/utils/uid.dart' show genId;
 import '../patients/patients_logic.dart' show navIdentityOf;
 import '../print/treatment_tables.dart' show formatNumber;
 import '../staff/staff_gate.dart' show gateStaff, staffAllowed;
+import '../staff/staff_session.dart' show currentStaffProvider;
 import '../records/day_close_store.dart' show confirmClosedDayWrite;
 import '../records/income_day_dialog.dart' show askIncomeDay;
 import 'debt_actions.dart' hide JMap;
@@ -42,6 +43,10 @@ class InstallmentOutcome {
   final bool isFull;
 }
 
+// The confirmation ID deduplicates retries of one payment. Also guard the
+// interval before confirmation, when two taps could create two different IDs.
+final _pendingDialogs = Expando<Set<String>>();
+
 /// يفتح نافذة تسجيل الدفعة الموحّدة وينفّذ الدفعة عند التأكيد.
 /// يعيد null عند الإلغاء، أو النتيجة عند النجاح. أخطاء التحقق
 /// (كدفعة أكبر من المتبقي) تُعرض snack ويُعاد null.
@@ -49,6 +54,34 @@ Future<InstallmentOutcome?> showInstallmentDialog(
   BuildContext context,
   WidgetRef ref,
   JMap debt,
+) async {
+  final db = ref.read(localDbProvider);
+  final epoch = ref.read(accountEpochProvider);
+  final staff = ref.read(currentStaffProvider);
+  final owner = db.getOwnerUid();
+  final id = '${debt['id'] ?? ''}';
+  bool allowed() => context.mounted &&
+      epoch == ref.read(accountEpochProvider) &&
+      identical(db, ref.read(localDbProvider)) &&
+      owner == db.getOwnerUid() &&
+      identical(staff, ref.read(currentStaffProvider)) &&
+      !ref.read(initialDataPendingProvider) &&
+      gateStaff(context, 'debts.pay');
+  if (id.isEmpty || !allowed()) return null;
+  final pending = _pendingDialogs[db] ??= <String>{};
+  if (!pending.add(id)) return null;
+  try {
+    return await _confirmPayment(context, ref, debt, allowed);
+  } finally {
+    pending.remove(id);
+  }
+}
+
+Future<InstallmentOutcome?> _confirmPayment(
+  BuildContext context,
+  WidgetRef ref,
+  JMap debt,
+  bool Function() allowed,
 ) async {
   final cfg = ref.read(appConfigProvider);
   final cur = ref.read(currencyProvider);
@@ -302,11 +335,11 @@ Future<InstallmentOutcome?> showInstallmentDialog(
   );
   if (ok != true) return null;
   // م101 — دفعة بتاريخ غير اليوم: أين يُحسب الإيراد؟ (الإلغاء = لا دفع).
-  if (!context.mounted) return null;
+  if (!context.mounted || !allowed()) return null;
   final incomeDay = await askIncomeDay(context, date);
   if (incomeDay == null) return null;
   // م104 — يوم الاحتساب مقفول؟ تنبيه ومتابعة بالتأكيد فقط.
-  if (!context.mounted) return null;
+  if (!context.mounted || !allowed()) return null;
   if (!await confirmClosedDayWrite(
     context,
     ref.read(reposProvider).settings,
@@ -314,7 +347,7 @@ Future<InstallmentOutcome?> showInstallmentDialog(
   )) {
     return null;
   }
-  if (!context.mounted) return null;
+  if (!context.mounted || !allowed()) return null;
   try {
     final result = payDebtInstallment(
       ref.read(reposProvider),
