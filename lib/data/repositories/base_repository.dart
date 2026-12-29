@@ -12,6 +12,7 @@
 library;
 
 import 'intent_row_merge.dart';
+import '../audit/audit_trail.dart' show recordAudit;
 import '../sync/patient_retention.dart' show retainPatientEdit;
 import '../db/local_db.dart';
 import '../license/clinic_access.dart';
@@ -724,6 +725,21 @@ class BaseRepository {
     db.bulkUpsert(tableName, rows, knownColumns);
   }
 
+  // Both desktop and mobile go through this boundary. Server pulls use
+  // upsert() and must never be attributed to a local operator.
+  void _auditLocal(String operation, String id) {
+    final kind = switch (tableName) {
+      'appointments' => 'appointment',
+      'patients' => 'patient',
+      'xrays' => 'xray',
+      'queue_patients' => 'queue',
+      _ => null,
+    };
+    if (kind != null) {
+      recordAudit(db, action: '$kind.$operation', entity: tableName, entityId: id);
+    }
+  }
+
   /// Soft-delete a record: writes a tombstone (`_deleted = 1`) stamped
   /// `_dirty = 1` with a fresh HLC + device origin so the delta sync engine
   /// PROPAGATES the delete. The row is kept ("no hard delete" invariant).
@@ -745,6 +761,7 @@ class BaseRepository {
         final neverSynced = seqRow == null || seqRow['server_seq'] == null;
         if (neverSynced) {
           db.execute('DELETE FROM $tableName WHERE id = ?', [id]);
+          _auditLocal('delete', id);
           db.kickSync();
           return;
         }
@@ -761,6 +778,7 @@ class BaseRepository {
         '_mod': DateTime.now().millisecondsSinceEpoch,
       };
       upsert(stamped);
+      _auditLocal('delete', id);
       db.kickSync();
       return;
     }
@@ -777,6 +795,7 @@ class BaseRepository {
       '_mod': DateTime.now().millisecondsSinceEpoch,
     };
     upsert(tomb);
+    _auditLocal('delete', id);
     db.kickSync();
   }
 
@@ -893,6 +912,12 @@ class BaseRepository {
       });
     } else {
       upsert(stamped);
+    }
+    // Restores have their own group audit. Do not count them as additions.
+    if (!rawDeleted) {
+      _auditLocal('${stamped['_deleted']}' == '1'
+          ? 'delete'
+          : storedLive == null ? 'add' : 'edit', '$id');
     }
     db.kickSync();
   }

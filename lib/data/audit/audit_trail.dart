@@ -143,8 +143,8 @@ List<Row> readAudit(
   String? entityId,
   int limit = 200,
 }) {
-  final where = <String>[];
-  final params = <Object?>[];
+  final where = <String>['actor_uid IS ?'];
+  final params = <Object?>[db.getOwnerUid()];
   if (entity != null) {
     where.add('entity = ?');
     params.add(entity);
@@ -162,10 +162,32 @@ List<Row> readAudit(
   );
 }
 
+/// Filter before limiting, so an older payment cannot be hidden by a busy day.
+List<Row> auditPage(LocalDb db, {
+  required int since,
+  required List<String> prefixes,
+  required String staff,
+  int limit = 100,
+  int offset = 0,
+}) {
+  final filters = [
+    'actor_uid IS ?',
+    'at >= ?',
+    if (prefixes.isNotEmpty) '(${prefixes.map((_) => 'instr(action, ?) = 1').join(' OR ')})',
+    if (staff.isNotEmpty)
+      "CASE WHEN json_valid(detail) THEN json_extract(detail, '\$.by') END = ?",
+  ];
+  return db.query(
+    "SELECT at, action, detail FROM audit_events WHERE ${filters.join(' AND ')} "
+    "ORDER BY at DESC, rowid DESC LIMIT ? OFFSET ?",
+    [db.getOwnerUid(), since, ...prefixes, if (staff.isNotEmpty) staff, limit, offset],
+  );
+}
+
 /// القيود التي لم تُدفع بعد — يقرأها دافع السجلّ.
 List<Row> unpushedAudit(LocalDb db, {int limit = 500}) => db.query(
-      'SELECT * FROM audit_events WHERE pushed = 0 ORDER BY at ASC LIMIT ?',
-      [limit],
+      'SELECT * FROM audit_events WHERE pushed = 0 AND actor_uid IS ? ORDER BY at ASC LIMIT ?',
+      [db.getOwnerUid(), limit],
     );
 
 /// يعلّم القيود مدفوعةً بعد تأكيد الخادم.
@@ -179,6 +201,6 @@ void markAuditPushed(LocalDb db, List<String> ids) {
 }
 
 int unpushedAuditCount(LocalDb db) {
-  final r = db.queryFirst('SELECT COUNT(*) AS n FROM audit_events WHERE pushed = 0');
+  final r = db.queryFirst('SELECT COUNT(*) AS n FROM audit_events WHERE pushed = 0 AND actor_uid IS ?', [db.getOwnerUid()]);
   return (r?['n'] as num? ?? 0).toInt();
 }

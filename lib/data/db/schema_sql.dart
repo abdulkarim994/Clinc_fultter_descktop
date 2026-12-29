@@ -258,6 +258,7 @@ CREATE TABLE IF NOT EXISTS audit_events (
   detail TEXT,
   pushed INTEGER NOT NULL DEFAULT 0
 );
+CREATE INDEX IF NOT EXISTS idx_audit_actor_time ON audit_events(actor_uid, at);
 CREATE INDEX IF NOT EXISTS idx_audit_pushed ON audit_events(pushed, at);
 CREATE INDEX IF NOT EXISTS idx_audit_entity ON audit_events(entity, entity_id, at);
 

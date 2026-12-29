@@ -61,14 +61,6 @@ void recycleSingle(BaseRepository repo, String id) {
     final batch = DeletionBatch(repo.db);
     batch.capture(repo, id, () => repo.delete(id));
     batch.finish();
-    if (repo.tableName == 'appointments') {
-      recordAudit(
-        repo.db,
-        action: 'appointment.delete',
-        entity: repo.tableName,
-        entityId: id,
-      );
-    }
   });
 }
 

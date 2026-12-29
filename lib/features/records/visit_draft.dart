@@ -6,9 +6,10 @@ import '../../data/sync/db_sync.dart';
 /// Local-only metadata. Every key includes both the login and local staff
 /// identity. It is never exported through the clinic synchronization queue.
 class VisitDraft {
-  VisitDraft(this.db, String login, String staff)
+  VisitDraft(this.db, String login, String staff, {String sourcePatient = ''})
     : owner = db.getOwnerUid(),
-      key = 'local.visit.v1.${jsonEncode([db.getOwnerUid(), login, staff])}';
+      key =
+          'local.visit.v1.${jsonEncode([db.getOwnerUid(), login, staff, if (sourcePatient.isNotEmpty) sourcePatient])}';
 
   VisitDraft._(this.db, this.owner, this.key);
   VisitDraft fresh() => VisitDraft._(db, owner, key);
@@ -40,7 +41,18 @@ class VisitDraft {
     _version = encoded;
   }
 
-  /// Called inside the visit's transaction. Never discard a newer window's work.
+  /// A second editor must not submit the same resumed visit twice. Run
+  /// under the same transaction as the clinical and financial writes.
+  void consume() {
+    if (!_active || getMetaValue(db, key) != _version) {
+      throw ArgumentError(
+        'تغيّرت المسودة في نافذة أخرى. راجع الزيارة قبل إعادة الحفظ.',
+      );
+    }
+    clearIfUnchanged();
+  }
+
+  /// Never discard a newer window's work.
   void clearIfUnchanged() {
     if (!_active || _version == null) return;
     db.execute('DELETE FROM sync_meta WHERE key=? AND value=?', [

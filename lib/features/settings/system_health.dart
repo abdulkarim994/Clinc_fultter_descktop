@@ -18,6 +18,8 @@ import '../../data/db/worker_db_isolate.dart';
 import '../../data/sync/db_sync.dart';
 import '../../data/sync/engine.dart';
 import '../auth/account_cleaner.dart';
+import '../../data/audit/audit_trail.dart' show recordAudit;
+import '../staff/activity_log_screen.dart' show ActivityLogScreen;
 import 'app_update_card.dart';
 
 enum Integrity { unknown, ok, damaged }
@@ -227,6 +229,7 @@ class _HealthState extends ConsumerState<SystemHealthSection> {
       );
     }
     if (!current) return '';
+    recordAudit(db, action: 'health.repair');
     LocalDb.onTableMutated(db, 'settings');
     if (ref.exists(xrayStoreProvider))
       ref.read(xrayStoreProvider).clearThumbCache();
@@ -237,6 +240,7 @@ class _HealthState extends ConsumerState<SystemHealthSection> {
 
   Future<String> _retry() async {
     final e = ref.read(syncEngineProvider);
+    recordAudit(db, action: 'health.retry');
     final r = await e.retryFailedAndSync();
     if (!current) return '';
     if (r.ok) await ref.read(xrayUploadQueueProvider)?.drainNow();
@@ -278,7 +282,10 @@ class _HealthState extends ConsumerState<SystemHealthSection> {
         !identical(transport, ref.read(transportProvider)))
       return '';
     await transport.signOutOtherSessions();
-    if (current) await _refresh();
+    if (current) {
+      recordAudit(db, action: 'health.sessions');
+      await _refresh();
+    }
     return 'تم إرسال طلب إنهاء الجلسات الأخرى';
   }
 
@@ -508,6 +515,14 @@ class _HealthState extends ConsumerState<SystemHealthSection> {
           ]),
         card(Icons.info_outline, 'الإصدار والدعم', [
           row('إصدار التطبيق', appVersion),
+          OutlinedButton.icon(
+            key: const Key('health-activity'),
+            onPressed: busy ? null : () => Navigator.of(context).push(
+              MaterialPageRoute<void>(builder: (_) => const ActivityLogScreen()),
+            ),
+            icon: const Icon(Icons.history),
+            label: const Text('سجل النشاط على هذا الجهاز'),
+          ),
           if (cloud) ...[
             row('التحديث', switch (release) {
               ReleaseState.unknown => 'غير معروف',

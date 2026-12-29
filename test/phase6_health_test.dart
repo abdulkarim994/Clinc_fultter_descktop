@@ -139,6 +139,12 @@ void main() {
         await t.pumpAndSettle();
         expect(find.text('سليمة'), findsOneWidget);
         expect(find.byKey(const Key('health-sessions')), findsNothing);
+        final activity = find.byKey(const Key('health-activity'));
+        await t.ensureVisible(activity);
+        await t.pumpAndSettle();
+        await t.tap(activity);
+        await t.pumpAndSettle();
+        expect(find.text('سجل النشاط'), findsOneWidget);
         expect(t.takeException(), isNull);
       },
     );

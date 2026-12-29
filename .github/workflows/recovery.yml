@@ -11,7 +11,11 @@ on:
       - 'test/m330_phase0_rest_test.dart'
       - 'test/phase6*.dart'
       - 'lib/features/settings/system_health.dart'
-      - 'lib/data/audit/recycle_bin.dart'
+      - 'lib/data/audit/**'
+      - 'lib/data/repositories/base_repository.dart'
+      - 'lib/features/staff/activity_log_screen.dart'
+      - 'lib/features/records/add_record_screen.dart'
+      - 'lib/features/settings/recycle_section.dart'
       - 'lib/features/records/visit_draft.dart'
       - 'lib/data/db/bootstrap.dart'
       - 'tool/package_windows.ps1'
@@ -63,4 +67,4 @@ jobs:
       - run: |
           flutter test --no-pub --no-track-widget-creation --concurrency=3 -r expanded \
             test/phase6*_test.dart test/phase2_record_save_test.dart test/schema_parity_test.dart \
-            test/m333_windows_hardening_test.dart test/m330_phase0_rest_test.dart test/m331_error_reporting_test.dart
+            test/m79_phase2_test.dart test/m333_windows_hardening_test.dart test/m330_phase0_rest_test.dart test/m331_error_reporting_test.dart

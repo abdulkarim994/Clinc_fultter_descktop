@@ -16,6 +16,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
 import '../../core/display_prefs.dart' show appDigits, formatClockHm;
+import '../../data/audit/audit_trail.dart' show auditPage;
+import 'staff_session.dart' show currentStaffProvider, staffIsAdmin;
 import 'staff_store.dart';
 
 /// فئات الفلترة — بادئات أفعال سجل التدقيق.
@@ -41,6 +43,9 @@ const List<({String id, String label, List<String> prefixes})>
   ),
   (id: 'day', label: 'قفل اليوم والورديات', prefixes: ['day.', 'shift.']),
   (id: 'export', label: 'الطباعة والتصدير', prefixes: ['export.']),
+  (id: 'patient', label: 'المرضى والأشعة', prefixes: ['patient.', 'xray.']),
+  (id: 'appointments', label: 'المواعيد والدور', prefixes: ['appointment.', 'queue.']),
+  (id: 'recovery', label: 'الاستعادة والصيانة', prefixes: ['trash.', 'health.']),
   (id: 'view', label: 'الاطّلاع', prefixes: ['view.']),
 ];
 
@@ -81,6 +86,23 @@ String auditActionLabel(String a) => switch (a) {
       'export.pdf' => 'طباعة/تصدير PDF',
       'view.patient' => 'فتح ملف مريض',
       'view.xray' => 'عرض صورة أشعة',
+      'patient.add' => 'إضافة ملف مريض',
+      'patient.edit' => 'تعديل ملف مريض',
+      'patient.delete' => 'حذف ملف مريض',
+      'appointment.add' => 'إضافة موعد',
+      'appointment.edit' => 'تعديل موعد',
+      'appointment.delete' => 'حذف موعد',
+      'queue.add' => 'إضافة إلى الدور',
+      'queue.edit' => 'تعديل الدور',
+      'queue.delete' => 'حذف من الدور',
+      'xray.add' => 'إضافة صورة أشعة',
+      'xray.edit' => 'تعديل صورة أشعة',
+      'xray.delete' => 'حذف صورة أشعة',
+      'record.note' => 'تعديل ملاحظة',
+      'trash.restore' => 'استعادة قيد محذوف',
+      'health.sessions' => 'إنهاء الجلسات الأخرى',
+      'health.repair' => 'إعادة بناء فهارس العرض',
+      'health.retry' => 'إعادة إرسال العمليات المتعثرة',
       'auth.login' => 'دخول الحساب',
       'auth.logout' => 'خروج الحساب',
       'auth.unlock' => 'فتح القفل',
@@ -97,34 +119,41 @@ class ActivityLogScreen extends ConsumerStatefulWidget {
 }
 
 class _ActivityLogScreenState extends ConsumerState<ActivityLogScreen> {
+  static const _pageSize = 100;
+  int _page = 0;
+  late final int epoch;
+  @override
+  void initState() {
+    super.initState();
+    epoch = ref.read(accountEpochProvider);
+  }
+
   String staffFilter = ''; // '' = الكل (اسم دخول)
   String catFilter = 'all';
   int daysBack = 7; // 1 اليوم، 7 أسبوع، 30 شهر، 0 الكل
 
   @override
   Widget build(BuildContext context) {
+    final operator = ref.watch(currentStaffProvider);
+    if (epoch != ref.watch(accountEpochProvider) ||
+        (operator != null && !staffIsAdmin(operator)) ||
+        (ref.watch(cloudConfigProvider) != null &&
+          (ref.watch(authProvider) is! SignedIn ||
+            ref.watch(membershipProvider).locked ||
+            ref.watch(membershipProvider).membership?.isOwner != true))) {
+      return Scaffold(appBar: AppBar(), body: const Center(child: Text('متاح للإدارة فقط')));
+    }
     final repos = ref.watch(reposProvider);
     final staff = StaffStore(repos.settings).listAll();
     final nameOf = {for (final u in staff) '${u['username']}': '${u['name']}'};
 
-    // القراءة: مدى زمني + حد سخي ثم فلترة الفئة/الموظف في الذاكرة
-    // (بضع مئات القيود — أرخص من فهارس إضافية).
-    final since = daysBack == 0
-        ? 0
-        : DateTime.now()
-              .subtract(Duration(days: daysBack))
-              .millisecondsSinceEpoch;
-    final rows = repos.db.query(
-      'SELECT * FROM audit_events WHERE at >= ? ORDER BY at DESC LIMIT 600',
-      [since],
-    );
+    final now = DateTime.now();
+    final since = daysBack == 0 ? 0 : DateTime(now.year, now.month, now.day - daysBack + 1).millisecondsSinceEpoch;
     final cat = kAuditCategories.firstWhere((c) => c.id == catFilter);
+    final rows = auditPage(repos.db, since: since, prefixes: cat.prefixes,
+        staff: staffFilter, limit: _pageSize + 1, offset: _page * _pageSize);
     final filtered = <Map<String, Object?>>[];
-    for (final r in rows) {
-      final action = '${r['action'] ?? ''}';
-      if (cat.prefixes.isNotEmpty && !cat.prefixes.any(action.startsWith)) {
-        continue;
-      }
+    for (final r in rows.take(_pageSize)) {
       Map<String, Object?> detail = const {};
       final dRaw = r['detail'];
       if (dRaw is String && dRaw.isNotEmpty) {
@@ -135,8 +164,6 @@ class _ActivityLogScreenState extends ConsumerState<ActivityLogScreen> {
           /* قيد قديم بغير JSON */
         }
       }
-      final by = '${detail['by'] ?? ''}';
-      if (staffFilter.isNotEmpty && by != staffFilter) continue;
       filtered.add({...Map<String, Object?>.from(r), '_detail': detail});
     }
 
@@ -182,7 +209,7 @@ class _ActivityLogScreenState extends ConsumerState<ActivityLogScreen> {
                                 ),
                             ],
                             onChanged: (v) =>
-                                setState(() => staffFilter = v ?? ''),
+                                setState(() { staffFilter = v ?? ''; _page = 0; }),
                           ),
                         ),
                         const SizedBox(width: 8),
@@ -205,7 +232,7 @@ class _ActivityLogScreenState extends ConsumerState<ActivityLogScreen> {
                                 ),
                             ],
                             onChanged: (v) =>
-                                setState(() => catFilter = v ?? 'all'),
+                                setState(() { catFilter = v ?? 'all'; _page = 0; }),
                           ),
                         ),
                       ],
@@ -225,7 +252,7 @@ class _ActivityLogScreenState extends ConsumerState<ActivityLogScreen> {
                       ],
                       selected: {daysBack},
                       onSelectionChanged: (v) =>
-                          setState(() => daysBack = v.first),
+                          setState(() { daysBack = v.first; _page = 0; }),
                     ),
                   ],
                 ),
@@ -242,7 +269,7 @@ class _ActivityLogScreenState extends ConsumerState<ActivityLogScreen> {
                     const SizedBox(width: 4),
                     Expanded(
                       child: Text(
-                        'قيود تُضاف ولا تُعدَّل ولا تُحذف — '
+                        'على هذا الجهاز · الصفحة ${_page + 1} · '
                         '${appDigits('${filtered.length}')} قيد',
                         style: TextStyle(
                           fontSize: 10.5,
@@ -250,6 +277,10 @@ class _ActivityLogScreenState extends ConsumerState<ActivityLogScreen> {
                         ),
                       ),
                     ),
+                    if (_page > 0)
+                      IconButton(tooltip: 'الأحدث', icon: const Icon(Icons.arrow_back), onPressed: () => setState(() => _page--)),
+                    if (rows.length > _pageSize)
+                      IconButton(tooltip: 'الأقدم', icon: const Icon(Icons.arrow_forward), onPressed: () => setState(() => _page++)),
                   ],
                 ),
               ),
@@ -266,6 +297,7 @@ class _ActivityLogScreenState extends ConsumerState<ActivityLogScreen> {
                         ),
                       )
                     : ListView.builder(
+                        key: ValueKey((_page, daysBack, catFilter, staffFilter)),
                         padding: const EdgeInsets.fromLTRB(14, 8, 14, 24),
                         itemCount: filtered.length,
                         itemBuilder: (_, i) => _entry(filtered[i], nameOf),

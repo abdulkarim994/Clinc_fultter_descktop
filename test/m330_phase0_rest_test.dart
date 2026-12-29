@@ -225,7 +225,11 @@ void main() {
       final uploadIx = y.indexOf('upload-artifact');
       final encIx = y.indexOf('bash tool/agent/seal_backup.sh');
       expect(encIx, greaterThan(0));
-      expect(y.indexOf('backup_receipt.py'), greaterThan(uploadIx));
+      final sourceIx = y.indexOf('backup_receipt.py check-source');
+      expect(sourceIx, greaterThan(0));
+      expect(sourceIx, lessThan(y.indexOf('download-artifact')));
+      final receiptIx = y.indexOf(r'backup_receipt.py "${RESTORE_ID:-$GITHUB_RUN_ID}"');
+      expect(receiptIx, greaterThan(uploadIx));
       expect(
         uploadIx,
         greaterThan(encIx),

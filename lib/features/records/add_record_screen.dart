@@ -447,6 +447,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen>
       _draftFault = false;
   int? _draftEpoch;
   String? _draftStaff;
+  String _draftSource = '';
 
   Map<String, TextEditingController> get _draftFields => {
     'name': nameCtl,
@@ -541,7 +542,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen>
     if (state != AppLifecycleState.resumed) _flushDraft();
   }
 
-  Future<void> _startDraft() async {
+  Future<void> _startDraft({String sourcePatient = ''}) async {
     if (!mounted ||
         widget.editEntry != null ||
         ref.read(subscriptionReadOnlyProvider))
@@ -552,12 +553,14 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen>
     if (ref.read(dbEncryptionKeyProvider) == null &&
         db.db.select('pragma database_list').first['file'] != '')
       return;
+    _draftSource = sourcePatient;
     _draftStaff = _staffKey();
     _draftEpoch = ref.read(accountEpochProvider);
     final store = _draft = VisitDraft(
       db,
       auth is SignedIn ? auth.user.uid : 'local',
       _draftStaff!,
+      sourcePatient: sourcePatient,
     );
     try {
       final previous = store.load();
@@ -702,6 +705,9 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen>
         _captureVisitSelection(originalId: '${draft['patient_id'] ?? ''}');
         _refreshFileCode(deep: true);
       });
+      if (selectedPatientId.isNotEmpty) {
+        unawaited(_startDraft(sourcePatient: selectedPatientId));
+      }
       if (widget.horizontal && widget.editEntry == null) {
         if (!_isDoc && selectedPatientId.isNotEmpty) {
           _desktopAmountFocus.requestFocus();
@@ -1449,6 +1455,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen>
       return;
     }
     final epoch = ref.read(accountEpochProvider);
+    _flushDraft();
     setState(() => _saving = true);
     var committed = false;
     var warning = '';
@@ -1689,9 +1696,10 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen>
         repos,
         config,
         input,
-        onCommit: _draftEnabled && _draftCurrent
-            ? _draft?.clearIfUnchanged
-            : null,
+        onCommit: _draftEnabled ? () {
+          if (!_draftCurrent) throw ArgumentError('تغيّرت الجلسة، أعد فتح الزيارة.');
+          _draft!.consume();
+        } : null,
       );
       _resetDraft();
       committed = true;
@@ -1756,6 +1764,14 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen>
           });
           _codeCandidate = ''; // يُعاد حسابُه بعد أن استُهلك رقمُ هذه الزيارة
           _refreshFileCode(deep: true); // مرشَّحُ المريض القادم
+          if (_draftEnabled && _draftSource.isNotEmpty) {
+            _draftEnabled = false;
+            for (final c in _draftFields.values) {
+              c.removeListener(_queueDraft);
+            }
+            WidgetsBinding.instance.removeObserver(this);
+            unawaited(_startDraft());
+          }
           if (_entryScroll.hasClients) _entryScroll.jumpTo(0);
           nameFocus.requestFocus();
         });

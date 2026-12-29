@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:dental_clinic_flutter/data/audit/recycle_bin.dart';
+import 'package:dental_clinic_flutter/data/audit/audit_trail.dart';
 import 'package:dental_clinic_flutter/data/db/local_db.dart';
 import 'package:dental_clinic_flutter/data/repositories/repositories.dart';
 import 'package:dental_clinic_flutter/features/records/visit_draft.dart';
@@ -52,6 +53,73 @@ void main() {
       expect(r.records.getAll(), hasLength(1));
     },
   );
+  test(
+    'a resumed draft commits once and cannot replace another patient draft',
+    () {
+      VisitDraft patient(String id) =>
+          VisitDraft(db, 'login', 'staff', sourcePatient: id);
+      final first = patient('a')..write({'amount': '13.65'});
+      final second = patient('a')..load();
+      patient('b').write({'amount': '1.25'});
+      expect(VisitDraft(db, 'login', 'staff').load(), isNull);
+      saveNewRecord(r, {}, form, onCommit: first.consume);
+      expect(
+        () => saveNewRecord(r, {}, form, onCommit: second.consume),
+        throwsArgumentError,
+      );
+      expect(r.records.getAll(), hasLength(1));
+      expect(patient('a').load(), isNull);
+      expect(patient('b').load()?['amount'], '1.25');
+    },
+  );
+
+  test(
+    'audit filters before pagination, respects account switches and omits synced writes',
+    () {
+      addTearDown(() => currentAuditStaff = '');
+      currentAuditStaff = 'manager';
+      r.appointments.upsertLocal({
+        'id': 'a',
+        'name': 'Hidden',
+        'date': '2026-12-01',
+      });
+      r.appointments.upsertLocal({
+        'id': 'a',
+        'name': 'Hidden',
+        'date': '2026-12-02',
+      });
+      recycleSingle(r.appointments, 'a');
+      r.appointments.upsert({'id': 'b', 'name': 'Cloud', 'date': '2026-12-03'});
+      currentAuditStaff = '';
+      db.transaction(() {
+        for (var i = 0; i < 605; i++) {
+          recordAudit(db, action: 'view.patient');
+        }
+      });
+      final page = auditPage(
+        db,
+        since: 0,
+        prefixes: ['appointment.'],
+        staff: 'manager',
+      );
+      expect(page.map((r) => r['action']), [
+        'appointment.delete',
+        'appointment.edit',
+        'appointment.add',
+      ]);
+      expect(page.toString(), isNot(contains('Hidden')));
+      expect(
+        auditPage(db, since: 0, prefixes: [], staff: '', limit: 3, offset: 605),
+        page,
+      );
+      db.setOwnerUid('other');
+      expect(readAudit(db), isEmpty);
+      expect(unpushedAudit(db), isEmpty);
+      expect(unpushedAuditCount(db), 0);
+      expect(auditPage(db, since: 0, prefixes: [], staff: ''), isEmpty);
+    },
+  );
+
   test('stale window cannot clear a more recent draft', () {
     final first = VisitDraft(db, 'login', 'a')..write({'amount': '0.10'});
     final second = VisitDraft(db, 'login', 'a')..load();
