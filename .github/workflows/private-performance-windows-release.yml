@@ -1,0 +1,117 @@
+name: Private performance Windows x64 Release
+on:
+  push:
+    branches: ['dot/build-windows-20261229-366b3dc']
+    paths: ['.github/workflows/private-performance-windows-release.yml']
+permissions:
+  contents: read
+concurrency:
+  group: private-performance-windows-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  SOURCE_SHA: '366b3dc76fa2dbcce1ba208735c3b1079cf7dabd'
+jobs:
+  release:
+    if: github.repository == 'abdulkarim994/Clinc_fultter_descktop' && github.ref == 'refs/heads/dot/build-windows-20261229-366b3dc'
+    runs-on: windows-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: build-helper
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: '366b3dc76fa2dbcce1ba208735c3b1079cf7dabd'
+          path: source
+          persist-credentials: false
+      - name: Verify pinned unmodified source
+        working-directory: source
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          test -z "$(git status --porcelain)"
+          echo "Verified exact pinned source."
+          echo "BUILD_NUM=$(tr -dc '0-9' < tool/build_number.txt)" >> "$GITHUB_ENV"
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.44.8'
+          channel: stable
+          cache: true
+      - name: Resolve dependencies
+        working-directory: source
+        shell: bash
+        run: flutter pub get
+      - name: Build exact-source obfuscated cloud-connected Windows x64 Release
+        working-directory: source
+        shell: bash
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          R2_WORKER: ${{ secrets.R2_WORKER }}
+          PHONE_IDENTITY: ${{ secrets.PHONE_IDENTITY }}
+          COLD_FETCH: ${{ secrets.COLD_FETCH }}
+          GOOGLE_WEB_CLIENT_ID: ${{ secrets.GOOGLE_WEB_CLIENT_ID }}
+        run: bash ../build-helper/tool/private_performance_release/build_windows.sh
+      - name: Package signed MSIX with existing publisher certificate if available
+        id: msix
+        working-directory: source
+        shell: pwsh
+        env:
+          CERT_B64: ${{ secrets.WINDOWS_CERT_BASE64 }}
+          CERT_PASS: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+          UPDATE_BASE: ''
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not $env:CERT_B64 -or -not $env:CERT_PASS) {
+            Write-Host 'Signing certificate unavailable; portable Release will be delivered.'
+            'signed=false' >> $env:GITHUB_OUTPUT
+            exit 0
+          }
+          $pfx = Join-Path $env:RUNNER_TEMP 'dental_signing.pfx'
+          $log = Join-Path $env:RUNNER_TEMP 'clinic-msix-private.log'
+          try {
+            [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:CERT_B64))
+            $env:CERT_B64 = ''
+            $env:HAS_CERT = 'true'
+            dart pub global activate msix 3.18.0 *> $log
+            if ($LASTEXITCODE) { throw 'MSIX tool unavailable' }
+            ./tool/package_windows.ps1 *> $log
+            if ($LASTEXITCODE) { throw 'MSIX packaging failed' }
+            Write-Host 'Existing publisher signed MSIX and package identity verified by source packaging script.'
+          } catch {
+            Write-Host 'Signed MSIX unavailable; preserving verified portable Release.'
+            Get-ChildItem 'build/windows/x64/runner/Release/*.msix' | Remove-Item -Force
+            'signed=false' >> $env:GITHUB_OUTPUT
+          } finally {
+            Remove-Item -LiteralPath $pfx,$log -Force -ErrorAction SilentlyContinue
+          }
+      - name: Verify x64 runtime and package private handoff
+        working-directory: source
+        shell: bash
+        env:
+          SIGNED_MSIX: ${{ steps.msix.outputs.signed }}
+        run: |
+          set -euo pipefail
+          python ../build-helper/tool/private_performance_release/pack_windows.py
+          temp="$(cygpath -u "$RUNNER_TEMP")"
+          recipient="../build-helper/tool/private_performance_release/recipient-cert.pem"
+          openssl x509 -in "$recipient" -noout -checkend 3600
+          openssl cms -encrypt -binary -aes-256-gcm -in "$temp/clinic-windows-private.zip" -outform DER -out "$temp/clinic-windows-private.zip.cms" -recip "$recipient" -keyopt rsa_padding_mode:oaep -keyopt rsa_oaep_md:sha256 -keyopt rsa_mgf1_md:sha256
+          rm -f "$temp/clinic-windows-private.zip"
+          echo "Verified x64 portable Release bundle; encrypted private handoff ready."
+      - name: Upload encrypted Windows artifact only
+        uses: actions/upload-artifact@v4
+        with:
+          name: encrypted-performance-windows-x64-366b3dc
+          path: ${{ runner.temp }}/clinic-windows-private.zip.cms
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+      - name: Clean transient package
+        if: always()
+        shell: bash
+        run: |
+          temp="$(cygpath -u "$RUNNER_TEMP")"
+          rm -f "$temp/clinic-windows-private.zip" "$temp/clinic-windows-private.zip.cms" "$temp/dental_signing.pfx" "$temp/clinic-msix-private.log"
