@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:dental_clinic_flutter/core/utils/ar_normalize.dart';
 import 'package:dental_clinic_flutter/data/cloud/clinic_permissions.dart';
 import 'package:dental_clinic_flutter/features/patients/patient_search_scope.dart';
 import 'dart:convert';
@@ -153,6 +154,123 @@ void main() {
     final h = f.repos.patientReads.readExactHeader(s);
     expect([h.count, h.gross, h.paid, h.remaining], [1, 10000, 2500, 7500]);
     expect(f.repos.patientReads.readVisitPage(s).items.single['id'], 'b');
+  });
+
+  test('appointment and image review is explicit, scoped and reversible', () {
+    final alias = 'p:${normPhone('0912345678')}:${normAr(name)}';
+    f.repos.appointments.upsert({
+      ...visit('appt'),
+      'patient_id': alias,
+      'phone': '0912345678',
+      'time': '14:00',
+    });
+    f.repos.xrays.upsert({
+      'id': 'image',
+      'patient_name': name,
+      'name': 'بانوراما',
+      'clinic_id': clinic,
+      'patient_id': null,
+      'file_key': 'abc.jpg',
+      'thumbnail_data': 'only-copy',
+      'upload_status': 'pending',
+      'created_at': '2026-11-07T10:00:00Z',
+    });
+    final review = ProfileHistoryReview(f.repos, scope(), () => true);
+    expect(review.legacy.searchPage(name, clinic: clinic).cards, isEmpty);
+    final cards = review.candidates().cards;
+    expect(cards.map((e) => e.table), ['appointments', 'xrays']);
+    expect(cards.first.service, contains('14:00'));
+    expect(cards.last.service, 'بانوراما');
+    expect(cards.last.name, name);
+    expect(cards.last.date, '2026-11-07');
+    expect(
+      review.legacy.readSelected(
+        cards.last,
+        allowedClinics: {clinic},
+        clinic: clinic,
+      ),
+      isNull,
+    );
+    review.link(cards.first);
+    expect(f.repos.appointments.getById('appt')!['patient_id'], id);
+    expect(() => review.link(cards.last), throwsStateError);
+    review.link(review.candidates().cards.single);
+    expect(f.repos.xrays.getById('image')!['patient_id'], id);
+    expect(review.candidates().cards, isEmpty);
+    final entries = review.journal();
+    expect(entries, hasLength(2));
+    for (final e in entries) {
+      review.undo(e.key);
+      expect(() => review.undo(e.key), throwsStateError);
+    }
+    final image = f.repos.xrays.getById('image')!;
+    expect(image['patient_id'], isNull);
+    expect(image['name'], 'بانوراما');
+    expect(image['file_key'], 'abc.jpg');
+    expect(image['upload_status'], 'pending');
+    expect(image['thumbnail_data'], 'only-copy');
+    expect(f.repos.appointments.getById('appt')!['patient_id'], alias);
+    expect(f.repos.appointments.getById('appt')!['time'], '14:00');
+    expect(
+      f.db.query(
+        "SELECT action FROM audit_events WHERE action LIKE 'history.%'",
+      ),
+      hasLength(4),
+    );
+  });
+
+  test('an ignored review journal write rolls the link back', () {
+    f.repos.appointments.upsert({...visit('a'), 'patient_id': null});
+    f.db.execute("""CREATE TRIGGER fail_review BEFORE INSERT ON sync_meta
+      WHEN NEW.key LIKE 'profile.link.%' BEGIN SELECT RAISE(IGNORE); END""");
+    final review = ProfileHistoryReview(f.repos, scope(), () => true);
+    final card = review.candidates().cards.single;
+    expect(() => review.link(card), throwsStateError);
+    expect(f.repos.appointments.getById('a')!['patient_id'], isNull);
+    expect(review.journal(), isEmpty);
+    expect(
+      f.db.query(
+        "SELECT action FROM audit_events WHERE action LIKE 'history.%'",
+      ),
+      isEmpty,
+    );
+  });
+
+  test('no breaks, foreign rows, contradictory links or deleted identities', () {
+    for (final item in [
+      'break',
+      'tombstone',
+      'alias',
+      'wrong',
+      'foreign',
+      'conflict',
+    ]) {
+      f.repos.appointments.upsert({
+        ...visit(item),
+        'patient_id': switch (item) {
+          'alias' => 'p:999:${normAr(name)}',
+          'tombstone' => 'other',
+          _ => null,
+        },
+        if (item == 'break') 'isBreak': 1,
+        if (item == 'wrong') 'clinic_id': 'ب',
+        if (item == 'alias') 'phone': '0912345678',
+      });
+    }
+    f.db.execute("UPDATE patients SET _deleted=1 WHERE id='other'");
+    f.db.execute(
+      "UPDATE appointments SET owner_uid='other' WHERE id='foreign'",
+    );
+    f.db.execute(
+      "UPDATE appointments SET data=json_set(data,'\$.patient_id','fake') WHERE id='conflict'",
+    );
+    final review = ProfileHistoryReview(f.repos, scope(), () => true);
+    final cards = review.candidates().cards;
+    expect(cards.map((e) => e.storageId), ['alias', 'conflict']);
+    for (final card in cards) {
+      expect(() => review.link(card), throwsStateError);
+    }
+    expect(review.journal(), isEmpty);
   });
 
   test('a debt installment blocks a historical move and a later undo', () {

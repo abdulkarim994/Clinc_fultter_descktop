@@ -289,11 +289,15 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
     return ph.isEmpty ? '' : 'p:$ph';
   }
 
-  void _openProfile(LedgerRow row) {
+  void _openProfile(LedgerRow row, {bool quickVisit = false}) {
     final repos = ref.read(reposProvider);
     final child = row.kind == 'p'
         ? repos.prosthetics.getById(row.id)
         : repos.records.getById(row.id);
+    if (quickVisit && child == null) {
+      _snack('تغيّر السجل. افتح ملف المريض من السجلات');
+      return;
+    }
     final target = resolvePatientProfileTarget(
       repos,
       name: row.name,
@@ -309,6 +313,26 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
     // shared factory (the old direct path used patientId: exactId).
     if (target == null) {
       _snack('تعذّر تحديد ملف المريض بدقة — افتحه من قائمة السجلات');
+      return;
+    }
+    if (quickVisit) {
+      final day = ledgerOpenDayOrNull(_day);
+      showQuickVisitSheet(
+        context,
+        name: target.name,
+        clinic: target.clinic,
+        phone: target.phone,
+        patientId: target.patientId,
+        initialDate: day,
+        onFullOptions: () {
+          if (!mounted) return;
+          openAddRecordSheet(
+            context,
+            initialDate: day,
+            initialPatient: target.visitDraft,
+          );
+        },
+      );
       return;
     }
     Navigator.of(
@@ -459,18 +483,7 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
                   label: 'زيارة سريعة جديدة',
                   onTap: () {
                     Navigator.pop(sheetCtx);
-                    showQuickVisitSheet(
-                      context,
-                      name: row.name,
-                      clinic: row.clinic == kNoClinic ? '' : row.clinic,
-                      phone: row.phone,
-                      // م356 — بتاريخ اليوم المفتوح في الدفتر.
-                      initialDate: ledgerOpenDayOrNull(_day),
-                      onFullOptions: () => openAddRecordSheet(
-                        context,
-                        initialDate: ledgerOpenDayOrNull(_day),
-                      ),
-                    );
+                    _openProfile(row, quickVisit: true);
                   },
                 ),
               if (staffAllowed('records.edit'))

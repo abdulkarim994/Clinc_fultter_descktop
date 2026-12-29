@@ -59,7 +59,7 @@ import '../patients/patients_logic.dart'
 import '../patients/patient_identity_guard.dart' show identityLinkTargets;
 import '../../data/db/local_db.dart' show parseRowDataInPlace;
 import '../patients/patients_tab.dart'
-    show addVisitDraftProvider, patientsRevProvider;
+    show patientsRevProvider;
 import '../print/treatment_tables.dart' show formatNumber;
 import '../../data/audit/audit_trail.dart' show recordAudit;
 import '../../data/sync/feature_flags.dart'
@@ -324,6 +324,7 @@ String _enDate(String iso) => iso.replaceAll('-', '/');
 /// عند ظهور الكيبورد، مع ترويسة وذيل حفظ خارج التمرير.
 Future<void> openAddRecordSheet(
   BuildContext context, {
+  Map<String, String>? initialPatient,
   Map<String, Object?>? editEntry,
   String editKind = 'r',
   Map<String, Object?>? editDebt,
@@ -341,6 +342,7 @@ Future<void> openAddRecordSheet(
       context,
       listen: false,
     ).read(addRecordDockProvider.notifier).state = AddRecordDockRequest(
+      initialPatient: initialPatient,
       editEntry: editEntry,
       editKind: editKind,
       editDebt: editDebt,
@@ -373,6 +375,7 @@ Future<void> openAddRecordSheet(
           resizeToAvoidBottomInset: true,
           body: AddRecordScreen(
             compact: true,
+            initialPatient: initialPatient,
             editEntry: editEntry,
             editKind: editKind,
             editDebt: editDebt,
@@ -393,6 +396,7 @@ class AddRecordScreen extends ConsumerStatefulWidget {
     this.compact = false,
     this.horizontal = false,
     this.onExpandedContent,
+    this.initialPatient,
     this.editEntry,
     this.editKind = 'r',
     this.editDebt,
@@ -426,6 +430,7 @@ class AddRecordScreen extends ConsumerStatefulWidget {
   /// والحفظ يستبدلها (إنشاء بالمدخلات الجديدة ثم حذفٌ متسلسل للأصل —
   /// بنفس مساري الحفظ والحذف المجرَّبين، لا مسار تعديل هشّ).
   final Map<String, Object?>? editEntry;
+  final Map<String, String>? initialPatient;
 
   /// نوع الأصل: r سجل، p تركيبة.
   final String editKind;
@@ -545,14 +550,16 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen>
   Future<void> _startDraft({String sourcePatient = ''}) async {
     if (!mounted ||
         widget.editEntry != null ||
-        ref.read(subscriptionReadOnlyProvider))
+        ref.read(subscriptionReadOnlyProvider)) {
       return;
+    }
     final db = ref.read(localDbProvider);
     final auth = ref.read(authProvider);
     if (auth is! SignedIn && ref.read(cloudConfigProvider) != null) return;
     if (ref.read(dbEncryptionKeyProvider) == null &&
-        db.db.select('pragma database_list').first['file'] != '')
+        db.db.select('pragma database_list').first['file'] != '') {
       return;
+    }
     _draftSource = sourcePatient;
     _draftStaff = _staffKey();
     _draftEpoch = ref.read(accountEpochProvider);
@@ -565,8 +572,9 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen>
     try {
       final previous = store.load();
       if (previous != null) {
-        if (!ref.read(writableClinicsProvider).contains(previous['clinic']))
+        if (!ref.read(writableClinicsProvider).contains(previous['clinic'])) {
           return;
+        }
         final resume = await showDialog<bool>(
           context: context,
           barrierDismissible: false,
@@ -589,8 +597,9 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen>
         );
         if (!_draftCurrent ||
             resume == null ||
-            !ref.read(writableClinicsProvider).contains(previous['clinic']))
+            !ref.read(writableClinicsProvider).contains(previous['clinic'])) {
           return;
+        }
         if (!resume) {
           store.clearIfUnchanged();
           _resetDraft();
@@ -600,18 +609,24 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen>
               previous[key] is String ? previous[key] as String : '';
           final config = ref.read(appConfigProvider);
           setState(() {
+            // The resumed form may have had its original patient cleared.
+            // Restore only the identity saved in this version of the draft.
+            _clearVisitSelection();
+            selectedPatient = '';
             for (final entry in _draftFields.entries) {
               entry.value.text = field(entry.key);
             }
             clinic = field('clinic');
             date = field('date');
-            if (visibleServices(config).contains(field('service')))
+            if (visibleServices(config).contains(field('service'))) {
               service = field('service');
+            }
             final payments = config['payments'];
             if ((payments is List ? payments : const ['كاش', 'تحويل']).contains(
               field('payment'),
-            ))
+            )) {
               payment = field('payment');
+            }
             hasAnalysis = previous['analysis'] == true;
             analysisPay = field('analysisPay');
             isDebt = previous['isDebt'] == true;
@@ -684,17 +699,17 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen>
     // {patient, clinic}: اسم مربوط + هاتف + عيادة مسبقة.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      final draft = ref.read(addVisitDraftProvider);
-      if (widget.horizontal && widget.editEntry == null && draft == null) {
+      if (widget.editEntry != null) return;
+      final draft = widget.initialPatient;
+      if (widget.horizontal && draft == null) {
         nameFocus.requestFocus();
       }
       if (draft == null) {
         unawaited(_startDraft());
         return;
       }
-      ref.read(addVisitDraftProvider.notifier).state = null;
       setState(() {
-        nameCtl.text = '${draft['name'] ?? ''}';
+        nameCtl.text = draft['name'] ?? '';
         selectedPatient = nameCtl.text.trim();
         if (jsTruthy(draft['phone'])) {
           phoneCtl.text = '${draft['phone']}';
@@ -702,13 +717,13 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen>
         if (jsTruthy(draft['clinic'])) {
           clinic = '${draft['clinic']}';
         }
-        _captureVisitSelection(originalId: '${draft['patient_id'] ?? ''}');
+        _captureVisitSelection(originalId: draft['patient_id'] ?? '');
         _refreshFileCode(deep: true);
       });
       if (selectedPatientId.isNotEmpty) {
         unawaited(_startDraft(sourcePatient: selectedPatientId));
       }
-      if (widget.horizontal && widget.editEntry == null) {
+      if (widget.horizontal) {
         if (!_isDoc && selectedPatientId.isNotEmpty) {
           _desktopAmountFocus.requestFocus();
         } else {

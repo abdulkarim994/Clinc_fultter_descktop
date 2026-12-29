@@ -12,6 +12,7 @@ import '../../records/add_record_screen.dart' show AddRecordScreen;
 /// كائنٌ ثابت بسيط — تبديل المرجع كافٍ لإعادة بناء الشِل.
 class AddRecordDockRequest {
   const AddRecordDockRequest({
+    this.initialPatient,
     this.editEntry,
     this.editKind = 'r',
     this.editDebt,
@@ -20,6 +21,7 @@ class AddRecordDockRequest {
 
   /// م356 — تاريخُ الإدخال الافتراضي (اليومُ المفتوحُ في دفتر اليوم).
   final String? initialDate;
+  final Map<String, String>? initialPatient;
 
   /// وضع التعديل: السجل/التركيبة الأصلية (null = زيارة جديدة).
   final Map<String, Object?>? editEntry;
@@ -138,10 +140,11 @@ class AddRecordSidePanel extends ConsumerWidget {
           Expanded(
             child: AddRecordScreen(
               key: ValueKey(
-                'panel-${request.isEdit ? '${request.editKind}-${request.editEntry!['id']}' : 'new-${request.initialDate ?? ''}'}',
+                'panel-${request.isEdit ? '${request.editKind}-${request.editEntry!['id']}' : 'new-${request.initialDate ?? ''}-${request.initialPatient?['patient_id'] ?? ''}-${request.initialPatient?['clinic'] ?? ''}'}',
               ),
               compact: true,
               horizontal: true,
+              initialPatient: request.initialPatient,
               editEntry: request.editEntry,
               editKind: request.editKind,
               editDebt: request.editDebt,

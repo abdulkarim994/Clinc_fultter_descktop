@@ -356,13 +356,18 @@ void main() {
       final phone = _live('lib/features/records/daily_income_screen.dart');
       expect(phone, contains('LedgerDayGestures('));
       expect(phone, contains('LedgerSwipeArea('), reason: 'م357 — السحبُ على الجدول');
-      expect(phone, contains('initialDate: ledgerOpenDayOrNull(_day)'));
+      expect(phone, contains('final day = ledgerOpenDayOrNull(_day)'));
       expect(phone.contains('getCurrentDate(),\n        )) {'), isFalse,
           reason: 'حارسُ اليوم المقفل على اليوم المفتوح');
       final home = _live('lib/features/desktop/screens/home_desktop.dart');
       expect(home, contains('LedgerDayGestures('));
       expect(home, contains('LedgerSwipeArea('), reason: 'م357 — السحبُ على الجدول');
-      expect(home, contains('initialDate: ledgerOpenDayOrNull(_day)'));
+      expect(home, contains('final day = ledgerOpenDayOrNull(_day)'));
+      for (final screen in [phone, home]) {
+        expect('initialDate: day,'.allMatches(screen), hasLength(2));
+        expect(screen, contains('initialPatient: target.visitDraft'));
+        expect(screen, contains('patientId: target.patientId'));
+      }
       expect(home, contains('dayTablesForProvider(day)'));
       expect(phone, contains('dayTablesForProvider(day)'));
       final add = _live('lib/features/records/add_record_screen.dart');

@@ -4369,6 +4369,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
       name: name,
       clinic: clinic,
       phone: _knownPhone(),
+      patientId: widget.patientId,
       onFullOptions: _addVisit,
     );
   }
@@ -4376,8 +4377,10 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
   /// زيارة جديدة — للرئيسية مربوطة بالمريض وعيادته (query الأصل).
   /// م58 — صار مسار «الخيارات الكاملة» من ورقة الزيارة السريعة.
   void _addVisit() {
+    if (!mounted) return;
     final phone = _knownPhone();
     ref.read(addVisitDraftProvider.notifier).state = {
+      'patient_id': widget.patientId,
       'name': name,
       'clinic': clinic,
       'phone': phone,
@@ -4399,7 +4402,9 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
         member.membership?.active == true &&
         member.membership?.tenantId == user.user.uid &&
         ref.read(reposProvider).db.getOwnerUid() == user.user.uid &&
-        ref.read(clinicsProvider).contains(clinic) &&
+        !ref.read(initialDataPendingProvider) &&
+        !ref.read(subscriptionReadOnlyProvider) &&
+        ref.read(writableClinicsProvider).contains(clinic) &&
         (staff == null || staffIsAdmin(staff)) &&
         staffAllowed('records.edit') &&
         staffAllowed('patients.phones');

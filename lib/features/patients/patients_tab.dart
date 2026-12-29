@@ -95,7 +95,7 @@ final openClinicProvider = StateProvider<String?>((ref) => null);
 
 /// مسودة «زيارة جديدة» من لوحة إجراءات المريض — تستهلكها الرئيسية
 /// (توأم query {patient, clinic} في الأصل).
-final addVisitDraftProvider = StateProvider<JMap?>((ref) => null);
+final addVisitDraftProvider = StateProvider<Map<String, String>?>((ref) => null);
 
 /// خريطة المرضى المجمعة — المصدر الواحد للبوابة والقوائم.
 final patientMapProvider = Provider<Map<String, PatientAgg>>((ref) {
@@ -491,7 +491,7 @@ final clinicPageRowsProvider =
 /// لاسمٍ نشيطٍ — زيادةٌ لا نقص. وهذا مُختبَرٌ في م317 لا مُدَّعىً هنا.
 ///
 /// ⚠️ والمفتاحُ نصٌّ لأنّ عائلةَ Riverpod تحتاج تكافؤاً بنيوياً، و`List`
-/// لا يُقايس بمحتواه. فالعياداتُ تُوصل بـ` ` (لا يقع في اسمِ عيادة).
+/// لا يُقايس بمحتواه. فالعياداتُ تُوصل بـ`\u0000` (لا يقع في اسمِ عيادة).
 typedef ClinicsPageKey = ({String clinicsJoined, int offset, int limit});
 
 /// فاصلُ مفتاحِ العائلة — محرفٌ لا يُكتب في اسمِ عيادة.
@@ -1942,7 +1942,8 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
                       subtitle: h.directorySubtitle, open: open, fileCode: h.fileCode),
                   nativeCards: {
                     for (final row in filtered)
-                      ?directoryIds![row]: (_) => _patientRow(row, cur, n),
+                      ?directoryIds![row]: (_) => _patientRow(row, cur, n,
+                          patientId: directoryIds[row] ?? ''),
                   },
                 )
               : filtered.isEmpty && ref.watch(initialDataPendingProvider)
@@ -1994,6 +1995,7 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
     String cur,
     String Function(Object?) n, {
     String? subtitle,
+    String patientId = '',
     String fileCode = '',
     VoidCallback? open,
   }) {
@@ -2020,6 +2022,7 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
             ? () => _toggleSelect(p)
             : () => _openProfile(
                 name,
+                patientId: patientId,
                 phone: p.agg.phone,
                 identity: p.agg.identity,
               ),
@@ -2152,7 +2155,7 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
                 IconButton(
                   key: Key('patient-more-$name'),
                   visualDensity: VisualDensity.compact,
-                  onPressed: () => _openMore(p),
+                  onPressed: () => _openMore(p, patientId),
                   icon: Icon(
                     Icons.more_vert_rounded,
                     size: 17,
@@ -2382,7 +2385,7 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
   }
 
   // ── لوحة الإجراءات السريعة ──
-  void _openMore(ClinicPatientRow p) {
+  void _openMore(ClinicPatientRow p, String patientId) {
     final name = p.agg.name;
     Widget action(Key key, IconData icon, String label, VoidCallback onTap) =>
         ListTile(
@@ -2442,7 +2445,7 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
                 Key('act-visit-$name'),
                 Icons.add_rounded,
                 'زيارة جديدة',
-                () => _addVisit(p),
+                () => _addVisit(p, patientId),
               ),
               // م171 — «حجز موعد» من لوحة إجراءات المريض (طلب المالك).
               if (staffAllowed('records.add'))
@@ -2458,6 +2461,7 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
                 'السجل الكامل',
                 () => _openProfile(
                   name,
+                  patientId: patientId,
                   phone: p.agg.phone,
                   identity: p.agg.identity,
                 ),
@@ -2474,6 +2478,7 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
                 'خطة العلاج',
                 () => _openProfile(
                   name,
+                  patientId: patientId,
                   phone: p.agg.phone,
                   identity: p.agg.identity,
                 ),
@@ -2484,6 +2489,7 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
                 'طباعة PDF',
                 () => _openProfile(
                   name,
+                  patientId: patientId,
                   print: true,
                   phone: p.agg.phone,
                   identity: p.agg.identity,
@@ -2525,17 +2531,23 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
   void _openProfile(
     String name, {
     bool print = false,
+    String patientId = '',
     String phone = '',
     String identity = '',
   }) {
     final target = resolvePatientProfileTarget(
       ref.read(reposProvider),
       name: name,
+      patientId: patientId,
       phone: phone,
       clinic: widget.clinicName,
       identity: identity,
       autoPrint: print,
     );
+    if (patientId.isNotEmpty && target?.patientId != patientId) {
+      _snack('تغيّر الملف. أعد اختيار المريض من السجلات');
+      return;
+    }
     if (target == null) {
       showLegacyVisits(context,name,widget.clinicName);
       return;
@@ -2648,31 +2660,32 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
 
   /// م58 — زيارة جديدة من قائمة المرضى: ورقة الزيارة السريعة نفسها
   /// (بلا مغادرة القائمة)، و«الخيارات الكاملة» تسلك المسار القديم.
-  void _addVisit(ClinicPatientRow p) {
-    // م119 — إضافة الزيارات صلاحية مستقلة.
+  void _addVisit(ClinicPatientRow p, String patientId) {
     if (!gateStaff(context, 'records.add')) return;
-    final phones = p.phones.split(' ');
-    final phone = phones.isNotEmpty ? phones.first : '';
+    final target = resolvePatientProfileTarget(
+      ref.read(reposProvider),
+      name: p.agg.name,
+      phone: p.agg.phone,
+      patientId: patientId,
+      clinic: widget.clinicName,
+      identity: p.agg.identity,
+    );
+    if (target == null || (patientId.isNotEmpty && target.patientId != patientId)) {
+      _snack('تعذّر تحديد الملف. افتح ملف المريض قبل تسجيل الزيارة.');
+      return;
+    }
     showQuickVisitSheet(
       context,
-      name: p.agg.name,
-      clinic: widget.clinicName,
-      phone: phone,
-      onFullOptions: () => _addVisitFull(p),
+      name: target.name,
+      clinic: target.clinic,
+      patientId: target.patientId,
+      phone: target.phone,
+      onFullOptions: () {
+        if (!mounted) return;
+        ref.read(addVisitDraftProvider.notifier).state = target.visitDraft;
+        ref.read(homeJumpProvider.notifier).state++;
+      },
     );
-  }
-
-  /// المسار القديم — توأم router.push home {patient, clinic}.
-  void _addVisitFull(ClinicPatientRow p) {
-    final phones = p.phones.split(' ');
-    ref.read(addVisitDraftProvider.notifier).state = {
-      'name': p.agg.name,
-      'clinic': widget.clinicName,
-      'phone': phones.isNotEmpty ? phones.first : '',
-    };
-    // القفز لتبويب الرئيسية عبر مزود الصدفة (استيراد دائري ممنوع —
-    // القيمة النصية مطابقة لمعرف التبويب).
-    ref.read(homeJumpProvider.notifier).state++;
   }
 
   /// تعديل بيانات المريض — الاسم والهاتفان باكتساح الجداول الأربعة.

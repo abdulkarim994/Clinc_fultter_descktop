@@ -139,14 +139,17 @@ class _Db implements LocalDb {
   late _Patients patients;
   int writes = 0;
   int transactions = 0;
+  int _draftWrites = 0;
   int queries = 0;
   @override
   T transaction<T>(T Function() body) {
-    transactions++;
+    final draftsBefore = _draftWrites;
     _depth++;
     try {
       return body();
     } finally {
+      // A local draft flush is independent of any clinical transaction.
+      if (_draftWrites == draftsBefore) transactions++;
       _depth--;
     }
   }
@@ -160,7 +163,7 @@ class _Db implements LocalDb {
   @override
   List<JMap> query(String sql, [List<Object?> params = const []]) {
     queries++;
-    if (sql.contains('p4_search_name')) {
+    if (sql.contains('p4_rank_local')) {
       for (final row in patients.store.rows.values) {
         registry.execute(
           'INSERT OR REPLACE INTO patients(id,name,phone,file_code,clinic_id) VALUES(?,?,?,?,?)',
@@ -181,9 +184,16 @@ class _Db implements LocalDb {
   }
 
   @override
-  JMap? queryFirst(String sql, [List<Object?> params = const []]) => null;
+  JMap? queryFirst(String sql, [List<Object?> params = const []]) =>
+      sql.contains('sync_meta') ? registry.queryFirst(sql, params) : null;
   @override
   void execute(String sql, [List<Object?> params = const []]) {
+    if (sql.contains('sync_meta') &&
+        params.first.toString().startsWith('local.visit.')) {
+      registry.execute(sql, params);
+      _draftWrites++;
+      return;
+    }
     writes++;
   }
 
@@ -301,6 +311,7 @@ void main() {
   Future<void> mount(
     WidgetTester t, {
     bool quick = false,
+    String patientId = '',
     bool desktop = false,
     JMap? editEntry,
   }) async {
@@ -324,6 +335,7 @@ void main() {
                       onPressed: () => showQuickVisitSheet(
                         context,
                         name: name,
+                        patientId: patientId,
                         clinic: 'ع1',
                         phone: phone,
                         onFullOptions: () {},
@@ -335,6 +347,14 @@ void main() {
                     child: AddRecordScreen(
                       compact: true,
                       horizontal: desktop,
+                      initialPatient: patientId.isEmpty
+                          ? null
+                          : {
+                              'name': name,
+                              'phone': phone,
+                              'clinic': 'ع1',
+                              'patient_id': patientId,
+                            },
                       editEntry: editEntry,
                       onSaved: () => saved++,
                     ),
@@ -542,6 +562,85 @@ void main() {
       await close(t);
     },
   );
+
+  for (final desktop in [false, true]) {
+    testWidgets('full options preserve the selected twin desktop=$desktop', (
+      t,
+    ) async {
+      repos.patients.store.rows['other'] = {
+        'id': 'other',
+        'name': name,
+        'phone': phone,
+        'file_code': '222ZZ',
+      };
+      await mount(t, desktop: desktop, patientId: id);
+      expect(text(t, 'rec-file-code'), code);
+      await t.enterText(find.byKey(const Key('rec-amount')), '120');
+      await tap(t, 'rec-save');
+      expect(saved, 1);
+      expect(repos.records.getAll().last['patient_id'], id);
+      await close(t);
+    });
+
+    testWidgets(
+      'quick keeps the selected twin and accepts only one tap desktop=$desktop',
+      (t) async {
+        repos.patients.store.rows['other'] = {
+          'id': 'other',
+          'name': name,
+          'phone': phone,
+          'file_code': '222ZZ',
+        };
+        await mount(t, quick: true, desktop: desktop, patientId: id);
+        expect(text(t, 'qv-file-code'), code);
+        final save = t
+            .widget<FilledButton>(find.byKey(const Key('qv-save')))
+            .onPressed!;
+        save();
+        save();
+        await settle(t);
+        expect(
+          repos.records
+              .getAll()
+              .where((r) => r['id'] != 'old')
+              .map((r) => r['patient_id']),
+          [id],
+        );
+        expect(repos.patients.getById('other')?['file_code'], '222ZZ');
+        await close(t);
+      },
+    );
+  }
+
+  testWidgets('quick refuses a save from the previous login', (t) async {
+    await mount(t, quick: true, patientId: id);
+    final save = t
+        .widget<FilledButton>(find.byKey(const Key('qv-save')))
+        .onPressed!;
+    final before = repos.snapshot();
+    container.read(accountEpochProvider.notifier).state++;
+    save();
+    await settle(t);
+    expect(repos.snapshot(), before);
+    await close(t);
+  });
+
+  testWidgets('quick refuses to fall back to the other file after deletion', (
+    t,
+  ) async {
+    await mount(t, quick: true, patientId: id);
+    repos.patients.store.rows.remove(id);
+    repos.patients.store.rows['other'] = {
+      'id': 'other',
+      'name': name,
+      'phone': phone,
+      'file_code': code,
+    };
+    final before = repos.snapshot();
+    await tap(t, 'qv-save');
+    expect(repos.snapshot(), before);
+    await close(t);
+  });
 
   testWidgets(
     'quick captures exact original identity and saves existing code',

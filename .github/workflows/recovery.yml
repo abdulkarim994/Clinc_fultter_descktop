@@ -11,6 +11,12 @@ on:
       - 'supabase/**/*_phase6_*.sql'
       - 'test/m330_phase0_rest_test.dart'
       - 'test/phase6*.dart'
+      - 'test/m399_visit_identity_ui_test.dart'
+      - 'test/m438_patient_identity_test.dart'
+      - 'test/product_stability_profile_test.dart'
+      - 'lib/data/repositories/legacy_history_search_repository.dart'
+      - 'lib/features/patients/profile_history_review.dart'
+      - 'lib/features/patients/quick_visit_sheet.dart'
       - 'lib/features/settings/system_health.dart'
       - 'lib/data/audit/**'
       - 'lib/data/repositories/base_repository.dart'
@@ -69,4 +75,6 @@ jobs:
       - run: |
           flutter test --no-pub --no-track-widget-creation --concurrency=3 -r expanded \
             test/phase6*_test.dart test/phase2_record_save_test.dart test/schema_parity_test.dart \
+            test/m399_visit_identity_ui_test.dart test/m438_patient_identity_test.dart \
+            test/product_stability_profile_test.dart test/phase4_legacy_history_search_test.dart \
             test/m79_phase2_test.dart test/m333_windows_hardening_test.dart test/m330_phase0_rest_test.dart test/m331_error_reporting_test.dart

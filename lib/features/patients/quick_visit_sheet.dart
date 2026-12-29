@@ -42,6 +42,7 @@ import '../records/record_saver.dart'
 import '../records/tooth_report_dialog.dart' show showToothReportDialog;
 import '../settings/analyses3.dart' show triAnalysesEnabled, triAnalysesPrice;
 import 'patients_tab.dart' show patientsRevProvider;
+import '../staff/staff_session.dart' show currentStaffProvider;
 import '../staff/staff_gate.dart' show gateStaff;
 import '../../core/widgets/app_toast.dart' show showAppToast;
 import '../../core/device/hardware_id.dart' show HardwareId;
@@ -57,6 +58,7 @@ Future<void> showQuickVisitSheet(
   required String name,
   required String clinic,
   String phone = '',
+  String patientId = '',
   required VoidCallback onFullOptions,
   // م356 — تاريخُ الإدخال الافتراضي (اليومُ المفتوحُ في دفتر اليوم)؛ null = اليوم.
   String? initialDate,
@@ -73,6 +75,7 @@ Future<void> showQuickVisitSheet(
           name: name,
           clinic: clinic,
           phone: phone,
+          patientId: patientId,
           onFullOptions: onFullOptions,
           initialDate: initialDate,
         ),
@@ -91,6 +94,7 @@ Future<void> showQuickVisitSheet(
         name: name,
         clinic: clinic,
         phone: phone,
+        patientId: patientId,
         onFullOptions: onFullOptions,
         initialDate: initialDate,
       ),
@@ -103,6 +107,7 @@ class _QuickVisitSheet extends ConsumerStatefulWidget {
     required this.name,
     required this.clinic,
     required this.phone,
+    required this.patientId,
     required this.onFullOptions,
     this.initialDate,
   });
@@ -110,6 +115,7 @@ class _QuickVisitSheet extends ConsumerStatefulWidget {
   final String name;
   final String clinic;
   final String phone;
+  final String patientId;
   final VoidCallback onFullOptions;
   final String? initialDate;
 
@@ -168,13 +174,22 @@ class _QuickVisitSheetState extends ConsumerState<_QuickVisitSheet> {
   @override
   void initState() {
     super.initState();
+    final db = ref.read(localDbProvider);
+    final owner = db.getOwnerUid();
+    final epoch = ref.read(accountEpochProvider);
+    final staff = ref.read(currentStaffProvider);
+    _active = () => mounted &&
+        epoch == ref.read(accountEpochProvider) &&
+        identical(db, ref.read(localDbProvider)) &&
+        owner == db.getOwnerUid() &&
+        identical(staff, ref.read(currentStaffProvider));
     // م390 — المرشَّحُ أو رقمُه القائم، بعد أوّل إطار (يحتاج ref).
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
+      if (!_active()) return;
       try {
         final repos = ref.read(reposProvider);
         final row = visitSelectionRow(repos,
-            name: widget.name, phone: widget.phone);
+            name: widget.name, phone: widget.phone, originalId: widget.patientId);
         selectedPatientId = '${row?['id'] ?? ''}';
         _originalFileCode = '${row?['file_code'] ?? ''}'.trim();
         setState(() {
@@ -207,6 +222,7 @@ class _QuickVisitSheetState extends ConsumerState<_QuickVisitSheet> {
 
   @override
   void dispose() {
+    fileCodeCtl.dispose();
     amountCtl.dispose();
     firstPayCtl.dispose();
     quickNoteCtl.dispose();
@@ -279,7 +295,20 @@ class _QuickVisitSheetState extends ConsumerState<_QuickVisitSheet> {
   void _snack(String msg) =>
       showAppToast(context, msg, duration: const Duration(milliseconds: 1600));
 
+  late final bool Function() _active;
+  bool _saving = false, _committed = false;
+
   Future<void> _save() async {
+    if (_saving || _committed || !_active()) return;
+    setState(() => _saving = true);
+    try {
+      await _submit();
+    } finally {
+      if (mounted && !_committed) setState(() => _saving = false);
+    }
+  }
+
+  Future<void> _submit() async {
     // م127 — بوابة دفاعية مركزية (كل المنادين محكومون أصلاً).
     if (!gateStaff(context, 'records.add')) return;
     if (!checkMoneyInput(context, [
@@ -328,16 +357,21 @@ class _QuickVisitSheetState extends ConsumerState<_QuickVisitSheet> {
         }
       }
     }
-    if (!mounted) return;
+    if (!mounted || !_active()) return;
     // م101 — تاريخ غير اليوم: أين يُحسب الإيراد؟ (الإلغاء = لا حفظ).
     final incomeDay = await askIncomeDay(context, date);
-    if (incomeDay == null || !mounted) return;
+    if (incomeDay == null || !mounted || !_active()) return;
     // م104 — يوم الاحتساب مقفول؟ تنبيه ومتابعة بالتأكيد فقط.
     if (!await confirmClosedDayWrite(
         context, ref.read(reposProvider).settings, incomeDay)) {
       return;
     }
-    if (!mounted) return;
+    if (!mounted || !_active()) return;
+    if (ref.read(initialDataPendingProvider) ||
+        !gateStaff(context, 'records.add') ||
+        ModalRoute.of(context)?.isCurrent == false) {
+      return;
+    }
     final ip = isProsthetic(service);
     late SaveRecordResult result;
     try {
@@ -345,7 +379,9 @@ class _QuickVisitSheetState extends ConsumerState<_QuickVisitSheet> {
       final cfg = ref.read(appConfigProvider);
       if (_identityError != null) throw ArgumentError(_identityError);
       if (selectedPatientId.isEmpty) {
-        visitSelectionRow(repos, name: widget.name, phone: widget.phone);
+        final row = visitSelectionRow(repos, name: widget.name,
+            phone: widget.phone, originalId: widget.patientId);
+        selectedPatientId = '${row?['id'] ?? ''}';
       }
       // Fixed identity: retain its opening code as evidence, not a fresh
       // candidate. Only an initially uncoded identity needs a final refresh.
@@ -403,23 +439,30 @@ class _QuickVisitSheetState extends ConsumerState<_QuickVisitSheet> {
       _snack(e is ArgumentError ? '${e.message}' : 'تعذّر الحفظ');
       return;
     }
-    // ── م390 — تثبيتُ رقمِ الملفِّ بعد نجاحِ الحفظ لا قبله ──
-    final codeOut = applyFileCodeAfterSave(
-      ref.read(reposProvider),
-      name: widget.name,
-      phone: widget.phone,
-      patientId: result.patientId,
-      typed: fileCodeCtl.text,
-      edited: fileCodeEdited,
-      fingerprint: HardwareId.raw ?? '',
-    );
+    // The visit is durable even if the optional file code fails.
+    _committed = true;
+    var message = result.followUpWarning;
+    try {
+      final codeOut = applyFileCodeAfterSave(
+        ref.read(reposProvider),
+        name: widget.name,
+        phone: widget.phone,
+        patientId: result.patientId,
+        typed: fileCodeCtl.text,
+        edited: fileCodeEdited,
+        fingerprint: HardwareId.raw ?? '',
+      );
+      if (codeOut.message.isNotEmpty) message = codeOut.message;
+    } catch (_) {
+      message = 'تم حفظ الزيارة. راجع رقم الملف قبل إضافة زيارة أخرى.';
+    }
     // نبضات الإسقاط: الملف والقوائم والمالية تتحدث فوراً.
     ref.read(patientsRevProvider.notifier).state++;
     ref.read(financeRevProvider.notifier).state++;
     Navigator.of(context).pop();
     final base = isDebt ? 'أُضيفت الزيارة وسُجل الدين' : 'تمت إضافة الزيارة';
     // لا تُغيَّر الرسالةُ حين لا شيءَ يُقال (انظر التعليقَ في نموذج الإضافة).
-    _snack(codeOut.message.isNotEmpty ? codeOut.message : base);
+    _snack(message.isNotEmpty ? message : base);
   }
 
   /// حقل التاريخ (منتقٍ) — مشترك بين التخطيطات.
@@ -975,7 +1018,7 @@ class _QuickVisitSheetState extends ConsumerState<_QuickVisitSheet> {
                 shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(26)),
               ),
-              onPressed: _save,
+              onPressed: _saving ? null : _save,
               icon: const Icon(Icons.check_rounded, size: 19),
               label: const Text('حفظ الزيارة',
                   style: TextStyle(
@@ -984,7 +1027,8 @@ class _QuickVisitSheetState extends ConsumerState<_QuickVisitSheet> {
             const SizedBox(height: 4),
             TextButton.icon(
               key: const Key('qv-full-options'),
-              onPressed: () {
+              onPressed: _saving ? null : () {
+                if (!_active()) return;
                 Navigator.of(context).pop();
                 widget.onFullOptions();
               },

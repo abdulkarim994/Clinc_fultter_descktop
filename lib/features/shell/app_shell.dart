@@ -32,6 +32,7 @@ import '../patients/patients_tab.dart'
     show
         PatientsTab,
         homeJumpProvider,
+        addVisitDraftProvider,
         openClinicProvider,
         patientSearchProvider;
 import '../appointments/appointments_logic.dart' show to12h;
@@ -513,10 +514,15 @@ class _AppShellScreenState extends ConsumerState<AppShellScreen> {
     }
     // نبضة «زيارة جديدة» من قائمة مرضى العيادة ⇒ الانتقال للرئيسية.
     ref.listen(homeJumpProvider, (prev, next) {
+      // Consume on dispatch. A rejected navigation or an existing desktop
+      // panel must never seed the next unrelated new visit.
+      final patient = ref.read(addVisitDraftProvider);
+      ref.read(addVisitDraftProvider.notifier).state = null;
       // مسار «إضافة زيارة» صار يفتح نموذج الإدخال كورقة سفلية بدل تبويب.
       if (!gateStaff(context, 'records.add')) return;
       openAddRecordSheet(
         context,
+        initialPatient: patient,
         initialDate: ledgerOpenDayOrNull(ref.read(ledgerDayProvider)),
       );
     });

@@ -131,6 +131,8 @@ void main() {
       '🔴 الملف يفتح بالمعرّف المطبَّع رغم اختلاف تشكيل الاسم المعروض — رقم الملف والمجاميع لا تصفر',
       (t) async {
     final repos = c.read(reposProvider);
+    // Profile reads require a live owner, including in the isolated DB.
+    repos.db.setOwnerUid('identity-test-owner');
     // صف المريض بمفتاح هوية الهاتف المطبَّع (normAr يطيّب «إدريس» ←
     // «ادريس» والتشكيل): الاسم المخزّن مطبَّع، والمعرّف n:مطبَّع.
     repos.patients.upsert({

@@ -586,28 +586,34 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
   // ── أفعال الصف (توأم لوحة إجراءات الهاتف) ─────────────────────────────────
 
   /// زيارة سريعة جديدة — ورقة الزيارة السريعة نفسها (م58 حرفياً).
-  void _addVisit(ClinicPatientRow p) {
+  void _addVisit(ClinicPatientRow p, String patientId) {
     // م119 — إضافة الزيارات صلاحية مستقلة.
     if (!gateStaff(context, 'records.add')) return;
-    final phones = p.phones.split(' ');
-    final phone = phones.isNotEmpty ? phones.first : '';
+    final target = resolvePatientProfileTarget(
+      ref.read(reposProvider),
+      name: p.agg.name,
+      phone: p.agg.phone,
+      clinic: p.agg.clinic,
+      patientId: patientId,
+      identity: p.agg.identity,
+    );
+    if (target == null || (patientId.isNotEmpty && target.patientId != patientId)) {
+      _snack('تعذّر تحديد الملف. افتح ملف المريض قبل تسجيل الزيارة.');
+      return;
+    }
     showQuickVisitSheet(
       context,
-      name: p.agg.name,
-      clinic: p.agg.clinic,
-      phone: phone,
-      onFullOptions: () => _addVisitFull(p),
+      name: target.name,
+      clinic: target.clinic,
+      patientId: target.patientId,
+      phone: target.phone,
+      onFullOptions: () => _addVisitFull(target),
     );
   }
 
-  /// المسار القديم — توأم router.push home {patient, clinic}.
-  void _addVisitFull(ClinicPatientRow p) {
-    final phones = p.phones.split(' ');
-    ref.read(addVisitDraftProvider.notifier).state = {
-      'name': p.agg.name,
-      'clinic': p.agg.clinic,
-      'phone': phones.isNotEmpty ? phones.first : '',
-    };
+  void _addVisitFull(PatientProfileTarget target) {
+    if (!mounted) return;
+    ref.read(addVisitDraftProvider.notifier).state = target.visitDraft;
     ref.read(homeJumpProvider.notifier).state++;
   }
 
@@ -853,7 +859,7 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
   // ── قائمة سياق البند ─────────────────────────────────────────────────────
 
   /// يبني عناصر قائمة السياق للبند المختار — بصلاحيات الهاتف نفسها.
-  List<CtxItem> _itemMenu(ClinicPatientRow p) {
+  List<CtxItem> _itemMenu(ClinicPatientRow p, String patientId) {
     final agg = p.agg;
     return [
       CtxItem(
@@ -868,7 +874,7 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
           'زيارة سريعة جديدة',
           icon: Icons.add_circle_rounded,
           keyId: 'records-quick-visit',
-          onTap: () => _addVisit(p),
+          onTap: () => _addVisit(p, patientId),
         ),
       // م171 — «حجز موعد» من الثلاث نقاط (طلب المالك): مسودة {اسم/هاتف/
       // عيادة} ثم تبويب المواعيد يفتح نموذجه معبأً.
@@ -1212,7 +1218,9 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
             onArchiveSelected: () => _archiveSelected(rows),
             onUnarchiveSelected: () => _unarchiveSelected(rows),
             pkeyOf: _pkey,
-            itemMenuBuilder: _itemMenu,
+            itemMenuBuilder: (p) => _itemMenu(
+              p, directoryIds?[p] ?? tileTarget(p)?.patientId ?? '',
+            ),
           ),
           detail: _analysesOpen
               // م155 — سجل التحاليل الثلاثية جدولاً منظماً في اللوح

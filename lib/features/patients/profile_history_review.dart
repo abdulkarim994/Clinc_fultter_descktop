@@ -2,11 +2,33 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import '../../core/search/normalize.dart';
+import '../../core/utils/ar_normalize.dart' show normAr;
+import '../../data/audit/audit_trail.dart' show recordAudit;
 import '../../data/repositories/legacy_history_search_repository.dart';
 import '../../data/repositories/repositories.dart';
 import 'patient_profile_reads.dart';
 
-typedef ReviewEntry = ({String key, String entity, String id, bool undone});
+typedef ReviewEntry = ({
+  String key,
+  String entity,
+  String id,
+  String date,
+  bool undone,
+});
+
+String _kind(String entity) => switch (entity) {
+  'records' => 'زيارة',
+  'prosthetics' => 'تركيبة',
+  'appointments' => 'موعد',
+  'xrays' => 'صورة أشعة',
+  _ => 'سجل',
+};
+
+String _caption(LegacyHistoryCard card) => [
+  _kind(card.table),
+  if (card.service.trim().isNotEmpty) card.service,
+  if (card.date.isNotEmpty) card.date,
+].join(' · ');
 
 /// Owner-only, explicit correction of one local history row. A name match
 /// creates a candidate, never a patient association.
@@ -55,6 +77,7 @@ class ProfileHistoryReview {
       clinic: scope.clinic,
       allowedClinics: {scope.clinic},
       exactName: true,
+      profileReview: true,
       after: after,
     );
   }
@@ -82,32 +105,51 @@ class ProfileHistoryReview {
     key: key,
     entity: data['table'] as String,
     id: data['id'] as String,
+    date: data['date'] as String? ?? '',
     undone: data['undo'] != null,
   );
 
   BaseRepository _repo(String entity) => switch (entity) {
     'records' => repos.records,
     'prosthetics' => repos.prosthetics,
+    'appointments' => repos.appointments,
+    'xrays' => repos.xrays,
     _ => throw StateError('Unsupported history source'),
   };
 
   Map<String, Object?> _row(String entity, String id) {
     final row = _repo(entity).getById(id);
+    // Legacy JSON overlays physical columns. Reject a mismatch even on undo.
+    final stored = repos.db.queryFirst(
+      'SELECT patient_id,patient_name,clinic_id,_hlc FROM $entity '
+      'WHERE id=? AND owner_uid=? AND _deleted=0',
+      [id, scope.ownerUid],
+    );
     if (row == null ||
+        stored == null ||
+        row['_hlc'] != stored['_hlc'] ||
+        row['patient_id'] != stored['patient_id'] ||
+        row['patient_name'] != stored['patient_name'] ||
+        stored['patient_name'] != scope.name ||
+        ('${stored['clinic_id'] ?? ''}'.isNotEmpty &&
+            stored['clinic_id'] != scope.clinic) ||
+        (entity == 'appointments' &&
+            !const {null, '', 0, false}.contains(row['isBreak'])) ||
         row['id'] != id ||
         row['owner_uid'] != scope.ownerUid ||
         (row['clinic'] ?? row['clinic_id']) != scope.clinic ||
-        normalizeSearchName('${row['name'] ?? row['patient_name']}') !=
-            normalizeSearchName(scope.name)) {
+        (entity != 'xrays' &&
+            (row['name'] ?? row['patient_name']) != scope.name)) {
       throw StateError('History row changed');
     }
     return row;
   }
 
   // A visit referenced by a payment cannot move independently of its debt.
-  bool _dependent(String id) =>
+  bool _dependent(String entity, String id) =>
+      (entity == 'records' || entity == 'prosthetics') &&
       repos.db.queryFirst(
-        """
+            """
     SELECT 1 FROM debts d WHERE d._deleted=0 AND d.owner_uid=?
     AND CASE WHEN json_valid(d.data) THEN
       ? IN (json_extract(d.data,'\$.recordId'),json_extract(d.data,'\$.record_id'),
@@ -119,14 +161,15 @@ class ProfileHistoryReview {
         ELSE 0 END)
       ELSE 1 END LIMIT 1
     """,
-        [scope.ownerUid, id, id],
-      ) !=
-      null;
+            [scope.ownerUid, id, id],
+          ) !=
+          null;
 
   void link(LegacyHistoryCard card) => repos.db.transaction(() {
     final target = _check();
     if (legacy.readSelected(
               card,
+              profileReview: true,
               allowedClinics: {scope.clinic},
               clinic: scope.clinic,
             ) ==
@@ -144,6 +187,11 @@ class ProfileHistoryReview {
     final sourcePhones = phones(row), targetPhones = phones(target);
     final code = '${row['file_code'] ?? row['fileCode'] ?? ''}'.trim();
     final previous = row['patient_id'];
+    final nameKey = normAr(card.name);
+    // A phone alias is valid only with matching independent evidence.
+    final verifiedAlias = sourcePhones
+        .intersection(targetPhones)
+        .any((phone) => previous == 'p:$phone:$nameKey');
     if ((sourcePhones.isNotEmpty &&
             targetPhones.isNotEmpty &&
             sourcePhones.intersection(targetPhones).isEmpty) ||
@@ -151,7 +199,9 @@ class ProfileHistoryReview {
         (previous != null &&
             previous != '' &&
             previous != card.name &&
-            previous != 'n:${normalizeSearchName(card.name)}') ||
+            previous != 'n:$nameKey' &&
+            previous != 'n:${normalizeSearchName(card.name)}' &&
+            !verifiedAlias) ||
         [
           'isDebt',
           'isDebtPayment',
@@ -160,12 +210,14 @@ class ProfileHistoryReview {
           'analysisOf',
           'prostheticId',
         ].any((k) => !const {null, '', 0, false}.contains(row[k])) ||
-        _dependent(card.storageId)) {
+        _dependent(card.table, card.storageId)) {
       throw StateError('Conflicting identity or dependent history');
     }
-    _repo(
-      card.table,
-    ).updateLocal(card.storageId, {'patient_id': scope.patientId});
+    _repo(card.table).upsertLocal(
+      {...row, 'patient_id': scope.patientId}..remove('data'),
+      base: row,
+      inferPatientId: false,
+    );
     final saved = _row(card.table, card.storageId);
     if (saved['patient_id'] != scope.patientId || saved['_hlc'] == null) {
       throw StateError('Link failed');
@@ -176,12 +228,24 @@ class ProfileHistoryReview {
       jsonEncode({
         'table': card.table,
         'id': card.storageId,
+        'date': card.date,
         'prior': previous,
         'hlc': saved['_hlc'],
       }),
       scope.ownerUid,
     ]);
+    _finish('history.link', card.table, card.storageId);
   });
+
+  void _finish(String action, String entity, String id) {
+    if (repos.db.db.updatedRows != 1) throw StateError('Journal write failed');
+    recordAudit(
+      repos.db,
+      action: action,
+      entity: entity,
+      entityId: entity == 'xrays' ? null : id,
+    );
+  }
 
   void undo(String key) => repos.db.transaction(() {
     _check();
@@ -198,24 +262,32 @@ class ProfileHistoryReview {
     final entry = _entry(key, data);
     final row = _row(entry.entity, entry.id);
     if (entry.undone ||
-        _dependent(entry.id) ||
+        _dependent(entry.entity, entry.id) ||
         row['patient_id'] != scope.patientId ||
         row['_hlc'] != data['hlc'] ||
         (data['prior'] != null &&
-            repos.patients.getById(data['prior'] as String) != null)) {
+            repos.db.queryFirst('SELECT 1 FROM patients WHERE id=?', [
+                  data['prior'],
+                ]) !=
+                null)) {
       throw StateError('A later edit prevents undo');
     }
     _repo(entry.entity).upsertLocal(
-      {...row, 'patient_id': data['prior']},
+      {...row, 'patient_id': data['prior']}..remove('data'),
       base: row,
       inferPatientId: false,
     );
-    data['undo'] = _row(entry.entity, entry.id)['_hlc'];
+    final restored = _row(entry.entity, entry.id);
+    if (restored['patient_id'] != data['prior'] || restored['_hlc'] == null) {
+      throw StateError('Undo failed');
+    }
+    data['undo'] = restored['_hlc'];
     repos.db.execute('UPDATE sync_meta SET value=? WHERE key=? AND user_id=?', [
       jsonEncode(data),
       key,
       scope.ownerUid,
     ]);
+    _finish('history.undo', entry.entity, entry.id);
   });
 }
 
@@ -251,9 +323,13 @@ Future<void> showHistoryReview(
         SELECT count(*) n FROM records WHERE _deleted=0 AND owner_uid=? AND patient_id=?
           AND coalesce(nullif(clinic,''),clinic_id)=?
         UNION ALL SELECT count(*) FROM prosthetics WHERE _deleted=0 AND owner_uid=? AND patient_id=?
+          AND coalesce(json_extract(data,'\$.clinic'),clinic_id)=?
+        UNION ALL SELECT count(*) FROM appointments WHERE _deleted=0 AND owner_uid=? AND patient_id=?
+          AND coalesce(nullif(clinic,''),clinic_id)=?
+        UNION ALL SELECT count(*) FROM xrays WHERE _deleted=0 AND owner_uid=? AND patient_id=?
           AND coalesce(json_extract(data,'\$.clinic'),clinic_id)=?)""",
                         [
-                          for (int i = 0; i < 2; i++) ...[
+                          for (int i = 0; i < 4; i++) ...[
                             review.scope.ownerUid,
                             review.scope.patientId,
                             review.scope.clinic,
@@ -273,8 +349,13 @@ Future<void> showHistoryReview(
             ],
           );
         }
-        final description =
-            '${review.scope.name} · ${review.scope.clinic} · ملف ${target['file_code'] ?? review.scope.patientId}';
+        final description = [
+          review.scope.name,
+          review.scope.clinic,
+          if ('${target['file_code'] ?? ''}'.isNotEmpty)
+            'ملف ${target['file_code']}',
+          if ('${target['phone'] ?? ''}'.isNotEmpty) '${target['phone']}',
+        ].join(' · ');
         Future<void> run(String label, VoidCallback action) async {
           final ok = await showDialog<bool>(
             context: ctx,
@@ -344,13 +425,13 @@ Future<void> showHistoryReview(
                     const Text('لا توجد عمليات ربط على هذا الجهاز'),
                   for (final c in candidates.cards)
                     ListTile(
-                      title: Text('${c.service} · ${c.date}'),
+                      title: Text(_caption(c)),
                       subtitle: Text(
                         c.phone.isEmpty ? 'لا يوجد هاتف' : c.phone,
                       ),
                       trailing: TextButton(
                         onPressed: () => run(
-                          'ربط ${c.service} بتاريخ ${c.date}؟\n${c.phone.isEmpty ? 'بلا هاتف' : c.phone} · ${c.storageId}',
+                          'ربط ${_caption(c)}؟\n${c.phone.isEmpty ? 'بلا هاتف' : c.phone}',
                           () => review.link(c),
                         ),
                         child: const Text('ربط'),
@@ -358,13 +439,13 @@ Future<void> showHistoryReview(
                     ),
                   for (final e in entries)
                     ListTile(
-                      title: Text(e.entity == 'records' ? 'زيارة' : 'تركيبة'),
-                      subtitle: Text(e.id),
+                      title: Text(_kind(e.entity)),
+                      subtitle: e.date.isEmpty ? null : Text(e.date),
                       trailing: e.undone
                           ? const Text('تم التراجع')
                           : TextButton(
                               onPressed: () => run(
-                                'التراجع عن الربط؟',
+                                'التراجع عن ربط ${_kind(e.entity)} ${e.date}؟',
                                 () => review.undo(e.key),
                               ),
                               child: const Text('تراجع'),

@@ -26,6 +26,13 @@ class PatientProfileTarget {
   final String phone;
   final String phone2;
   final String fileCode;
+
+  Map<String, String> get visitDraft => {
+    'patient_id': patientId,
+    'name': name,
+    'phone': phone,
+    'clinic': clinic,
+  };
 }
 
 /// Resolves a clicked row to a live registry identity using local reads only.

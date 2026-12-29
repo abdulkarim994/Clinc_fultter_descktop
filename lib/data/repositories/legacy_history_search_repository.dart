@@ -56,9 +56,16 @@ class LegacyHistorySearchRepository {
       ELSE coalesce($fallback, '') END
     ELSE coalesce($fallback, '') END''';
 
-  String _eligible(String table, List<Object?> args, Set<String>? allowed, String? clinic) {
+  String _clinic(String table) => _text('clinic', switch (table) {
+    'records' => 'h.clinic',
+    'appointments' => "coalesce(nullif(h.clinic,''), h.clinic_id)",
+    _ => 'h.clinic_id',
+  });
+
+  String _eligible(String table, List<Object?> args, Set<String>? allowed,
+      String? clinic, bool profileReview) {
     final owner = _db.getOwnerUid();
-    final effectiveClinic = _text('clinic', table == 'records' ? 'h.clinic' : 'h.clinic_id');
+    final effectiveClinic = _clinic(table);
     final clauses = <String>[
       'h._deleted = 0', "trim(h.id) <> ''",
       // Never permit a payload ID to redirect a storage witness.
@@ -72,7 +79,24 @@ class LegacyHistorySearchRepository {
           AND json_extract(h.data, '\$.patient_id') <> ''
           AND p.id = json_extract(h.data, '\$.patient_id')))''',
     ];
-    if (owner != null) {
+    if (profileReview) {
+      if (owner == null || owner.isEmpty || clinic == null ||
+          clinic.trim().isEmpty || allowed?.contains(clinic) != true) {
+        return '0';
+      }
+      // Manual reassignment requires explicit ownership and agreement between
+      // stored columns and payload. Never inherit an unowned legacy row.
+      clauses.addAll([
+        'h.owner_uid = ?',
+        "(nullif(trim(h.clinic_id),'') IS NULL OR trim(h.clinic_id) = ?)",
+        "(h.data IS NULL OR (json_valid(h.data) AND json_type(h.data) = 'object'))",
+        if (table == 'appointments') ...[
+          "(nullif(trim(h.clinic),'') IS NULL OR trim(h.clinic) = ?)",
+          "coalesce(json_extract(h.data, '\$.isBreak'), 0) IN (0,'')",
+        ],
+      ]);
+      args.addAll([owner, clinic, if (table == 'appointments') clinic]);
+    } else if (owner != null) {
       clauses.add(LocalDb.ownerPredicate('h.'));
       args.add(owner);
     }
@@ -101,19 +125,24 @@ class LegacyHistorySearchRepository {
   }
 
   String _projection(String table) => '''SELECT '$table' AS source_table,
-    ${_text(table == 'records' ? 'service' : 'type', table == 'records' ? 'h.service' : 'h.type')} AS service,
-    ${_text('date', 'h.date')} AS date,
+    ${switch(table) {
+      'xrays' => "substr(${_text('name', "''")},1,60)",
+      'appointments' => "trim(${_text('service', 'h.service')} || ' ' || coalesce(h.time,''))",
+      'prosthetics' => _text('type', 'h.type'),
+      _ => _text('service', 'h.service'),
+    }} AS service,
+    ${table == 'xrays' ? "substr(coalesce(h.created_at,''),1,10)" : _text('date', 'h.date')} AS date,
     h.id AS storage_id, h.rowid AS source_rowid,
-    ${_text('name', 'h.patient_name')} AS name,
-    ${_text('clinic', table == 'records' ? 'h.clinic' : 'h.clinic_id')} AS clinic,
+    ${table == 'xrays' ? "coalesce(h.patient_name,'')" : _text('name', 'h.patient_name')} AS name,
+    ${_clinic(table)} AS clinic,
     ${_text('phone', "''", numeric: true)} AS phone,
     ${_text('phone2', "''", numeric: true)} AS phone2''';
 
   LegacyHistoryPage searchPage(String query, {
     Set<String>? allowedClinics, String? clinic,
-    LegacyHistoryCursor? after, int limit = 20, bool exactName=false,
+    LegacyHistoryCursor? after, int limit = 20, bool exactName=false, bool profileReview = false,
   }) {
-    if (query.trim().isEmpty || (allowedClinics?.isEmpty ?? false)) {
+    if ((profileReview && !exactName) || query.trim().isEmpty || (allowedClinics?.isEmpty ?? false)) {
       return const LegacyHistoryPage([]);
     }
     registerPatientSearchFunctions(_db);
@@ -125,8 +154,8 @@ class LegacyHistorySearchRepository {
       return ' AND h.patient_name=?';
     }
     final sources = [
-      for (final table in ['records', 'prosthetics'])
-        '${_projection(table)} FROM $table h WHERE ${_eligible(table, args, allowedClinics, clinic)}${exact()}',
+      for (final table in ['records', 'prosthetics', if (profileReview) ...['appointments', 'xrays']])
+        '${_projection(table)} FROM $table h WHERE ${_eligible(table, args, allowedClinics, clinic, profileReview)}${exact()}',
     ];
     final size = limit.clamp(1, 20);
     args.addAll([normalizeSearchName(query), normalizeSearchPhone(query), isPhoneLikeQuery(query) ? 1 : 0]);
@@ -166,13 +195,15 @@ class LegacyHistorySearchRepository {
   /// Materializes scalar facts for exactly one authorized source, never totals.
   LegacyHistorySource? readSelected(LegacyHistoryCard card, {
     required Set<String>? allowedClinics, required String? clinic,
+    bool profileReview = false,
   }) {
-    if (!const {'records', 'prosthetics'}.contains(card.table) ||
+    if ((!const {'records', 'prosthetics'}.contains(card.table) &&
+         !(profileReview && const {'appointments', 'xrays'}.contains(card.table))) ||
         card.revision != revision) {
       return null;
     }
     final args = <Object?>[];
-    final eligible = _eligible(card.table, args, allowedClinics, clinic);
+    final eligible = _eligible(card.table, args, allowedClinics, clinic, profileReview);
     args.addAll([card.storageId, card.sourceRowid]);
     final rows = _db.query('''${_projection(card.table)},
       ${_text('notes', "''")} AS notes
