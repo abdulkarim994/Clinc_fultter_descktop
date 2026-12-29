@@ -50,6 +50,53 @@ KEYS = {
 AUTH_COLUMNS = 's.id,s.email,s.created_at,s.last_sign_in_at,s.email_confirmed_at'
 
 
+# The control totals are calculated by PostgreSQL, independently of the
+# Python importer. Keep them inside the encrypted manifest, never in the job log.
+MONEY_FIELDS = ('amount', 'total', 'totalAmount', 'total_amount', 'paidAmount',
+                'paid_amount', 'remaining', 'labValue', 'doctorShare', 'clinicShare',
+                '_fullAmount', '_docAmount', 'prosUnitPrice')
+# Aggregate exactly the rows in this page. Avoid a second unbounded scan
+# over years of patient history or a separate snapshot for control sums.
+PAGE_CONTROLS = {
+    'public.sync_rows': """
+      select 'sync' as section, s.user_id::text as account, s.entity as scope,
+             s.clinic_id as clinic, v.key as field, v.value #>> '{}' as amount
+      from batch s cross join lateral jsonb_each(s.payload) v
+      where not s._deleted and v.key in (""" + ','.join("'" + k + "'" for k in MONEY_FIELDS) + """)
+      union all
+      select 'sync', s.user_id::text, s.entity, s.clinic_id, 'installments.amount', i.item->>'amount'
+      from batch s
+      cross join lateral jsonb_array_elements(case when jsonb_typeof(s.payload->'installments')='array'
+        then s.payload->'installments' else '[]'::jsonb end) i(item)
+      where not s._deleted and (i.item->'_deleted' is null or i.item->'_deleted' in
+        ('null'::jsonb, 'false'::jsonb, '0'::jsonb, '""'::jsonb))
+    """,
+    'app_private.money_month_close': """
+      select 'close' as section, c.tenant_id::text as account, c.month as scope,
+             c.clinic_key as clinic, v.key as field, v.value::text as amount
+      from batch c cross join lateral jsonb_each(c.fields) v
+      where jsonb_typeof(v.value)='number'
+    """,
+}
+
+
+def page_sql(table, batch, order):
+    order = order.replace('s.', 't.')
+    if table not in PAGE_CONTROLS:
+        return f'select row_to_json(t)::text as line from ({batch}) t order by {order}'
+    return f"""
+      with batch as materialized ({batch}), entries as ({PAGE_CONTROLS[table]}), sums as (
+        select section, account, scope, clinic, field, sum(amount::numeric)::text as total
+        from entries where amount ~ '^-?[0-9]+([.][0-9]+)?$'
+        group by section,account,scope,clinic,field
+      )
+      select row_to_json(t)::text as line, case when row_number() over (order by {order})=1 then
+        (select coalesce(json_agg(json_build_array(section,account,scope,clinic,field,total)), '[]')
+         from sums) end as controls
+      from batch t order by {order}
+    """
+
+
 def require(ok, reason):
     if not ok:
         raise ValueError(reason)
@@ -96,7 +143,7 @@ def filename(table):
     return table.removeprefix('public.').replace('.', '_') + '.ndjson.gz'
 
 
-def capture(query, table, path, page=1000):
+def capture(query, table, path, page=1000, controls=None):
     keys = KEYS[table].split()
     select = AUTH_COLUMNS if table == 'auth.users' else 's.*'
     order = ','.join('s.' + k for k in keys)
@@ -112,10 +159,13 @@ def capture(query, table, path, page=1000):
                 cols = ','.join('c.' + k for k in keys)
                 after = (f"where ({order}) > (select {cols} from jsonb_populate_record("
                          f"null::{table},convert_from(decode('{token}','base64'),'UTF8')::jsonb) c)")
-            rows = query(f'select row_to_json(t)::text as line from (select {select} '
-                         f'from {table} s {after} order by {order} limit {page}) t')
+            batch = f'select {select} from {table} s {after} order by {order} limit {page}'
+            rows = query(page_sql(table, batch, order))
             if not rows:
                 break
+            if table in PAGE_CONTROLS and controls is not None:
+                require(isinstance(rows[0]['controls'], list), 'missing controls')
+                controls.extend(rows[0]['controls'])
             for item in rows:
                 # Do not round PostgreSQL numeric fields through Python floats.
                 out.write(item['line'].encode('utf-8') + b'\n')
@@ -138,13 +188,14 @@ def export(root, query=request, page=1000, objects=None):
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     name = f'backup_{stamp}'
     files = {}
+    controls = []
     with tempfile.TemporaryDirectory(dir=root) as work:
         work = Path(work)
         for table in KEYS:
             file = work / filename(table)
             if table == 'public.sync_rows':
                 before = fingerprint(query)
-            count = capture(query, table, file, page)
+            count = capture(query, table, file, page, controls)
             if table == 'public.sync_rows':
                 require(before == fingerprint(query) and int(before['n']) == count,
                         'sync changed during export')
@@ -171,7 +222,7 @@ def export(root, query=request, page=1000, objects=None):
         manifest = {'format': 2, 'created_utc': stamp,
                     'project_ref': os.environ.get('SUPABASE_PROJECT_REF', PROJECT),
                     'sync_rows_expected': int(before['n']), 'files': files,
-                    'sync': before, 'object_mirror': objects is not None}
+                    'sync': before, 'controls': controls, 'object_mirror': objects is not None}
         (work / 'MANIFEST.json').write_text(json.dumps(manifest), encoding='utf8')
         target = root / (name + '.tar.gz')
         with tarfile.open(work / 'sealed.tmp', 'w:gz') as tar:

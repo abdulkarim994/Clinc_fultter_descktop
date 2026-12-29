@@ -9,6 +9,9 @@ import secrets
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
+
+import backup_receipt
 
 import psycopg2
 from psycopg2.extras import RealDictCursor
@@ -35,7 +38,7 @@ class Recovery(unittest.TestCase):
         self.assertTrue(self.cur.fetchone()['ok'])
         self.cur.execute('create schema auth; create schema app_private; create schema clinic_rpc_v5')
         self.cur.execute("""create table public.sync_rows(user_id text,entity text,id text,
-                         payload jsonb, _deleted boolean, server_seq bigint);
+                         payload jsonb, _deleted boolean, server_seq bigint, clinic_id text);
                          create table auth.users(id text,email text,created_at date,
                          last_sign_in_at date,email_confirmed_at date,encrypted_password text);
                          insert into auth.users(id,encrypted_password) values('center','secret');
@@ -62,6 +65,24 @@ class Recovery(unittest.TestCase):
     def query(self, sql):
         self.cur.execute(sql)
         return self.cur.fetchall()
+
+    def test_server_control_totals(self):
+        self.cur.execute("""insert into public.sync_rows values
+            ('center','debts','1','{"total_amount":"150.10","installments":[
+               {"amount":0.01},{"amount":"0.09"},{"amount":12,"_deleted":true}]}',false,2504,'A'),
+            ('center','debts','2','{"total_amount":"1.20"}',true,2505,'A')""")
+        self.assertEqual(restore(export(self.root,self.query))['balances'], 6)
+
+        def wrong_total(sql):
+            data = self.query(sql)
+            if data and 'as controls' in sql and 'from public.sync_rows' in sql and any(
+                    r[4] == 'installments.amount' for r in data[0]['controls']):
+                payments, = [r for r in data[0]['controls'] if r[4] == 'installments.amount']
+                self.assertEqual(payments[-1],'0.10')
+                payments[-1] = '0.11'
+            return data
+        with self.assertRaisesRegex(ValueError, 'server balances mismatch'):
+            restore(export(self.root,wrong_total))
 
     def test_legacy_backup(self):
         stamp = '20261228T122900Z'
@@ -147,7 +168,38 @@ class Recovery(unittest.TestCase):
             export(self.root, self.query)
         self.assertFalse(list(self.root.glob('backup_*.tar.gz')))
 
-    def test_admin_monitor(self):
+    def test_verified_receipts(self):
+        self.install_monitor()
+        source = dict(path='.github/workflows/backup.yml',head_branch='main',
+                      conclusion='success',event='schedule')
+        artifact = dict(name='dentshine-backup-42', expired=False, size_in_bytes=1800,
+                        created_at='2020-12-28T12:29:00Z', expires_at='2099-12-28T12:29:00Z')
+        report = dict(elapsed_ms=30, unresolved_links=7, format=1, object_mirror=False)
+
+        def metadata(path):
+            return dict(artifacts=[artifact]) if path.endswith('/artifacts') else source
+
+        def manage(sql, *, write):
+            self.assertTrue(write)
+            return self.query(sql)
+
+        with mock.patch.dict(os.environ, GITHUB_RUN_ID='77'), \
+                mock.patch.object(backup_receipt, 'fetch', metadata), \
+                mock.patch.object(backup_receipt, 'request', manage):
+            backup_receipt.receipt(42, report)
+            backup_receipt.receipt(42, dict(report, elapsed_ms=40))
+            with self.assertRaisesRegex(ValueError,'missing receipt'):
+                backup_receipt.receipt(42, dict(report, format=2))
+            artifact['expired'] = True
+            with self.assertRaises(ValueError):
+                backup_receipt.receipt(42, report)
+            source['event'] = 'pull_request'
+            with self.assertRaisesRegex(ValueError, 'invalid source'):
+                backup_receipt.receipt(42, report)
+        self.assertEqual(self.query('select elapsed_ms,unresolved_links from app_private.backup_checks'),
+                         [{'elapsed_ms':40,'unresolved_links':7}])
+
+    def install_monitor(self):
         self.cur.execute("""
             create table public.client_errors(at timestamptz, type text, message text);
             insert into public.client_errors values
@@ -165,6 +217,10 @@ class Recovery(unittest.TestCase):
         """)
         name, = (ROOT/'supabase/migrations').glob('*_phase6_backup_health.sql')
         self.cur.execute(name.read_text())
+        return name
+
+    def test_admin_monitor(self):
+        name = self.install_monitor()
         digest = 'select * from app_private.admin_errors_digest_v6()'
         self.assertEqual(self.query(digest), [{'total': 3, 'kinds': 2}])
         call = 'select clinic_rpc_v5.f0_admin_monitor_snapshot() as result'

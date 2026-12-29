@@ -3,7 +3,7 @@ import json
 import os
 from pathlib import Path
 import sys
-from datetime import datetime
+from datetime import datetime, timezone
 import urllib.request
 
 from clinic_backup import request, require
@@ -25,9 +25,13 @@ def receipt(source, report):
     run = fetch(f'runs/{source}')
     require(run['path'] == '.github/workflows/backup.yml', 'wrong workflow')
     if source != int(os.environ['GITHUB_RUN_ID']):
-        require(run['head_branch'] == 'main' and run['conclusion'] == 'success', 'invalid source')
+        require(run['head_branch'] == 'main' and run['conclusion'] == 'success'
+                and run['event'] == 'schedule', 'invalid source')
     artifacts = fetch(f'runs/{source}/artifacts')['artifacts']
     artifact, = [a for a in artifacts if a['name'] == f'dentshine-backup-{source}' and not a['expired']]
+    require(artifact['size_in_bytes'] > 0 and
+            datetime.fromisoformat(artifact['expires_at']) > datetime.now(timezone.utc),
+            'unavailable artifact')
     at = datetime.fromisoformat(artifact['created_at']).isoformat()
     until = datetime.fromisoformat(artifact['expires_at']).isoformat()
     elapsed = int(report['elapsed_ms'])
@@ -39,6 +43,9 @@ def receipt(source, report):
         values ({source},'{at}','{until}',now(),{elapsed},{version},{mirror},{missing})
         on conflict(run_id) do update set recovered_at=excluded.recovered_at,
         elapsed_ms=excluded.elapsed_ms, unresolved_links=excluded.unresolved_links
+        where backup_checks.archived_at=excluded.archived_at
+          and backup_checks.format_version=excluded.format_version
+          and backup_checks.object_mirror=excluded.object_mirror
         returning true as saved""", write=True)
     require(result == [{'saved': True}], 'missing receipt')
 

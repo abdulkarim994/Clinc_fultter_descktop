@@ -72,3 +72,11 @@ android/build/
 
 # حالةُ ربط Supabase CLI (محليّةٌ لا تُرفع)
 supabase/.temp/
+
+# Private recovery output (keep the work directory outside the repository)
+backup_*.tar.gz
+backup.tar.gz.enc
+backup.hmac
+backup.sha256
+opened.tar.gz
+recovery.sqlite

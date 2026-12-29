@@ -15,7 +15,7 @@ import tarfile
 import tempfile
 import time
 
-from clinic_backup import KEYS, LEGACY, PROJECT, filename, require
+from clinic_backup import KEYS, LEGACY, MONEY_FIELDS, PROJECT, filename, require
 
 
 def unpack(archive, root):
@@ -72,16 +72,28 @@ def records(path, legacy):
 
 def balances(table, row, totals):
     if table == 'app_private.money_month_close':
-        group = (row['tenant_id'], row['month'], row['clinic_key'])
+        group = ('close', row['tenant_id'], row['month'], row['clinic_key'])
         for k, amount in row['fields'].items():
             if isinstance(amount, (Decimal, int)) and not isinstance(amount, bool):
                 totals[group + (k,)] += Decimal(amount)
     if table == 'public.sync_rows' and not row['_deleted']:
         payload = row['payload'] or {}
-        for field in ('amount', 'total', 'paidAmount', 'remaining'):
-            amount = payload.get(field)
-            if isinstance(amount, (int, str, Decimal)) and re.fullmatch(r'-?\d+(?:\.\d+)?', str(amount)):
-                totals[(row['user_id'], row['entity'], row.get('clinic_id'), field)] += Decimal(amount)
+        group = ('sync', row['user_id'], row['entity'], row.get('clinic_id'))
+
+        def add(field, amount):
+            if isinstance(amount, bool):
+                return
+            if isinstance(amount, (int, Decimal)) or (
+                    isinstance(amount, str) and re.fullmatch(r'-?[0-9]+(?:[.][0-9]+)?', amount)):
+                totals[group + (field,)] += Decimal(amount)
+
+        for field in MONEY_FIELDS:
+            add(field, payload.get(field))
+        items = payload.get('installments')
+        if isinstance(items, list):
+            for item in items:
+                if isinstance(item, dict) and item.get('_deleted') in (None, False, 0, ''):
+                    add('installments.amount', item.get('amount'))
 
 
 def replay(db, archive, root):
@@ -145,6 +157,12 @@ def replay(db, archive, root):
                                  ('app_private.money_month_close', 'public.sync_rows')):
         balances(table, json.loads(raw, parse_float=Decimal), actual)
     require(dict(actual) == dict(expected), 'balances mismatch')
+    if not legacy:
+        controls = Counter()
+        for row in manifest['controls']:
+            controls[tuple(row[:-1])] += Decimal(row[-1])
+        require(dict(controls) == dict(actual),
+                'server balances mismatch')
     unresolved = db.execute("""select count(*) from links l where l.patient is not null
         and not exists (select 1 from patients p
           where p.owner=l.owner and p.patient=l.patient)""").fetchone()[0]
