@@ -219,6 +219,62 @@ void main() {
     );
   });
 
+  testWidgets(
+    'owner can cancel, confirm and undo in a narrow Arabic review dialog',
+    (t) async {
+      t.view.physicalSize = const Size(360, 740);
+      t.view.devicePixelRatio = 1;
+      addTearDown(t.view.reset);
+      f.repos.appointments.upsert({
+        ...visit('appt'),
+        'patient_id': null,
+        'time': '14:00',
+        'phone': '0912345678',
+      });
+      final review = ProfileHistoryReview(f.repos, scope(), () => true);
+      int changed = 0;
+      await t.pumpWidget(
+        MaterialApp(
+          builder: (context, child) =>
+              Directionality(textDirection: TextDirection.rtl, child: child!),
+          home: Scaffold(
+            body: Builder(
+              builder: (ctx) => TextButton(
+                onPressed: () =>
+                    showHistoryReview(ctx, review, () => changed++),
+                child: const Text('مراجعة'),
+              ),
+            ),
+          ),
+        ),
+      );
+      Future<void> tap(String caption) async {
+        final item = find.text(caption);
+        expect(item, findsOneWidget);
+        await t.ensureVisible(item);
+        await t.tap(item);
+        await t.pumpAndSettle();
+        expect(t.takeException(), isNull);
+      }
+
+      await tap('مراجعة');
+      await tap('ربط');
+      await tap('إلغاء');
+      expect(changed, 0);
+      expect(f.repos.appointments.getById('appt')!['patient_id'], isNull);
+      await tap('ربط');
+      await tap('تأكيد');
+      expect(changed, 1);
+      expect(f.repos.appointments.getById('appt')!['patient_id'], id);
+      await tap('تراجع');
+      await tap('تأكيد');
+      expect(changed, 2);
+      expect(f.repos.appointments.getById('appt')!['patient_id'], isNull);
+      expect(find.text('تم التراجع'), findsOneWidget);
+      await tap('إغلاق');
+    },
+  );
+
   test('an ignored review journal write rolls the link back', () {
     f.repos.appointments.upsert({...visit('a'), 'patient_id': null});
     f.db.execute("""CREATE TRIGGER fail_review BEFORE INSERT ON sync_meta
