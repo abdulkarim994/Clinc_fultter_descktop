@@ -12,9 +12,13 @@ from clinic_backup import request, require
 def fetch(path):
     repo = os.environ['GITHUB_REPOSITORY']
     req = urllib.request.Request('https://api.github.com/repos/' + repo + '/actions/' + path,
-                                 headers={'Authorization': 'Bearer ' + os.environ['GH_TOKEN']})
-    with urllib.request.urlopen(req, timeout=30) as r:
-        return json.load(r)
+                                 headers={'User-Agent':'DentShine-Recovery/2','Authorization': 'Bearer ' + os.environ['GH_TOKEN']})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            return json.load(r)
+    except urllib.error.HTTPError as e:
+        print('GitHub metadata API', e.code, file=sys.stderr)
+        raise
 
 
 def receipt(source, report):

@@ -60,9 +60,9 @@ def request(sql, *, write=False):
     require(re.fullmatch('[a-z0-9]{20}', ref), 'project')
     req = urllib.request.Request(
         f'https://api.supabase.com/v1/projects/{ref}/database/query',
-        json.dumps({'query': sql, 'read_only': not write}).encode(),
+        json.dumps({'query': sql} if write else {'query': sql, 'read_only': True}).encode(),
         {'Authorization': 'Bearer ' + os.environ['SUPABASE_MGMT_TOKEN'],
-         'Content-Type': 'application/json'})
+         'Content-Type': 'application/json', 'User-Agent': 'DentShine-Recovery/2'})
     for delay in (1, 2, 4, None):
         try:
             with urllib.request.urlopen(req, timeout=90) as response:
@@ -71,6 +71,14 @@ def request(sql, *, write=False):
             return rows
         except urllib.error.HTTPError as e:
             if e.code not in (429, 500, 502, 503, 504) or delay is None:
+                # Never emit response text: it can include complete SQL and data.
+                body = e.read(4096).lower()
+                reason = next((message for message in
+                    (b'permission denied', b'read-only', b'does not exist', b'timeout',
+                     b'not allowed', b'unrecognized', b'not authorized', b'forbidden',
+                     b'duplicate key', b'violates check', b'syntax error', b'cloudflare')
+                    if message in body), b'other')
+                print('Management API', e.code, reason.decode(), file=sys.stderr)
                 raise
         except (TimeoutError, urllib.error.URLError):
             if delay is None:
