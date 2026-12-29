@@ -15,11 +15,12 @@ int jInt(Object? v) => switch (v) {
 };
 
 Map<String, dynamic> _sec(Map<String, dynamic> j, String k) =>
-    (j[k] as Map?)?.cast<String, dynamic>() ?? const {};
+    j[k] is Map ? (j[k] as Map).cast<String, dynamic>() : const {};
 
 /// لقطة المراقبة الكاملة — نداء واحد يغذّي اللوحة كلها.
 class MonitorSnapshot {
   const MonitorSnapshot({
+    this.backup = const BackupHealth(),
     required this.usersTotal,
     required this.activeNow,
     required this.newToday,
@@ -44,6 +45,8 @@ class MonitorSnapshot {
     required this.r2TrackedFiles,
     required this.r2FromFallback,
   });
+
+  final BackupHealth backup;
 
   // users
   final int usersTotal, activeNow, newToday, newWeek, newMonth;
@@ -81,6 +84,7 @@ class MonitorSnapshot {
     final tot = _sec(j, 'storage_totals');
     final r2 = _sec(j, 'r2');
     return MonitorSnapshot(
+      backup: BackupHealth.fromJson(_sec(j, 'backup')),
       usersTotal: jInt(users['total']),
       activeNow: jInt(users['active_now']),
       newToday: jInt(users['new_today']),
@@ -122,4 +126,61 @@ String humanBytes(int bytes) {
   final mb = kb / 1024;
   if (mb < 1024) return '${mb.toStringAsFixed(1)} م.ب';
   return '${(mb / 1024).toStringAsFixed(2)} غ.ب';
+}
+
+/// وقت الخادم هو مرجع صلاحية النسخة. تصل الحقول فارغة مع خادم أقدم.
+class BackupHealth {
+  const BackupHealth({
+    this.now,
+    this.latest,
+    this.expires,
+    this.format,
+    this.includesImages = false,
+    this.checked = false,
+    this.lastCheck,
+    this.checkedArchive,
+    this.elapsedMs,
+    this.unresolvedLinks,
+  });
+
+  final DateTime? now, latest, expires, lastCheck, checkedArchive;
+  final int? format, elapsedMs, unresolvedLinks;
+  final bool includesImages, checked;
+
+  bool get hasArchive =>
+      now != null &&
+      latest != null &&
+      expires != null &&
+      !latest!.isAfter(now!) &&
+      expires!.isAfter(latest!);
+  bool get expired => hasArchive && !now!.isBefore(expires!);
+  bool get overdue =>
+      hasArchive && now!.difference(latest!) > const Duration(days: 1);
+  bool get hasCheck =>
+      now != null &&
+      lastCheck != null &&
+      checkedArchive != null &&
+      !lastCheck!.isAfter(now!) &&
+      !checkedArchive!.isAfter(lastCheck!) &&
+      elapsedMs != null;
+
+  factory BackupHealth.fromJson(Map<String, dynamic> json) {
+    DateTime? date(Object? v) =>
+        v is String ? DateTime.tryParse(v)?.toUtc() : null;
+    int? count(Object? v) => v is int && v >= 0 ? v : null;
+    final latest = _sec(json, 'latest');
+    final drill = _sec(json, 'drill');
+    return BackupHealth(
+      now: date(json['now']),
+      latest: date(latest['at']),
+      expires: date(latest['expires_at']),
+      format: count(latest['format']),
+      includesImages: latest['objects'] == true,
+      checked: latest['checked'] == true,
+      lastCheck: date(drill['at']),
+      checkedArchive: date(drill['source_at']),
+      elapsedMs: count(drill['elapsed_ms']),
+      unresolvedLinks: count(drill['unresolved_links']),
+    );
+  }
 }

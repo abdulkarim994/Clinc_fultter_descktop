@@ -7,7 +7,7 @@ on:
       - '.github/workflows/backup.yml'
       - 'tool/agent/*backup*'
       - 'tool/agent/restore_check.py'
-      - 'supabase/**/*_phase6_backup_health.sql'
+      - 'supabase/**/*_phase6_*.sql'
       - 'test/m330_phase0_rest_test.dart'
   workflow_dispatch:
 permissions:

@@ -316,6 +316,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
             ),
           ),
         ),
+        const SizedBox(height: 10),
+        _sectionTitle('النسخ والاستعادة', Icons.restore_rounded),
+        BackupHealthCard(s.backup, key: const Key('backup-health')),
         const SizedBox(height: 14),
         Center(
           child: Text(
@@ -528,4 +531,94 @@ class _DashboardScreenState extends State<DashboardScreen> {
       ),
     ],
   );
+}
+
+/// حالة الأرشيف وفحص الاستعادة منفصلان، فقد يكون آخر فحص لنسخة أقدم.
+class BackupHealthCard extends StatelessWidget {
+  const BackupHealthCard(this.health, {super.key});
+  final BackupHealth health;
+
+  @override
+  Widget build(BuildContext context) {
+    final h = health;
+    String stamp(DateTime date) =>
+        DateFormat('yyyy/MM/dd HH:mm').format(date.toLocal());
+    final title = !h.hasArchive
+        ? 'لا تتوفر معلومات عن النسخ بعد'
+        : h.expired
+        ? 'انتهت صلاحية آخر نسخة مسجّلة'
+        : h.overdue
+        ? 'مرّ أكثر من يوم على آخر نسخة مسجّلة'
+        : 'آخر نسخة مسجّلة';
+    const detail = TextStyle(color: Brand.mut, fontSize: 13, height: 1.6);
+    const alert = TextStyle(color: Brand.red, fontWeight: FontWeight.w600);
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              title,
+              style: h.expired || h.overdue
+                  ? alert
+                  : const TextStyle(
+                      color: Brand.ink,
+                      fontWeight: FontWeight.w700,
+                    ),
+            ),
+            if (h.hasArchive) ...[
+              const SizedBox(height: 4),
+              Text(
+                stamp(h.latest!),
+                textDirection: TextDirection.ltr,
+                textAlign: TextAlign.right,
+              ),
+              Text(
+                [
+                  if (h.format == 1) 'نسخة قديمة بتغطية جزئية',
+                  h.includesImages ? 'تشمل ملفات الصور' : 'لا تشمل ملفات الصور',
+                ].join(' · '),
+                style: detail,
+              ),
+              if (!h.expired)
+                Text(
+                  'تنتهي في \u2066${stamp(h.expires!)}\u2069',
+                  style: detail,
+                ),
+              if (!h.checked)
+                const Text('لم تُفحص استعادة هذه النسخة بعد', style: detail),
+            ],
+            if (h.hasCheck) ...[
+              const Divider(height: 24),
+              const Text(
+                'آخر فحص استعادة معزول',
+                style: TextStyle(fontWeight: FontWeight.w700),
+              ),
+              Text(
+                '\u2066${stamp(h.lastCheck!)}\u2069 · ${h.elapsedMs} مللي ثانية',
+                style: detail,
+              ),
+              if (h.checkedArchive != h.latest)
+                Text(
+                  'للنسخة المؤرخة في \u2066${stamp(h.checkedArchive!)}\u2069',
+                  style: detail,
+                ),
+              if (h.unresolvedLinks == null)
+                const Text('لم تصل نتيجة مطابقة الروابط', style: detail)
+              else if (h.unresolvedLinks! > 0)
+                Text(
+                  'روابط سجلات تحتاج مراجعة · ${h.unresolvedLinks}',
+                  style: alert,
+                ),
+              const Text(
+                'المدة تخصّ الفحص فقط، ولا تقيس زمن تشغيل المركز.',
+                style: detail,
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
 }

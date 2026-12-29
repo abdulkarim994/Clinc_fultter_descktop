@@ -189,6 +189,14 @@ class Recovery(unittest.TestCase):
         self.assertEqual(self.query(call)[0]['result'], {'old':True})
         self.cur.execute(name.read_text())
         self.assertEqual(self.query(call)[0]['result'],snap)
+        partial, = (ROOT/'supabase/migrations').glob('*_phase6_recovery_evidence.sql')
+        self.cur.execute(partial.read_text())
+        self.cur.execute("update app_private.backup_checks set unresolved_links=null where run_id=1")
+        drill = self.query(call)[0]['result']['backup']['drill']
+        self.assertEqual(drill['elapsed_ms'],150)
+        self.assertIsNone(drill['unresolved_links'])
+        self.cur.execute((ROOT/'supabase/rollback'/partial.name).read_text())
+        self.cur.execute(partial.read_text())
 
 
 if __name__ == '__main__':
