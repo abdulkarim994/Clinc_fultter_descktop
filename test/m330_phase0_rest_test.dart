@@ -212,15 +212,20 @@ void main() {
         isTrue,
         reason: 'السكربتُ المُجرَّبُ الاستعادةَ هو المنفَّذ — لا نسخةٌ ثانية',
       );
+      final seal = File('tool/agent/seal_backup.sh').readAsStringSync();
+      expect(seal, contains('restore_check.py'));
+      expect(seal, contains('openssl enc -d'));
       expect(
-        y.contains('openssl enc'),
+        seal.contains('openssl enc -aes-256-cbc -pbkdf2'),
         isTrue,
         reason: '🔴 المستودعُ عامٌّ: artifact غيرُ مشفَّرٍ = بياناتٌ للعموم',
       );
       expect(y.contains('BACKUP_PASSPHRASE'), isTrue);
       expect(y.contains('SUPABASE_MGMT_TOKEN'), isTrue);
       final uploadIx = y.indexOf('upload-artifact');
-      final encIx = y.indexOf('openssl enc');
+      final encIx = y.indexOf('bash tool/agent/seal_backup.sh');
+      expect(encIx, greaterThan(0));
+      expect(y.indexOf('backup_receipt.py'), greaterThan(uploadIx));
       expect(
         uploadIx,
         greaterThan(encIx),

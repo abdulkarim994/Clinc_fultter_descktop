@@ -1,0 +1,185 @@
+"""Restore a decrypted archive into a new, isolated SQLite staging database.
+No network calls. No SQL or paths from archives are executed. Output is aggregate only.
+"""
+from collections import Counter
+from decimal import Decimal, localcontext
+import gzip
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import sqlite3
+import sys
+import tarfile
+import tempfile
+import time
+
+from clinic_backup import KEYS, LEGACY, PROJECT, filename, require
+
+
+def unpack(archive, root):
+    files = {}
+    prefix = None
+    with tarfile.open(archive, 'r:gz') as tar:
+        for item in tar:
+            marker = re.fullmatch(r'(backup_[0-9]{8}T[0-9]{6}Z)(?:/([a-zA-Z0-9_.]+))?', item.name)
+            require(marker, 'bad archive path')
+            prefix = prefix or marker[1]
+            require(prefix == marker[1], 'multiple roots')
+            key = marker[2]
+            if item.isdir() and not key:
+                continue
+            require(item.isfile() and key and key not in files and key not in ('.', '..'),
+                    'invalid member')
+            # Staging names are generated here, not taken from the archive.
+            dst = root / f'part-{len(files)}'
+            sha = hashlib.sha256()
+            with tar.extractfile(item) as stream, dst.open('xb') as output:
+                for chunk in iter(lambda: stream.read(1 << 20), b''):
+                    output.write(chunk)
+                    sha.update(chunk)
+            files[key] = (dst, sha.hexdigest())
+    manifest = json.loads(files.pop('MANIFEST.json')[0].read_bytes())
+    require(manifest['project_ref'] == os.environ.get('SUPABASE_PROJECT_REF', PROJECT) and 'backup_' + manifest['created_utc'] == prefix,
+            'project or timestamp')
+    require(files.keys() == manifest['files'].keys(), 'manifest membership')
+    for key, (path, sha) in files.items():
+        entry = manifest['files'][key]
+        require(sha == entry['sha256'] and path.stat().st_size == entry['bytes'], 'asset integrity')
+    return manifest, files
+
+
+def records(path, legacy):
+    with gzip.open(path, 'rt', encoding='utf8') as f:
+        if legacy:
+            # Recover original JSON tokens, including decimals.
+            data = f.read().strip()
+            require(data.startswith('[') and data.endswith(']'), 'invalid legacy table')
+            decoder = json.JSONDecoder(parse_float=Decimal)
+            require(isinstance(decoder.decode(data), list), 'invalid legacy array')
+            pos = 1
+            while pos < len(data) - 1:
+                if data[pos] in ' \r\n\t,':
+                    pos += 1
+                    continue
+                _, end = decoder.raw_decode(data, pos)
+                yield data[pos:end]
+                pos = end
+        else:
+            yield from f
+
+
+def balances(table, row, totals):
+    if table == 'app_private.money_month_close':
+        group = (row['tenant_id'], row['month'], row['clinic_key'])
+        for k, amount in row['fields'].items():
+            if isinstance(amount, (Decimal, int)) and not isinstance(amount, bool):
+                totals[group + (k,)] += Decimal(amount)
+    if table == 'public.sync_rows' and not row['_deleted']:
+        payload = row['payload'] or {}
+        for field in ('amount', 'total', 'paidAmount', 'remaining'):
+            amount = payload.get(field)
+            if isinstance(amount, (int, str, Decimal)) and re.fullmatch(r'-?\d+(?:\.\d+)?', str(amount)):
+                totals[(row['user_id'], row['entity'], row.get('clinic_id'), field)] += Decimal(amount)
+
+
+def replay(db, archive, root):
+    manifest, files = unpack(archive, root)
+    version = manifest.get('format', 1)
+    require(version in (1, 2), 'unsupported')
+    legacy = version == 1
+    tables = ({'public.sync_rows': 'sync_rows.ndjson.gz', 'auth.users': 'auth_users.json.gz',
+               **{'public.' + t: t + '.json.gz' for t in LEGACY}}
+              if legacy else {k: filename(k) for k in KEYS})
+    db.executescript("""
+        create table rows_data(section text, pk text, raw text not null, primary key(section,pk));
+        create table objects(key text primary key, sha text, body blob);
+        create table links(owner text,patient text,kind text,asset text,checksum text);
+        create table patients(owner text,patient text,primary key(owner,patient));
+    """)
+    mirror = manifest.get('object_mirror') is True
+    for label in set(files) - set(tables.values()):
+        meta = manifest['files'][label]
+        require(mirror and label == 'object_' + hashlib.sha256(meta['key'].encode()).hexdigest(),
+                'unexpected entry')
+        db.execute('insert into objects values (?,?,?)',
+                   (meta['key'], meta['sha256'], files[label][0].read_bytes()))
+    expected = Counter()
+    total = high = number = 0
+    for table, label in tables.items():
+        count = 0
+        for line in records(files[label][0], legacy and table != 'public.sync_rows'):
+            row = json.loads(line, parse_float=Decimal)
+            key = [row[k] for k in KEYS[table].split()]
+            require(all(k is not None for k in key), 'missing key')
+            db.execute('insert into rows_data values (?,?,?)', (table, json.dumps(key), line))
+            balances(table, row, expected)
+            count += 1
+            if table != 'public.sync_rows':
+                continue
+            owner, kind, rid = key
+            seq = row['server_seq']
+            number += 1
+            total += seq
+            high = max(high, seq)
+            if row['_deleted']:
+                continue
+            payload = row['payload'] or {}
+            if kind == 'patients':
+                db.execute('insert into patients values (?,?)', (owner, rid))
+            elif payload.get('patient_id') or kind == 'xrays':
+                db.execute('insert into links values (?,?,?,?,?)',
+                           (owner, payload.get('patient_id'), kind,
+                            payload.get('file_key') or rid, payload.get('checksum')))
+        require(count == manifest['files'][label]['rows'], 'wrong row count')
+    require(number == manifest['sync_rows_expected'], 'missing sync rows')
+    if not legacy:
+        stamp = manifest['sync']
+        require((number, high, total) == (int(stamp['n']), int(stamp['hi']), int(stamp['total'])),
+                'sync sequence mismatch')
+    db.commit()
+    require(db.execute('pragma integrity_check').fetchone() == ('ok',), 'staging integrity')
+    actual = Counter()
+    for table, raw in db.execute('select section,raw from rows_data where section in (?,?)',
+                                 ('app_private.money_month_close', 'public.sync_rows')):
+        balances(table, json.loads(raw, parse_float=Decimal), actual)
+    require(dict(actual) == dict(expected), 'balances mismatch')
+    unresolved = db.execute("""select count(*) from links l where l.patient is not null
+        and not exists (select 1 from patients p
+          where p.owner=l.owner and p.patient=l.patient)""").fetchone()[0]
+    checked = 0
+    if mirror:
+        for owner, key, checksum in db.execute("select owner,asset,checksum from links where kind='xrays'"):
+            require(key.startswith(owner + '/') and '/thumb/' not in key, 'object scope')
+            full = owner + '/full/' + key[len(owner) + 1:]
+            item = db.execute('select sha,body from objects where key in (?,?) order by key=? desc limit 1',
+                              (key, full, key)).fetchone()
+            require(item and hashlib.sha256(item[1]).hexdigest() == item[0], 'missing image')
+            if checksum:
+                require(item[0] == checksum, 'image mismatch')
+            checked += 1
+    return dict(format=version, tables=len(tables), rows=number, balances=len(actual),
+                unresolved_links=unresolved, images_verified=checked, object_mirror=mirror)
+
+
+def restore(archive):
+    start = time.monotonic()
+    with tempfile.TemporaryDirectory() as tmp, localcontext() as ctx:
+        ctx.prec = 80
+        db = sqlite3.connect(Path(tmp) / 'recovery.sqlite')
+        try:
+            result = replay(db, archive, Path(tmp))
+        finally:
+            db.close()
+    return dict(result, elapsed_ms=round((time.monotonic() - start) * 1000))
+
+
+if __name__ == '__main__':
+    try:
+        report = restore(Path(sys.argv[1]))
+        Path(sys.argv[2]).write_text(json.dumps(report))
+        print('Isolated restore verified. Format', report['format'], 'tables', report['tables'],
+              'elapsed_ms', report['elapsed_ms'])
+    except Exception as error:
+        sys.exit('Restore failed: ' + type(error).__name__)

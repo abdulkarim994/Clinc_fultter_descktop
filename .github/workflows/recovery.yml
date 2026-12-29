@@ -1,0 +1,42 @@
+name: Recovery drill
+on:
+  push:
+    branches: ['fix/clinic-dec22-performance']
+    paths:
+      - '.github/workflows/recovery.yml'
+      - '.github/workflows/backup.yml'
+      - 'tool/agent/*backup*'
+      - 'tool/agent/restore_check.py'
+      - 'supabase/**/*_phase6_backup_health.sql'
+      - 'test/m330_phase0_rest_test.dart'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  restore:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: clinic_restore_check
+          POSTGRES_PASSWORD: local_fixture_only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d clinic_restore_check"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python3 -m pip install psycopg2-binary==2.9.10
+      - run: python3 tool/agent/test_backup.py -v
+        env:
+          PGHOST: 127.0.0.1
+          PGUSER: postgres
+          PGPASSWORD: local_fixture_only

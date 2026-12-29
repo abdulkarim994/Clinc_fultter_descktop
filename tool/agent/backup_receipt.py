@@ -1,0 +1,46 @@
+"""Only a confirmed artifact plus a completed staging check may create a receipt."""
+import json
+import os
+from pathlib import Path
+import sys
+from datetime import datetime
+import urllib.request
+
+from clinic_backup import request, require
+
+
+def fetch(path):
+    repo = os.environ['GITHUB_REPOSITORY']
+    req = urllib.request.Request('https://api.github.com/repos/' + repo + '/actions/' + path,
+                                 headers={'Authorization': 'Bearer ' + os.environ['GH_TOKEN']})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        return json.load(r)
+
+
+def receipt(source, report):
+    run = fetch(f'runs/{source}')
+    require(run['path'] == '.github/workflows/backup.yml', 'wrong workflow')
+    if source != int(os.environ['GITHUB_RUN_ID']):
+        require(run['head_branch'] == 'main' and run['conclusion'] == 'success', 'invalid source')
+    artifacts = fetch(f'runs/{source}/artifacts')['artifacts']
+    artifact, = [a for a in artifacts if a['name'] == f'dentshine-backup-{source}' and not a['expired']]
+    at = datetime.fromisoformat(artifact['created_at']).isoformat()
+    until = datetime.fromisoformat(artifact['expires_at']).isoformat()
+    elapsed = int(report['elapsed_ms'])
+    missing = int(report['unresolved_links'])
+    version = int(report['format'])
+    mirror = 'true' if report['object_mirror'] else 'false'
+    result = request(f"""insert into app_private.backup_checks(run_id,archived_at,expires_at,
+        recovered_at,elapsed_ms,format_version,object_mirror,unresolved_links)
+        values ({source},'{at}','{until}',now(),{elapsed},{version},{mirror},{missing})
+        on conflict(run_id) do update set recovered_at=excluded.recovered_at,
+        elapsed_ms=excluded.elapsed_ms, unresolved_links=excluded.unresolved_links
+        returning true as saved""", write=True)
+    require(result == [{'saved': True}], 'missing receipt')
+
+
+if __name__ == '__main__':
+    try:
+        receipt(int(sys.argv[1]), json.loads(Path(sys.argv[2]).read_bytes()))
+    except Exception as error:
+        sys.exit('Recovery status could not be recorded: ' + type(error).__name__)
