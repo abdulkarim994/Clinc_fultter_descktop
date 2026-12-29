@@ -31,7 +31,19 @@ class SqliteMigrationShim implements MigrationDb {
   final Database db;
 
   @override
-  void exec(String sql) => db.execute(sql);
+  void exec(String sql) {
+    // Local activity rebuild also runs within a schema upgrade. A nested
+    // savepoint lets it roll back without committing the outer migration.
+    if (sql == 'BEGIN;') {
+      db.execute('SAVEPOINT clinic_activity_rebuild');
+    } else if (sql == 'COMMIT;') {
+      db.execute('RELEASE clinic_activity_rebuild');
+    } else if (sql == 'ROLLBACK;') {
+      db.execute('ROLLBACK TO clinic_activity_rebuild; RELEASE clinic_activity_rebuild');
+    } else {
+      db.execute(sql);
+    }
+  }
 
   @override
   bool flagExists(String key) {
@@ -71,12 +83,42 @@ class SqliteMigrationShim implements MigrationDb {
   bool phoneIdentityEnabled = false,
   void Function(String message)? warn,
 }) {
-  db.execute(schemaSql);
-  return runMigrations(
-    SqliteMigrationShim(db),
-    phoneIdentityEnabled: phoneIdentityEnabled,
-    warn: warn,
-  );
+  final shim = SqliteMigrationShim(db);
+  final version = shim.getUserVersion();
+  if (version > kLatestSchemaVersion) {
+    throw StateError('A newer client is required to open this database');
+  }
+  ({bool syncColsPromoted}) migrate() {
+    db.execute(schemaSql);
+    return runMigrations(
+      shim,
+      phoneIdentityEnabled: phoneIdentityEnabled,
+      warn: warn,
+    );
+  }
+  if (version == kLatestSchemaVersion) return migrate();
+  return atomicSchemaUpgrade(db, migrate);
+}
+
+/// DDL, data fixes and the version marker are one SQLite commit. Even if
+/// the process dies at a statement boundary the previous queue stays intact.
+T atomicSchemaUpgrade<T>(Database db, T Function() apply) {
+  db.execute('SAVEPOINT clinic_upgrade');
+  try {
+    final result = apply();
+    if (SqliteMigrationShim(db).getUserVersion() != kLatestSchemaVersion) {
+      throw StateError('Upgrade incomplete');
+    }
+    db.execute('RELEASE clinic_upgrade');
+    return result;
+  } catch (_) {
+    try {
+      db.execute('ROLLBACK TO clinic_upgrade; RELEASE clinic_upgrade');
+    } catch (_) {
+      // SQLite may already have rolled back the transaction after an I/O error.
+    }
+    rethrow;
+  }
 }
 
 /// م469 — إعداداتُ أداءٍ لقاعدةٍ تكبر عشر سنين (تُطبَّق عند كلِّ فتح).

@@ -128,6 +128,25 @@ class SupabaseTransport
   final http.Client _http;
   final Duration timeout;
 
+  Future<Map<String, Object?>> ownerHealth() async {
+    final data = await _rpc('owner_health_v6', const {});
+    return Map<String, Object?>.from(data as Map);
+  }
+
+  /// Revoke only the other GoTrue sessions. Never refresh and replay this
+  /// request after a change of account.
+  Future<void> signOutOtherSessions() async {
+    final token = await accessToken();
+    if (token == null || token.isEmpty) throw StateError('signed out');
+    final response = await _http.post(
+      Uri.parse('$baseUrl/auth/v1/logout?scope=others'),
+      headers: {'apikey': anonKey, 'Authorization': 'Bearer $token'},
+    ).timeout(timeout);
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw StateError('session revocation failed');
+    }
+  }
+
   Future<Object?> _rpc(String fn, Map<String, Object?> params) async {
     Future<http.Response> call(String? token) => _http
         .post(

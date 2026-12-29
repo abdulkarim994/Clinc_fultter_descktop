@@ -47,6 +47,8 @@ import '../../core/locked_services.dart'
 import '../../core/theme/phone_glass_theme.dart';
 import '../../core/display_prefs.dart' show applyDisplayPrefs;
 import '../labs/lab_logo.dart';
+import 'system_health.dart';
+import 'recycle_section.dart';
 import 'app_update_card.dart' show AppUpdateCard;
 import 'data_export_card.dart' show DataExportCard;
 import 'space_maintenance_card.dart' show SpaceMaintenanceCard;
@@ -1120,6 +1122,26 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     })
   >
   get _sections => [
+    (
+      id: 'health',
+      icon: Icons.monitor_heart_outlined,
+      iconColor: null,
+      title: 'مركز صحة النظام',
+      sub: 'المزامنة والنسخ الاحتياطي وسلامة البيانات والجلسات',
+      body: (_) {
+        final staff = ref.watch(currentStaffProvider);
+        if (staff != null && !staffIsAdmin(staff)) return const Text('متاح للإدارة فقط');
+        return SystemHealthSection(key: ValueKey(ref.watch(accountEpochProvider)));
+      },
+    ),
+    (
+      id: 'recycle',
+      icon: Icons.restore_from_trash_outlined,
+      iconColor: null,
+      title: 'سلة المحذوفات',
+      sub: 'استعادة الزيارات والمواعيد والمصروفات والديون المحذوفة على هذا الجهاز',
+      body: (_) => RecycleSection(key: ValueKey(ref.watch(accountEpochProvider))),
+    ),
     // المرحلة د — «الاشتراك والترخيص»: للحسابات السحابية وحدها (بلا اتصال
     // لا اشتراكَ يُعرض). في المقدّمة لأهميته.
     if (ref.read(cloudConfigProvider) != null)

@@ -1,7 +1,7 @@
 name: Recovery drill
 on:
   push:
-    branches: ['fix/clinic-dec22-performance']
+    branches: ['fix/clinic-dec22-performance', main]
     paths:
       - '.github/workflows/recovery.yml'
       - '.github/workflows/backup.yml'
@@ -9,6 +9,12 @@ on:
       - 'tool/agent/restore_check.py'
       - 'supabase/**/*_phase6_*.sql'
       - 'test/m330_phase0_rest_test.dart'
+      - 'test/phase6*.dart'
+      - 'lib/features/settings/system_health.dart'
+      - 'lib/data/audit/recycle_bin.dart'
+      - 'lib/features/records/visit_draft.dart'
+      - 'lib/data/db/bootstrap.dart'
+      - 'tool/package_windows.ps1'
   workflow_dispatch:
 permissions:
   contents: read
@@ -40,3 +46,21 @@ jobs:
           PGHOST: 127.0.0.1
           PGUSER: postgres
           PGPASSWORD: local_fixture_only
+
+  app:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.44.8'
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: |
+          flutter test --no-pub --no-track-widget-creation --concurrency=3 -r expanded \
+            test/phase6*_test.dart test/phase2_record_save_test.dart test/schema_parity_test.dart \
+            test/m333_windows_hardening_test.dart test/m330_phase0_rest_test.dart test/m331_error_reporting_test.dart

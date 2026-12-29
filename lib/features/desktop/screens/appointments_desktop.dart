@@ -19,6 +19,7 @@
 ///  - مفتاح DesktopSplitView: 'appointments'.
 library;
 
+import '../../../data/audit/recycle_bin.dart';
 import 'dart:async' show unawaited;
 
 import 'package:flutter/material.dart';
@@ -954,7 +955,7 @@ class _DesktopAppointmentsScreenState
     );
     if (!ok) return;
     final bookingId = '${a['id']}';
-    ref.read(reposProvider).appointments.delete(bookingId);
+    recycleSingle(ref.read(reposProvider).appointments, bookingId);
     clearOwnerBookingCreated(ref, entity: 'appointments', bookingId: bookingId);
     _snack('تم حذف الموعد');
     if (_selectedId == '${a['id']}') _selectedId = null;

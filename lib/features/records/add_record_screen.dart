@@ -10,6 +10,9 @@
 /// المنقول حرفياً (لقطات النِّسَب المجمدة واشتقاق الدين).
 library;
 
+import 'dart:async' show Timer, unawaited;
+import 'visit_draft.dart';
+import '../staff/staff_session.dart' show currentStaffProvider;
 import '../../core/widgets/money_input.dart';
 import '../../core/money.dart' show formatEditableAmount;
 import '../../core/theme/phone_glass_theme.dart';
@@ -434,13 +437,218 @@ class AddRecordScreen extends ConsumerStatefulWidget {
   ConsumerState<AddRecordScreen> createState() => _AddRecordScreenState();
 }
 
-class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
+class _AddRecordScreenState extends ConsumerState<AddRecordScreen>
+    with WidgetsBindingObserver {
+  VisitDraft? _draft;
+  Timer? _draftTimer;
+  bool _draftStarted = false,
+      _draftDirty = false,
+      _draftEnabled = false,
+      _draftFault = false;
+  int? _draftEpoch;
+  String? _draftStaff;
+
+  Map<String, TextEditingController> get _draftFields => {
+    'name': nameCtl,
+    'phone': phoneCtl,
+    'phone2': phone2Ctl,
+    'amount': amountCtl,
+    'first': firstPayCtl,
+    'lab': labValueCtl,
+    'notes': notesCtl,
+    'units': prosUnitsCtl,
+    'price': prosUnitPriceCtl,
+    'code': fileCodeCtl,
+  };
+
+  String _staffKey() {
+    final staff = ref.read(currentStaffProvider);
+    return '${staff?['id'] ?? ''}/${staff?['username'] ?? ''}';
+  }
+
+  bool get _draftCurrent =>
+      mounted &&
+      _draftEpoch == ref.read(accountEpochProvider) &&
+      _draftStaff == _staffKey() &&
+      identical(_draft?.db, ref.read(localDbProvider));
+
+  void _queueDraft() {
+    if (!_draftEnabled || _saving || !_draftCurrent) return;
+    _draftStarted = true;
+    _draftDirty = true;
+    _draftTimer?.cancel();
+    _draftTimer = Timer(const Duration(milliseconds: 240), _flushDraft);
+  }
+
+  void _flushDraft() {
+    _draftTimer?.cancel();
+    if (!_draftDirty || !_draftEnabled || !_draftCurrent) return;
+    try {
+      if (!ref.read(writableClinicsProvider).contains(clinic)) return;
+      final fields = {
+        for (final entry in _draftFields.entries) entry.key: entry.value.text,
+      };
+      if ([
+            'name',
+            'phone',
+            'phone2',
+            'amount',
+            'first',
+            'lab',
+            'notes',
+            'price',
+          ].every((k) => fields[k]!.trim().isEmpty) &&
+          reportEntries.isEmpty) {
+        _draft!.clearIfUnchanged();
+        _resetDraft();
+      } else {
+        _draft!.write({
+          ...fields,
+          'clinic': clinic,
+          'date': date,
+          'service': service,
+          'payment': payment,
+          'patient': selectedPatientId,
+          'isDebt': isDebt,
+          'analysis': hasAnalysis,
+          'analysisPay': analysisPay,
+          'labName': labName,
+          'prosType': prosType,
+          'report': reportEntries,
+          'reportMeta': reportMeta,
+          'customCode': fileCodeEdited,
+        });
+      }
+      _draftDirty = false;
+    } catch (_) {
+      if (!_draftFault && mounted) {
+        _draftFault = true;
+        _snack('تعذّر حفظ المسودة تلقائيًا. احفظ الزيارة قبل المغادرة.');
+      }
+    }
+  }
+
+  void _resetDraft() {
+    _draftTimer?.cancel();
+    _draftDirty = false;
+    _draftStarted = false;
+    final previous = _draft;
+    if (previous != null) _draft = previous.fresh();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) _flushDraft();
+  }
+
+  Future<void> _startDraft() async {
+    if (!mounted ||
+        widget.editEntry != null ||
+        ref.read(subscriptionReadOnlyProvider))
+      return;
+    final db = ref.read(localDbProvider);
+    final auth = ref.read(authProvider);
+    if (auth is! SignedIn && ref.read(cloudConfigProvider) != null) return;
+    if (ref.read(dbEncryptionKeyProvider) == null &&
+        db.db.select('pragma database_list').first['file'] != '')
+      return;
+    _draftStaff = _staffKey();
+    _draftEpoch = ref.read(accountEpochProvider);
+    final store = _draft = VisitDraft(
+      db,
+      auth is SignedIn ? auth.user.uid : 'local',
+      _draftStaff!,
+    );
+    try {
+      final previous = store.load();
+      if (previous != null) {
+        if (!ref.read(writableClinicsProvider).contains(previous['clinic']))
+          return;
+        final resume = await showDialog<bool>(
+          context: context,
+          barrierDismissible: false,
+          builder: (ctx) => AlertDialog(
+            title: const Text('مسودة زيارة غير محفوظة'),
+            content: const Text(
+              'يمكنك استكمال الإدخال السابق ومراجعته قبل الحفظ.',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('حذف المسودة'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('استكمال المسودة'),
+              ),
+            ],
+          ),
+        );
+        if (!_draftCurrent ||
+            resume == null ||
+            !ref.read(writableClinicsProvider).contains(previous['clinic']))
+          return;
+        if (!resume) {
+          store.clearIfUnchanged();
+          _resetDraft();
+        } else {
+          _draftStarted = true;
+          String field(String key) =>
+              previous[key] is String ? previous[key] as String : '';
+          final config = ref.read(appConfigProvider);
+          setState(() {
+            for (final entry in _draftFields.entries) {
+              entry.value.text = field(entry.key);
+            }
+            clinic = field('clinic');
+            date = field('date');
+            if (visibleServices(config).contains(field('service')))
+              service = field('service');
+            final payments = config['payments'];
+            if ((payments is List ? payments : const ['كاش', 'تحويل']).contains(
+              field('payment'),
+            ))
+              payment = field('payment');
+            hasAnalysis = previous['analysis'] == true;
+            analysisPay = field('analysisPay');
+            isDebt = previous['isDebt'] == true;
+            labName = field('labName');
+            prosType = field('prosType');
+            showPhone2 = phone2Ctl.text.isNotEmpty;
+            fileCodeEdited = previous['customCode'] == true;
+            reportEntries = (previous['report'] as List)
+                .whereType<JMap>()
+                .toList();
+            reportMeta = Map<String, Object?>.from(
+              previous['reportMeta'] as Map,
+            );
+            hasReport = reportEntries.isNotEmpty;
+            if (field('patient').isNotEmpty) {
+              selectedPatient = nameCtl.text.trim();
+              _captureVisitSelection(originalId: field('patient'));
+            }
+            _refreshFileCode(deep: true);
+          });
+        }
+      }
+      _draftEnabled = true;
+      for (final c in _draftFields.values) {
+        c.addListener(_queueDraft);
+      }
+      WidgetsBinding.instance.addObserver(this);
+    } catch (_) {
+      if (_draftCurrent) _snack('تعذّر فتح المسودة المحلية');
+    }
+  }
+
   int _savedInSession = 0;
   final _entryScroll = ScrollController();
   bool _saving = false;
   PatientSearchCancellation? _checkingRegistry;
 
-  bool get _saveDisabled => _saving || ref.watch(initialDataPendingProvider) ||
+  bool get _saveDisabled =>
+      _saving ||
+      ref.watch(initialDataPendingProvider) ||
       ref.watch(subscriptionReadOnlyProvider);
 
   void _updatePhone(VoidCallback change) => setState(change);
@@ -477,7 +685,10 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
       if (widget.horizontal && widget.editEntry == null && draft == null) {
         nameFocus.requestFocus();
       }
-      if (draft == null) return;
+      if (draft == null) {
+        unawaited(_startDraft());
+        return;
+      }
       ref.read(addVisitDraftProvider.notifier).state = null;
       setState(() {
         nameCtl.text = '${draft['name'] ?? ''}';
@@ -692,6 +903,8 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _draftTimer?.cancel();
     _checkingRegistry?.cancel();
     for (final c in [
       nameCtl,
@@ -750,7 +963,9 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
       }
     }
     if (sel != null && jsTruthy(sel['defaultPrice'])) {
-      prosUnitPriceCtl.text = formatEditableAmount(jsNumOr0(sel['defaultPrice']));
+      prosUnitPriceCtl.text = formatEditableAmount(
+        jsNumOr0(sel['defaultPrice']),
+      );
       _onUnitsChange();
       return;
     }
@@ -786,7 +1001,9 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
       return;
     }
     if (sel != null && jsTruthy(sel['defaultPrice'])) {
-      prosUnitPriceCtl.text = formatEditableAmount(jsNumOr0(sel['defaultPrice']));
+      prosUnitPriceCtl.text = formatEditableAmount(
+        jsNumOr0(sel['defaultPrice']),
+      );
       _onUnitsChange();
       return;
     }
@@ -1219,7 +1436,8 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
 
   Future<void> _save({bool keepOpen = false}) async {
     // يشمل الاختصارات والاستدعاءات القديمة، لا تعطيل الزر المرئي وحده.
-    if (_saving || ref.read(initialDataPendingProvider) ||
+    if (_saving ||
+        ref.read(initialDataPendingProvider) ||
         ref.read(subscriptionReadOnlyProvider)) {
       return;
     }
@@ -1448,6 +1666,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
             repos,
             config,
             id: oldId,
+            replacing: true,
             source: widget.editKind == 'p' ? 'p' : 'r',
           );
           recordAudit(
@@ -1466,7 +1685,15 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
         return;
       }
 
-      final result = saveNewRecord(repos, config, input);
+      final result = saveNewRecord(
+        repos,
+        config,
+        input,
+        onCommit: _draftEnabled && _draftCurrent
+            ? _draft?.clearIfUnchanged
+            : null,
+      );
+      _resetDraft();
       committed = true;
       warning = result.followUpWarning;
       var message = result.message;
@@ -1589,6 +1816,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
         ? (config['payments'] as List).map((e) => '$e').toList()
         : const <String>['كاش', 'تحويل'];
     _applyDefaults(clinics, services, payments);
+    if (_draftStarted && !_saving) _queueDraft();
 
     final cur = ref.watch(currencyProvider);
     final n = formatNumber;
@@ -2246,7 +2474,9 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                                 ? null
                                 : (prices is Map ? prices[service] : null);
                             if (jsNumOr0(p0) > 0) {
-                              amountCtl.text = formatEditableAmount(jsNumOr0(p0));
+                              amountCtl.text = formatEditableAmount(
+                                jsNumOr0(p0),
+                              );
                             }
                           });
                         },
@@ -2372,7 +2602,10 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                           : TextField(
                               key: const Key('rec-amount'),
                               controller: amountCtl,
-                              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                              keyboardType:
+                                  const TextInputType.numberWithOptions(
+                                    decimal: true,
+                                  ),
                               textAlign: TextAlign.center, // م436
                               // م435 — الحاسبة داخل الحقل: أيقونةٌ داخليةٌ
                               // صغيرةٌ أقصى اليسار (prefix في LTRِ الحقل
@@ -2439,7 +2672,9 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                   child: TextField(
                     key: const Key('rec-firstpay'),
                     controller: firstPayCtl,
-                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                    ),
                     decoration: vdec('الدفعة الأولى', hint: '0'),
                   ),
                 ),
@@ -2525,7 +2760,10 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                             child: TextField(
                               key: const Key('rec-prosunitprice'),
                               controller: prosUnitPriceCtl,
-                              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                              keyboardType:
+                                  const TextInputType.numberWithOptions(
+                                    decimal: true,
+                                  ),
                               decoration: vdec('سعر الوحدة', hint: '0'),
                               onChanged: (_) => _onUnitsChange(),
                             ),
@@ -2535,7 +2773,10 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                             child: TextField(
                               key: const Key('rec-lab'),
                               controller: labValueCtl,
-                              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                              keyboardType:
+                                  const TextInputType.numberWithOptions(
+                                    decimal: true,
+                                  ),
                               decoration: vdec('قيمة المعمل', hint: '0'),
                               onChanged: (_) => setState(() {}),
                             ),
@@ -3517,7 +3758,9 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                     key: const Key('rec-firstpay'),
                     controller: firstPayCtl,
                     style: const TextStyle(height: 1.2, fontSize: 14),
-                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                    ),
                     decoration: flatField('0'),
                     onChanged: (_) => setState(() {}),
                   ),
@@ -3646,7 +3889,9 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                   key: const Key('rec-prosunitprice'),
                   controller: prosUnitPriceCtl,
                   style: const TextStyle(height: 1.2, fontSize: 14),
-                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                  ),
                   decoration: ddec('سعر الوحدة'),
                   onChanged: (_) => _onUnitsChange(),
                 ),
@@ -3659,7 +3904,9 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                   key: const Key('rec-lab'),
                   controller: labValueCtl,
                   style: const TextStyle(height: 1.2, fontSize: 14),
-                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                  ),
                   decoration: ddec('قيمة المعمل'),
                   onChanged: (_) => setState(() {}),
                 ),

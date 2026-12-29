@@ -31,6 +31,7 @@ library;
 /// و`staffAllowed` يفشل **مفتوحاً** بلا جلسة عمداً (وضع الطبيب المنفرد
 /// والاختبارات النقية) — فلا يتغيّر شيءٌ خارج التطبيق الحي.
 
+import '../../data/audit/recycle_bin.dart';
 import '../staff/staff_gate.dart' show staffAllowed;
 import '../../core/money.dart' show isLedgerAmount, moneyInputError, fromCents, quantize, shareCents, toCents;
 import '../../core/utils/js_compat.dart';
@@ -663,22 +664,25 @@ int deleteDebtCascade(Repositories repos, String debtId) {
   // دفعة صفر/ج — الحذف التعاقبي ذرّي: لا يبقى سجل دفعة يتيم أو تركيبة معلّقة
   // إن انهار التطبيق وسط السلسلة.
   return repos.db.transaction(() {
+    final batch = DeletionBatch(repos.db);
+    void remove(BaseRepository repo, String key) =>
+        batch.capture(repo, key, () => _stampVoidAndDelete(repo, key));
     var deleted = 0;
     for (final r in repos.records.getAll()) {
       if (jsTruthy(r['isDebtPayment']) && r['debtId'] == debtId) {
-        _stampVoidAndDelete(repos.records, '${r['id']}');
+        remove(repos.records, '${r['id']}');
         deleted++;
       }
     }
     if (jsTruthy(debt['prostheticId'])) {
-      _stampVoidAndDelete(repos.prosthetics, '${debt['prostheticId']}');
+      remove(repos.prosthetics, '${debt['prostheticId']}');
       deleted++;
     }
     if (jsTruthy(debt['recordId'])) {
-      _stampVoidAndDelete(repos.records, '${debt['recordId']}');
+      remove(repos.records, '${debt['recordId']}');
       deleted++;
     }
-    _stampVoidAndDelete(repos.debts, debtId);
+    remove(repos.debts, debtId);
     recordAudit(
       repos.db,
       action: 'debt.void',
@@ -690,6 +694,7 @@ int deleteDebtCascade(Repositories repos, String debtId) {
         'total': jsNumOr0(jsOr(debt['totalAmount'], debt['total'])),
       },
     );
+    batch.finish();
     return deleted + 1;
   });
 }

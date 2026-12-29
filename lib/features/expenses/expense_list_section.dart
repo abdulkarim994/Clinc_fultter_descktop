@@ -6,6 +6,7 @@
 ///  ([SalariesSection]) لأن منطقه (موظفون + متبقٍّ) مختلف.
 library;
 
+import '../../data/audit/recycle_bin.dart';
 import '../../core/widgets/money_input.dart';
 import '../../core/theme/phone_glass_theme.dart';
 import 'package:flutter/material.dart';
@@ -281,7 +282,7 @@ class ExpenseListSection extends ConsumerWidget {
         reason:
             'حذف بند مصروف بمبلغ ${_money(_numOf(e['amount']))} من $label');
     if (signer == null) return;
-    repos.expenses.delete('${e['id']}');
+    recycleSingle(repos.expenses, '${e['id']}');
     recordAudit(repos.db,
         action: 'expense.delete',
         entity: 'expenses',

@@ -8,6 +8,7 @@
 ///     العيادة) ويزيل قسطه من القائمة.
 library;
 
+import '../../data/audit/recycle_bin.dart';
 import '../finance/installment_link.dart';
 import '../staff/staff_gate.dart' show staffAllowed;
 import 'audit_log.dart' show appendAudit;
@@ -276,9 +277,13 @@ int deleteEntryCascade(
   Repositories repos,
   JMap config, {
   required String id,
+  bool replacing = false,
   required String source, // 'p' | 'r'
 }) {
   return repos.db.transaction(() {
+    final batch = DeletionBatch(repos.db);
+    void remove(BaseRepository repo, String key) =>
+        batch.capture(repo, key, () => _stampVoidAndDelete(repo, key));
     var touched = 0;
     if (source == 'p') {
       final p = repos.prosthetics.getById(id);
@@ -296,15 +301,15 @@ int deleteEntryCascade(
           for (final r in repos.records
               .getByBlobNames(['${debt['id']}'], column: 'debtId')) {
             if (jsTruthy(r['isDebtPayment']) && r['debtId'] == debt['id']) {
-              _stampVoidAndDelete(repos.records, '${r['id']}');
+              remove(repos.records, '${r['id']}');
               touched++;
             }
           }
-          _stampVoidAndDelete(repos.debts, '${debt['id']}');
+          remove(repos.debts, '${debt['id']}');
           touched++;
         }
       }
-      _stampVoidAndDelete(repos.prosthetics, id);
+      remove(repos.prosthetics, id);
       if (p != null || touched > 0) {
         recordAudit(
           repos.db,
@@ -314,6 +319,7 @@ int deleteEntryCascade(
           detail: {'voided': 1, 'touched': touched + 1, 'source': source},
         );
       }
+      if (!replacing) batch.finish();
       return touched + 1;
     }
 
@@ -393,16 +399,16 @@ int deleteEntryCascade(
         for (final rec in repos.records
             .getByBlobNames(['${debt['id']}'], column: 'debtId')) {
           if (jsTruthy(rec['isDebtPayment']) && rec['debtId'] == debt['id']) {
-            _stampVoidAndDelete(repos.records, '${rec['id']}');
+            remove(repos.records, '${rec['id']}');
             touched++;
           }
         }
-        _stampVoidAndDelete(repos.debts, '${debt['id']}');
+        remove(repos.debts, '${debt['id']}');
         touched++;
       }
     }
 
-    _stampVoidAndDelete(repos.records, id);
+    remove(repos.records, id);
     recordAudit(
       repos.db,
       action: AuditAction.deleteRecord,
@@ -415,6 +421,7 @@ int deleteEntryCascade(
         if (jsTruthy(r['isDebtPayment'])) 'isDebtPayment': 1,
       },
     );
+    if (!replacing && !jsTruthy(r['isDebtPayment'])) batch.finish();
     return touched + 1;
   });
 }

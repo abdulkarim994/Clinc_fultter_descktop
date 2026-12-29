@@ -12,7 +12,14 @@ library;
 
 import '../../core/file_code.dart' show normalizeFileCode;
 import '../../core/error_log.dart' show recordError;
-import '../../core/money.dart' show isLedgerAmount, moneyInputError, fromCents, quantize, shareCents, toCents;
+import '../../core/money.dart'
+    show
+        isLedgerAmount,
+        moneyInputError,
+        fromCents,
+        quantize,
+        shareCents,
+        toCents;
 import '../../core/locked_services.dart' show isDocumentationOnly;
 import '../../core/utils/js_compat.dart';
 import '../../core/utils/uid.dart';
@@ -445,8 +452,9 @@ void preflightSaveRecord(Repositories repos, SaveRecordInput f) {
 SaveRecordResult saveNewRecord(
   Repositories repos,
   JMap config,
-  SaveRecordInput f,
-) {
+  SaveRecordInput f, {
+  void Function()? onCommit,
+}) {
   final err = validateRecordInput(f);
   if (err != null) throw ArgumentError(err);
 
@@ -898,6 +906,7 @@ SaveRecordResult saveNewRecord(
         'clinic': f.clinic,
       },
     );
+    onCommit?.call();
   }); // repos.db.transaction
 
   // م75 — العودة التلقائية (قرار المالك): مريض مؤرشف حصل على معالجة/تركيبة

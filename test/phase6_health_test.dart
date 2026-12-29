@@ -1,0 +1,146 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:dental_clinic_flutter/app/providers.dart';
+import 'package:dental_clinic_flutter/data/cloud/supabase_transport.dart';
+import 'package:dental_clinic_flutter/data/db/local_db.dart' show LocalDb;
+import 'package:dental_clinic_flutter/data/db/worker_db_isolate.dart';
+import 'package:dental_clinic_flutter/data/repositories/repositories.dart';
+import 'package:dental_clinic_flutter/features/auth/account_cleaner.dart';
+import 'package:dental_clinic_flutter/features/settings/system_health.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+
+void main() {
+  test(
+    'support exports only typed counters, no logs, session identifiers or clinical payloads',
+    () {
+      final report =
+          jsonDecode(
+                supportSummary(
+                  network: NetPhase.offline,
+                  queue: const PendingCounts(
+                    dirty: 2,
+                    quarantined: 1,
+                    uploads: 4,
+                  ),
+                  integrity: Integrity.unknown,
+                  release: ReleaseState.unknown,
+                  bytes: null,
+                  lastSuccessfulSync: null,
+                  schema: 101,
+                  cloud: true,
+                  running: false,
+                  archiveValid: null,
+                ),
+              )
+              as Map;
+      expect(
+        report.keys,
+        unorderedEquals([
+          'format',
+          'version',
+          'os',
+          'schema',
+          'cloud',
+          'network',
+          'running',
+          'pending',
+          'failed',
+          'uploads',
+          'last_sync_ms',
+          'database_bytes',
+          'integrity',
+          'release',
+          'unexpired_archive',
+        ]),
+      );
+      expect(report['failed'], 1);
+      expect(report['last_sync_ms'], isNull);
+      expect(report['unexpired_archive'], isNull);
+    },
+  );
+  test(
+    'session review and logout target only other sessions and never replay',
+    () async {
+      final paths = <String>[];
+      final client = SupabaseTransport(
+        baseUrl: 'https://example.invalid',
+        anonKey: 'public',
+        accessToken: () async => 'fake',
+        httpClient: MockClient((r) async {
+          expect(r.headers['Authorization'], 'Bearer fake');
+          paths.add(r.url.path);
+          if (paths.length == 1) return http.Response('{"sessions":[]}', 200);
+          expect(r.url.queryParameters['scope'], 'others');
+          return http.Response('', 401);
+        }),
+      );
+      addTearDown(client.close);
+      expect((await client.ownerHealth())['sessions'], isEmpty);
+      await expectLater(client.signOutOtherSessions(), throwsStateError);
+      expect(paths, ['/rest/v1/rpc/owner_health_v6', '/auth/v1/logout']);
+    },
+  );
+  test(
+    'SQLCipher check and derived index rebuild preserve pending operations',
+    () async {
+      final root = Directory.systemTemp.createTempSync();
+      addTearDown(() => root.deleteSync(recursive: true));
+      final path = '${root.path}/test.sqlite';
+      final key = 'ab' * 32;
+      final db = LocalDb.open(path, encryptionKey: key);
+      addTearDown(db.close);
+      Repositories(db).records.upsertLocal({
+        'id': 'a',
+        'name': 'Private',
+        'date': '2026-06-01',
+        'amount': '5.30',
+      });
+      final before = db.query('select * from records');
+      expect(await runWithWorkerDb(path, key, quickCheck), Integrity.ok);
+      expect(await rebuildPatientActivityInWorker(path, key), isTrue);
+      expect(db.query('select * from records'), before);
+      expect(countAccountPending(db).dirty, greaterThan(0));
+    },
+  );
+  for (final width in [320.0, 1200.0]) {
+    testWidgets(
+      'local health respects unknown values and small screens $width',
+      (t) async {
+        t.view.physicalSize = Size(width, 850);
+        t.view.devicePixelRatio = 1;
+        addTearDown(t.view.reset);
+        final db = LocalDb.open(':memory:');
+        addTearDown(db.close);
+        await t.pumpWidget(
+          ProviderScope(
+            overrides: [
+              localDbProvider.overrideWithValue(db),
+              cloudConfigProvider.overrideWithValue(null),
+              dbDirProvider.overrideWithValue('.'),
+            ],
+            child: const MaterialApp(
+              home: Directionality(
+                textDirection: TextDirection.rtl,
+                child: Scaffold(
+                  body: SingleChildScrollView(child: SystemHealthSection()),
+                ),
+              ),
+            ),
+          ),
+        );
+        await t.pump();
+        expect(find.text('وضع محلي'), findsOneWidget);
+        await t.tap(find.byKey(const Key('health-check')));
+        await t.pumpAndSettle();
+        expect(find.text('سليمة'), findsOneWidget);
+        expect(find.byKey(const Key('health-sessions')), findsNothing);
+        expect(t.takeException(), isNull);
+      },
+    );
+  }
+}

@@ -219,6 +219,48 @@ class Recovery(unittest.TestCase):
         self.cur.execute(name.read_text())
         return name
 
+    def test_owner_sessions_and_backup_privacy(self):
+        self.install_monitor()
+        self.cur.execute("""
+            create table auth.sessions(id uuid,user_id uuid,not_after timestamptz,refreshed_at timestamptz,
+                                       created_at timestamptz,user_agent text);
+            insert into auth.sessions values
+              (gen_random_uuid(),gen_random_uuid(),null,null,now(),'Windows private label');
+            insert into auth.sessions select gen_random_uuid(), user_id,null,now(),now(),'Android'
+                from auth.sessions;
+            insert into auth.sessions values (gen_random_uuid(),gen_random_uuid(),null,null,now(),'foreign');
+            alter table app_private.tenant_members alter column user_id type uuid using user_id::uuid;
+            create function auth.uid() returns uuid language sql as $$
+              select current_setting('test.actor')::uuid $$;
+            create function auth.jwt() returns jsonb language sql as $$
+              select jsonb_build_object('session_id',current_setting('test.sid')) $$;
+            create function clinic_rpc_v5.require_session() returns void language plpgsql as $$
+              begin return; end $$;
+            revoke usage on schema clinic_rpc_v5 from authenticated;
+            select set_config('test.actor',user_id::text,true),set_config('test.sid',id::text,true)
+              from auth.sessions where user_agent like 'Windows%';
+            insert into app_private.backup_checks values
+              (1,now()-interval '1 day',now()+interval '1 day',now(),10,2,false,85);
+        """)
+        path, = (ROOT/'supabase/migrations').glob('*_phase6_owner_health.sql')
+        self.cur.execute(path.read_text())
+        call = "select public.owner_health_v6() as h"
+        self.cur.execute('set local role authenticated')
+        snap = self.query(call)[0]['h']
+        self.assertEqual(len(snap['sessions']), 2)
+        self.assertEqual(sum(s['current'] for s in snap['sessions']),1)
+        self.assertNotIn('unresolved_links',snap['server_backup'])
+        self.assertNotIn('private label',json.dumps(snap))
+        for change in ("set local role anon",
+                       "set local test.sid='invalid';set local role authenticated",
+                       "reset role;insert into app_private.tenant_members values(auth.uid());set local role authenticated"):
+            self.cur.execute('savepoint identity;'+change)
+            with self.assertRaises(psycopg2.errors.InsufficientPrivilege):
+                self.query(call)
+            self.cur.execute('rollback to identity')
+        self.cur.execute('reset role')
+        self.cur.execute((ROOT/'supabase/rollback'/path.name).read_text())
+
     def test_admin_monitor(self):
         name = self.install_monitor()
         digest = 'select * from app_private.admin_errors_digest_v6()'

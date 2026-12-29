@@ -18,6 +18,7 @@
 ///  والتدقيق، مع الإشارة لكل توأم في موضعه.
 library;
 
+import '../../../data/audit/recycle_bin.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -1158,7 +1159,7 @@ class _DesktopHomeScreenState extends ConsumerState<DesktopHomeScreen> {
         reason: 'حذف مصروف «${row.name}» بمبلغ ${formatNumber(row.value)}',
       );
       if (signer == null || !mounted) return;
-      repos.expenses.delete(row.id);
+      recycleSingle(repos.expenses, row.id);
       recordAudit(
         repos.db,
         action: 'expense.delete',

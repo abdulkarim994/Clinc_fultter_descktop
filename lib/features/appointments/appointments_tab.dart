@@ -17,6 +17,7 @@
 /// الكتابة كلها عبر upsertLocal/delete ⇒ مختومة dirty وجاهزة للمزامنة.
 library;
 
+import '../../data/audit/recycle_bin.dart';
 import '../../app/payment_revision.dart';
 import 'dart:async' show unawaited;
 import 'dart:convert' show jsonDecode, jsonEncode;
@@ -691,7 +692,7 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
     );
     if (!ok) return;
     final bookingId = '${a['id']}';
-    ref.read(reposProvider).appointments.delete(bookingId);
+    recycleSingle(ref.read(reposProvider).appointments, bookingId);
     clearOwnerBookingCreated(ref, entity: 'appointments', bookingId: bookingId);
     _snack('تم الحذف');
     _bump();
