@@ -16,7 +16,7 @@ import backup_receipt
 import psycopg2
 from psycopg2.extras import RealDictCursor
 
-from clinic_backup import KEYS, LEGACY, PROJECT, capture, digest, export
+from clinic_backup import CHECKED_TABLES, KEYS, LEGACY, PROJECT, capture, digest, export
 from restore_check import restore
 from restore_images import restore_images
 
@@ -126,6 +126,35 @@ class Recovery(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'server balances mismatch'):
             restore(export(self.root,wrong_total))
 
+    def test_changed_receipts_and_access_with_same_row_counts(self):
+        self.cur.execute("""insert into applied_ops values ('B','z'),('A','a'),('A','b');
+            insert into app_private.member_clinics values ('A','عيادة')""")
+        report = restore(export(self.root, self.query, page=101))
+        self.assertEqual(report['checked_tables'], len(CHECKED_TABLES))
+        for statement in (
+            "update applied_ops set op_id=op_id||'x' where user_id='A'",
+            "update app_private.member_clinics set clinic_id='B'",
+            "update app_private.money_month_close set fields='{}'",
+        ):
+            def concurrent_change(sql):
+                if sql == 'select count(*) n from auth.users':
+                    self.cur.execute(statement)
+                return self.query(sql)
+            with self.assertRaisesRegex(ValueError, 'sync changed'):
+                export(self.root, concurrent_change)
+
+    def test_transient_operation_replacement_is_not_verified(self):
+        self.cur.execute("insert into applied_ops values ('owner','saved')")
+
+        def incorrect_page(sql):
+            rows = self.query(sql)
+            if 'as line' in sql and 'from public.applied_ops' in sql and rows:
+                rows[0]['line'] = rows[0]['line'].replace('saved', 'zz_different')
+            return rows
+
+        with self.assertRaisesRegex(ValueError, 'server row digest mismatch'):
+            restore(export(self.root, incorrect_page))
+
     def test_legacy_backup(self):
         stamp = '20261228T122900Z'
         source = self.root / ('backup_' + stamp)
@@ -149,6 +178,7 @@ class Recovery(unittest.TestCase):
             out.add(source, arcname=source.name)
         report = restore(tar)
         self.assertEqual(report['format'],1)
+        self.assertEqual(report['checked_tables'],0)
         self.assertEqual(report['rows'],2503)
         self.assertEqual(report['tables'],12)
         self.assertFalse(report['object_mirror'])

@@ -15,7 +15,7 @@ import tarfile
 import tempfile
 import time
 
-from clinic_backup import KEYS, LEGACY, MONEY_FIELDS, PROJECT, filename, require
+from clinic_backup import CHECKED_TABLES, KEYS, LEGACY, MONEY_FIELDS, PROJECT, filename, require
 
 
 def unpack(archive, root):
@@ -118,6 +118,12 @@ def replay(db, archive, root):
         db.execute('insert into objects values (?,?,?)',
                    (meta['key'], meta['sha256'], files[label][0].read_bytes()))
     expected = Counter()
+    # The earliest v2 exports predate independent receipt checks. Keep them
+    # readable and distinguish their coverage in the aggregate report.
+    checks = manifest.get('sync', {}).get('row_checks', {})
+    if 'row_checks' in manifest.get('sync', {}):
+        require(not legacy and isinstance(checks, dict) and set(checks) == set(CHECKED_TABLES),
+                'incomplete row checks')
     total = high = number = 0
     for table, label in tables.items():
         count = 0
@@ -152,6 +158,14 @@ def replay(db, archive, root):
                 'sync sequence mismatch')
     db.commit()
     require(db.execute('pragma integrity_check').fetchone() == ('ok',), 'staging integrity')
+    for table, expected_hash in checks.items():
+        # Insertion order reproduces the server's key ordering, including
+        # typed timestamps, numeric keys and the server's text collation.
+        check = hashlib.sha256()
+        for raw, in db.execute('select raw from rows_data where section=? order by rowid', (table,)):
+            row_hash = hashlib.sha256(raw.removesuffix('\n').encode('utf8')).hexdigest()
+            check.update(row_hash.encode('ascii'))
+        require(check.hexdigest() == expected_hash, 'server row digest mismatch')
     actual = Counter()
     for table, raw in db.execute('select section,raw from rows_data where section in (?,?)',
                                  ('app_private.money_month_close', 'public.sync_rows')):
@@ -178,7 +192,8 @@ def replay(db, archive, root):
                 require(item[0] == checksum, 'image mismatch')
             checked += 1
     return dict(format=version, tables=len(tables), rows=number, balances=len(actual),
-                unresolved_links=unresolved, images_verified=checked, object_mirror=mirror)
+                unresolved_links=unresolved, images_verified=checked, object_mirror=mirror,
+                checked_tables=len(checks))
 
 
 def restore(archive):
@@ -198,6 +213,6 @@ if __name__ == '__main__':
         report = restore(Path(sys.argv[1]))
         Path(sys.argv[2]).write_text(json.dumps(report))
         print('Isolated restore verified. Format', report['format'], 'tables', report['tables'],
-              'elapsed_ms', report['elapsed_ms'])
+              'elapsed_ms', report['elapsed_ms'], 'checked_tables', report['checked_tables'])
     except Exception as error:
         sys.exit('Restore failed: ' + type(error).__name__)

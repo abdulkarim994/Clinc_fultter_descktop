@@ -133,10 +133,31 @@ def request(sql, *, write=False):
         time.sleep(delay)
 
 
-def fingerprint(query):
-    # A new server_seq is allocated on every changed sync row.
+# These receipts, close records and access rules change independently of
+# sync_rows. A row count cannot detect one operation replacing another.
+CHECKED_TABLES = (
+    'public.applied_ops', 'app_private.money_month_close',
+    'app_private.money_month_reopen', 'app_private.money_month_audit',
+    'app_private.tenant_members', 'app_private.member_clinics',
+    'app_private.qa_appointment_note_cas_receipts',
+)
+
+
+def fingerprint(query, *, include_checks=True):
+    # Sample all controls in one PostgreSQL statement (one MVCC snapshot).
+    # Hash fixed-size row digests in the same key order as capture(). Never
+    # concatenate raw payloads in memory or expose the digests in reports.
+    extra = ''
+    if include_checks:
+        parts = []
+        for table in CHECKED_TABLES:
+            order = ','.join('t.' + k for k in KEYS[table].split())
+            parts.append(f"""'{table}', (select encode(sha256(convert_to(coalesce(
+                string_agg(encode(sha256(convert_to(row_to_json(t)::text,'UTF8')),
+                    'hex'), '' order by {order}), ''), 'UTF8')), 'hex') from {table} t)""")
+        extra = ',json_build_object(' + ','.join(parts) + ') as row_checks'
     return query('select count(*) n,coalesce(max(server_seq),0) hi,'
-                 'coalesce(sum(server_seq),0)::text total from public.sync_rows')[0]
+                 'coalesce(sum(server_seq),0)::text total' + extra + ' from public.sync_rows')[0]
 
 
 def filename(table):
@@ -197,7 +218,8 @@ def export(root, query=request, page=1000, objects=None):
                 before = fingerprint(query)
             count = capture(query, table, file, page, controls)
             if table == 'public.sync_rows':
-                require(before == fingerprint(query) and int(before['n']) == count,
+                require({k: before[k] for k in ('n', 'hi', 'total')} ==
+                        fingerprint(query, include_checks=False) and int(before['n']) == count,
                         'sync changed during export')
             files[file.name] = {'rows': count, 'sha256': digest(file),
                                 'bytes': file.stat().st_size}
@@ -218,6 +240,7 @@ def export(root, query=request, page=1000, objects=None):
                 shutil.copyfile(src, target)
                 files[label] = {'key': key, 'sha256': digest(target),
                                 'bytes': target.stat().st_size}
+        require(set(before['row_checks']) == set(CHECKED_TABLES), 'missing row checks')
         require(before == fingerprint(query), 'sync changed during export')
         manifest = {'format': 2, 'created_utc': stamp,
                     'project_ref': os.environ.get('SUPABASE_PROJECT_REF', PROJECT),
