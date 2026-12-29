@@ -74,7 +74,7 @@ jobs:
           cache: true
       - run: flutter pub get
       - run: >-
-          flutter test --no-pub --concurrency=3 -r expanded
+          flutter test --no-pub --no-track-widget-creation --concurrency=3 -r expanded
           test/desktop_security_test.dart
           test/clinic_session_logout_test.dart
           test/phase5_subscription_access_test.dart
