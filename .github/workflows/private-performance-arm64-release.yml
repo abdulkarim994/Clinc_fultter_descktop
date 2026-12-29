@@ -2,7 +2,7 @@
 name: Private performance ARM64 Release
 on:
   push:
-    branches: ['dot/build-performance-arm64-20261229-366b3dc']
+    branches: ['dot/build-performance-arm64-20261230-0ce2a50']
     paths: ['.github/workflows/private-performance-arm64-release.yml']
   workflow_dispatch:
 permissions:
@@ -12,10 +12,10 @@ concurrency:
   cancel-in-progress: false
 env:
   FLUTTER_VERSION: '3.44.8'
-  SOURCE_SHA: '366b3dc76fa2dbcce1ba208735c3b1079cf7dabd'
+  SOURCE_SHA: '0ce2a50fef45716398f945825a522d066f1d5412'
 jobs:
   release:
-    if: github.repository == 'abdulkarim994/Clinc_fultter_descktop' && github.ref == 'refs/heads/dot/build-performance-arm64-20261229-366b3dc'
+    if: github.repository == 'abdulkarim994/Clinc_fultter_descktop' && github.ref == 'refs/heads/dot/build-performance-arm64-20261230-0ce2a50'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -25,7 +25,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: '366b3dc76fa2dbcce1ba208735c3b1079cf7dabd'
+          ref: '0ce2a50fef45716398f945825a522d066f1d5412'
           path: source
           persist-credentials: false
       - name: Verify pinned app source and required inputs
@@ -87,7 +87,7 @@ jobs:
       - name: Upload only encrypted APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: encrypted-performance-arm64-release-366b3dc
+          name: encrypted-performance-arm64-release-0ce2a50
           path: ${{ runner.temp }}/clinic-owner-arm64-release.apk.cms
           if-no-files-found: error
           compression-level: 0
