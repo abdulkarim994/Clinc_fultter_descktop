@@ -1,0 +1,18 @@
+# مخلفات فلاتر وأندرويد
+.dart_tool/
+build/
+.flutter-plugins-dependencies
+*.iml
+android/.gradle/
+android/local.properties
+android/.kotlin/
+
+# أسرار — لا تدخل git ولا أرشيف التسليم أبداً (نفس سياسة تطبيق العيادة)
+android/app/dental_dev.jks
+*.jks
+*.keystore
+
+*.env
+.env.*
+*.p12
+*.pem

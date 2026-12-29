@@ -90,14 +90,12 @@ class LicenseService {
   }
 
   /// فترة السماح دون اتصال (يوم) — من حمولة الخادم المخبَّأة (grace_days)،
-  /// وإلا الافتراضي ٧ (يطابق license.grace_days على الخادم).
+  /// عند غياب الحقل من خادم قديم نستخدم يومًا واحدًا.
   int get _graceDays {
     final g = _cache['grace_days'];
     if (g == null) return kDefaultGraceDays; // الخادم لم يرسلها ⇒ محافظ
-    final n = g is num ? g.toInt() : int.tryParse('$g');
-    if (n == null) return kDefaultGraceDays;
-    // صفرٌ يعني «لا سماح إطلاقاً» ويُحترم حرفياً (كان يُقلب إلى 7).
-    return n < 0 ? 0 : n;
+    final n = int.tryParse('$g');
+    return n == null || n < 0 || n > 99999999 ? 0 : n;
   }
 
   /// حمولة الجهاز لـverify_license/activate_code.
@@ -236,17 +234,18 @@ class LicenseService {
       return _snap(decision, cache, cached: true);
     }
     final atMs = int.tryParse(_readMeta(_kCacheAt) ?? '') ?? 0;
-    final ageDays =
-        (_effectiveNow().millisecondsSinceEpoch - atMs) / (24 * 3600 * 1000);
-    final hardCapDays = (_graceDays * 2) < 2 ? 2 : (_graceDays * 2);
-    if (atMs > 0 && ageDays > hardCapDays) {
+    // An offline reading never moves the verification timestamp forward.
+    // Zero requires a live verification, even within the same millisecond.
+    final elapsed = _effectiveNow().millisecondsSinceEpoch - atMs;
+    final days = _graceDays;
+    final enforced = cache['enforce'] == true;
+    final maxDays = enforced ? days : (days < 1 ? 2 : days * 2);
+    if ((enforced && atMs <= 0) || (atMs > 0 &&
+        (elapsed < 0 || elapsed >= maxDays * Duration.millisecondsPerDay))) {
       return _snap(LicenseGateResult.offlineExpired, cache, cached: true);
     }
-    if (cache['enforce'] != true) {
+    if (!enforced) {
       return _snap(LicenseGateResult.allowed, cache, cached: true);
-    }
-    if (atMs > 0 && ageDays > _graceDays) {
-      return _snap(LicenseGateResult.offlineExpired, cache, cached: true);
     }
     return _snap(_classify(cache, cached: true), cache, cached: true);
   }

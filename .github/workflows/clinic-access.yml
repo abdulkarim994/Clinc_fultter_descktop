@@ -4,6 +4,10 @@ on:
     branches: ['fix/clinic-dec22-performance']
     paths:
       - '.github/workflows/clinic-access.yml'
+      - 'panel/**'
+      - 'tool/panel_contract.py'
+      - 'supabase/**/*_panel_*.sql'
+      - 'test/m194_session_grace_slots_test.dart'
       - 'lib/app/providers.dart'
       - 'lib/data/license/**'
       - 'lib/data/repositories/base_repository.dart'
@@ -50,6 +54,25 @@ jobs:
       - run: flutter pub get
       - run: bash tool/check_stability_phase5.sh
 
+  panel:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: panel
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.44.8'
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: flutter analyze --no-pub --no-fatal-infos
+      - run: flutter test --no-pub --concurrency=3 -r expanded
+
   database-and-images:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -75,5 +98,6 @@ jobs:
           set -euo pipefail
           for suite in supabase/worker/test/*.mjs; do node "$suite"; done
           python3 tool/phase5_access_fixture.py | psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -U postgres -d clinic_phase5_ci
+          python3 tool/panel_contract.py | psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -U postgres -d clinic_phase5_ci
         env:
           PGPASSWORD: local_fixture_only

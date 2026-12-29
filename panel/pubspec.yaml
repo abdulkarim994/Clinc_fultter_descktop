@@ -1,0 +1,50 @@
+name: control_panel
+description: "لوحة تحكم «طب الأسنان الرقمي» — إدارة الاشتراكات والتراخيص والمراقبة."
+publish_to: 'none'
+
+# رقم النسخة يُدفع من سطر البناء (--build-name/--build-number) كتطبيق العيادة.
+version: 1.10.0+23
+
+environment:
+  sdk: ^3.12.2
+
+dependencies:
+  flutter:
+    sdk: flutter
+  cupertino_icons: ^1.0.8
+  # نفس إصدار تطبيق العيادة (م88) — جلسة + RPC + تجديد تلقائي، بلا عميل يدوي.
+  supabase_flutter: ^2.16.0
+  intl: ^0.20.2
+  # م203 — PBKDF2-HMAC-SHA256 بنفس مغلَّف التطبيق (Hmac/sha256 منها).
+  crypto: ^3.0.0
+
+dev_dependencies:
+  http: ^1.6.0
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+  flutter_launcher_icons: ^0.14.4
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/icon/
+
+  # خط القاهرة من تطبيق العيادة نفسه — هوية بصرية واحدة للعائلة.
+  fonts:
+    - family: Cairo
+      fonts:
+        - asset: assets/fonts/Cairo-Regular.ttf
+          weight: 400
+        - asset: assets/fonts/Cairo-SemiBold.ttf
+          weight: 600
+        - asset: assets/fonts/Cairo-Bold.ttf
+          weight: 700
+
+# أيقونة المشغل — أيقونة العائلة بخلفية ذهبية تميّز اللوحة عن تطبيق العيادة.
+flutter_launcher_icons:
+  image_path: "assets/icon/icon-512.png"
+  android: true
+  min_sdk_android: 24
+  adaptive_icon_background: "#C9A24B"
+  adaptive_icon_foreground: "assets/icon/icon-512.png"

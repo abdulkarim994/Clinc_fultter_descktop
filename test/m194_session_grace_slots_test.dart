@@ -158,6 +158,25 @@ void main() {
           LicenseGateResult.offlineExpired);
     });
 
+    test('Custom duration expires exactly at the boundary and a new server value supersedes it', () async {
+      final day = DateTime.utc(2026, 4, 1);
+      var now = day;
+      final cloud = _Cloud(_payload(graceDays: 23, serverTime: day));
+      final service = LicenseService(db, cloud: cloud, now: () => now);
+      expect((await service.evaluate()).allowed, isTrue);
+      cloud.fail = true;
+      now = day.add(const Duration(days: 23, milliseconds: -1));
+      expect((await service.evaluate()).allowed, isTrue);
+      now = day.add(const Duration(days: 23));
+      expect((await service.evaluate()).result, LicenseGateResult.offlineExpired);
+      cloud
+        ..fail = false
+        ..payload = _payload(graceDays: 0, serverTime: now);
+      expect((await service.evaluate()).allowed, isTrue);
+      cloud.fail = true;
+      expect((await service.evaluate()).result, LicenseGateResult.offlineExpired);
+    });
+
     test('غياب grace_days ⇒ الافتراض المحافظ يوم (لا سبعة)', () {
       expect(kDefaultGraceDays, 1);
     });
