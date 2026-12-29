@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       restore_run_id:
-        description: "رقم عملية النسخ اليومية لفحص استعادتها فقط. اتركه فارغًا لإنشاء نسخة."
+        description: "رقم عملية النسخ الناجحة لفحص استعادتها فقط. اتركه فارغًا لإنشاء نسخة."
         required: false
         type: string
 
@@ -45,12 +45,14 @@ jobs:
         run: |
           set -euo pipefail
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RESTORE_ID" > "$RUNNER_TEMP/source.json"
-          jq -e '.path == ".github/workflows/backup.yml" and .head_branch == "main" and .conclusion == "success" and .event == "schedule"' "$RUNNER_TEMP/source.json" > /dev/null
-          # Only a known older workflow produced archives without a MAC.
-          revision=$(jq -r .head_sha "$RUNNER_TEMP/source.json")
-          blob=$(gh api "repos/$GITHUB_REPOSITORY/contents/.github/workflows/backup.yml?ref=$revision" --jq .sha)
-          if [[ "$blob" == 284d8ad2ad5069c285692de234707a58db8ef93a ]]; then
-            echo "LEGACY_SOURCE=true" >> "$GITHUB_ENV"
+          origin=$(python3 tool/agent/backup_receipt.py check-source "$RUNNER_TEMP/source.json")
+          # Manual archives always require a MAC, even on a trusted branch.
+          if [[ "$origin" == daily ]]; then
+            revision=$(jq -r .head_sha "$RUNNER_TEMP/source.json")
+            blob=$(gh api "repos/$GITHUB_REPOSITORY/contents/.github/workflows/backup.yml?ref=$revision" --jq .sha)
+            if [[ "$blob" == 284d8ad2ad5069c285692de234707a58db8ef93a ]]; then
+              echo "LEGACY_SOURCE=true" >> "$GITHUB_ENV"
+            fi
           fi
       - uses: actions/download-artifact@v4
         if: env.RESTORE_ID != ''

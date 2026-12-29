@@ -21,12 +21,24 @@ def fetch(path):
         raise
 
 
+def check_source(run):
+    """Allow old unsigned archives only from the scheduled main workflow."""
+    daily = run['head_branch'] == 'main' and run['event'] == 'schedule'
+    manual = (run['event'] == 'workflow_dispatch' and
+              run['head_branch'] in ('fix/clinic-dec22-performance', 'main'))
+    require(run['path'] == '.github/workflows/backup.yml'
+            and run['conclusion'] == 'success'
+            and (run.get('head_repository') or {}).get('full_name') == os.environ['GITHUB_REPOSITORY']
+            and (daily or manual), 'invalid source')
+    return daily
+
+
 def receipt(source, report):
     run = fetch(f'runs/{source}')
     require(run['path'] == '.github/workflows/backup.yml', 'wrong workflow')
     if source != int(os.environ['GITHUB_RUN_ID']):
-        require(run['head_branch'] == 'main' and run['conclusion'] == 'success'
-                and run['event'] == 'schedule', 'invalid source')
+        daily = check_source(run)
+        require(daily or report['format'] == 2, 'invalid manual format')
     artifacts = fetch(f'runs/{source}/artifacts')['artifacts']
     artifact, = [a for a in artifacts if a['name'] == f'dentshine-backup-{source}' and not a['expired']]
     require(artifact['size_in_bytes'] > 0 and
@@ -52,6 +64,10 @@ def receipt(source, report):
 
 if __name__ == '__main__':
     try:
-        receipt(int(sys.argv[1]), json.loads(Path(sys.argv[2]).read_bytes()))
+        data = json.loads(Path(sys.argv[2]).read_bytes())
+        if sys.argv[1] == 'check-source':
+            print('daily' if check_source(data) else 'manual')
+        else:
+            receipt(int(sys.argv[1]), data)
     except Exception as error:
         sys.exit('Recovery status could not be recorded: ' + type(error).__name__)

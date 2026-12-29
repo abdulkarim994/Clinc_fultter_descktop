@@ -171,7 +171,7 @@ class Recovery(unittest.TestCase):
     def test_verified_receipts(self):
         self.install_monitor()
         source = dict(path='.github/workflows/backup.yml',head_branch='main',
-                      conclusion='success',event='schedule')
+                      conclusion='success',event='schedule',head_repository={'full_name':'same/repo'})
         artifact = dict(name='dentshine-backup-42', expired=False, size_in_bytes=1800,
                         created_at='2020-12-28T12:29:00Z', expires_at='2099-12-28T12:29:00Z')
         report = dict(elapsed_ms=30, unresolved_links=7, format=1, object_mirror=False)
@@ -183,13 +183,22 @@ class Recovery(unittest.TestCase):
             self.assertTrue(write)
             return self.query(sql)
 
-        with mock.patch.dict(os.environ, GITHUB_RUN_ID='77'), \
+        with mock.patch.dict(os.environ, GITHUB_RUN_ID='77', GITHUB_REPOSITORY='same/repo'), \
                 mock.patch.object(backup_receipt, 'fetch', metadata), \
                 mock.patch.object(backup_receipt, 'request', manage):
             backup_receipt.receipt(42, report)
             backup_receipt.receipt(42, dict(report, elapsed_ms=40))
             with self.assertRaisesRegex(ValueError,'missing receipt'):
                 backup_receipt.receipt(42, dict(report, format=2))
+            source.update(event='workflow_dispatch', head_branch='fix/clinic-dec22-performance')
+            self.assertFalse(backup_receipt.check_source(source))
+            with self.assertRaisesRegex(ValueError, 'invalid manual format'):
+                backup_receipt.receipt(42, report)
+            for wrong in (dict(head_branch='other'), dict(event='schedule'), dict(conclusion='failure'),
+                          dict(head_repository={'full_name':'fork/repo'}), dict(path='other.yml')):
+                with self.assertRaisesRegex(ValueError, 'invalid source'):
+                    backup_receipt.check_source({**source, **wrong})
+            source.update(event='schedule', head_branch='main')
             artifact['expired'] = True
             with self.assertRaises(ValueError):
                 backup_receipt.receipt(42, report)
