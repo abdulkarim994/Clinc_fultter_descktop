@@ -140,6 +140,7 @@ Map<String, int> _money(MoneyFixture fx, RowsByTable rows) {
     );
     final slice = TreasurySlice(
       month,
+      byIncomeDate: true,
       records: records,
       prosthetics: pros,
       debts: debts,

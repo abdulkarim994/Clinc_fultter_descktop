@@ -4,6 +4,7 @@ import 'package:dental_clinic_flutter/data/audit/audit_trail.dart';
 import 'package:dental_clinic_flutter/data/db/local_db.dart';
 import 'package:dental_clinic_flutter/data/repositories/repositories.dart';
 import 'package:dental_clinic_flutter/features/records/visit_draft.dart';
+import 'package:dental_clinic_flutter/features/records/visit_edit.dart';
 import 'package:dental_clinic_flutter/features/records/record_saver.dart';
 import 'package:dental_clinic_flutter/features/patients/profile_actions.dart';
 import 'package:dental_clinic_flutter/features/finance/debt_actions.dart';
@@ -24,6 +25,95 @@ void main() {
     r = Repositories(db);
   });
   tearDown(() => db.close());
+  test('a payment arriving before its debt blocks replacement', () {
+    final saved = saveNewRecord(
+      r,
+      {},
+      const SaveRecordInput(
+        name: 'Synthetic',
+        amount: 50,
+        clinic: 'A',
+        date: '2026-11-10',
+        service: 'حشو',
+        isDebt: true,
+        firstPay: 0,
+        payment: 'كاش',
+      ),
+    );
+    final edit = VisitEdit(
+      'r',
+      r.records.getById(saved.entryId)!,
+      r.debts.getById(saved.debtId!)!,
+    );
+    expect(edit.check(r), isEmpty);
+    r.records.upsertLocal({
+      'id': 'payment',
+      'debtId': edit.debtId,
+      'isDebtPayment': 1,
+      'clinic': 'A',
+      'date': '2026-11-11',
+      'amount': 10,
+      'payment': 'كاش',
+    });
+    expect(() => edit.check(r), throwsArgumentError);
+    expect(r.records.getById('payment')?['amount'], 10);
+    expect(r.records.getById(edit.id), isNotNull);
+  });
+
+  test(
+    'an edit draft rejects a stale debt and survives transaction rollback',
+    () {
+      final saved = saveNewRecord(
+        r,
+        {},
+        const SaveRecordInput(
+          name: 'Synthetic',
+          amount: 50,
+          clinic: 'A',
+          date: '2026-11-10',
+          service: 'حشو',
+          isDebt: true,
+          firstPay: 10,
+          payment: 'كاش',
+        ),
+      );
+      final visit = r.records.getById(saved.entryId)!;
+      final debt = r.debts.getById(saved.debtId!)!;
+      final edit = VisitEdit('r', visit, debt);
+      final draft = VisitDraft.edit(db, 'login', 'staff', 'r', edit.id);
+      draft.write({'original': edit.version, 'notes': 'private'});
+      expect(
+        VisitDraft.edit(db, 'login', 'staff', 'p', edit.id).load(),
+        isNull,
+      );
+      expect(
+        VisitDraft.edit(db, 'login', 'other', 'r', edit.id).load(),
+        isNull,
+      );
+      expect(VisitDraft(db, 'login', 'staff').load(), isNull);
+      expect(edit.check(r), isEmpty);
+      expect(
+        () => db.transaction(() {
+          draft.consume();
+          throw StateError('abort');
+        }),
+        throwsStateError,
+      );
+      expect(draft.load()?['original'], edit.version);
+      payDebtInstallment(
+        r,
+        {},
+        debt,
+        amount: 10,
+        date: '2026-11-15',
+        payment: 'كاش',
+      );
+      expect(() => edit.check(r), throwsArgumentError);
+      expect(r.debts.getById(edit.debtId)?['paidAmount'], 20);
+      expect(draft.load()?['notes'], 'private');
+    },
+  );
+
   test(
     'draft is private to the active login and staff, committed with visit',
     () {

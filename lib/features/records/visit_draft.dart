@@ -11,9 +11,15 @@ class VisitDraft {
       key =
           'local.visit.v1.${jsonEncode([db.getOwnerUid(), login, staff, if (sourcePatient.isNotEmpty) sourcePatient])}';
 
+  VisitDraft.edit(this.db, String login, String staff, String kind, String id)
+    : owner = db.getOwnerUid(),
+      key =
+          'local.visit.edit.v1.${jsonEncode([db.getOwnerUid(), login, staff, kind, id])}';
+
   VisitDraft.revenue(this.db, String login, String staff, String? receiptId)
     : owner = db.getOwnerUid(),
-      key = 'local.revenue.v1.${jsonEncode([db.getOwnerUid(), login, staff, receiptId])}';
+      key =
+          'local.revenue.v1.${jsonEncode([db.getOwnerUid(), login, staff, receiptId])}';
 
   VisitDraft._(this.db, this.owner, this.key);
   VisitDraft fresh() => VisitDraft._(db, owner, key);

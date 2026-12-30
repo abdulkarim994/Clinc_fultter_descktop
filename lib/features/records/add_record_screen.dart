@@ -11,7 +11,9 @@
 library;
 
 import 'dart:async' show Timer, unawaited;
+import 'dart:convert' show jsonEncode;
 import 'visit_draft.dart';
+import 'visit_edit.dart';
 import '../staff/staff_session.dart' show currentStaffProvider;
 import '../../core/widgets/money_input.dart';
 import '../../core/money.dart' show formatEditableAmount;
@@ -445,6 +447,10 @@ class AddRecordScreen extends ConsumerStatefulWidget {
 class _AddRecordScreenState extends ConsumerState<AddRecordScreen>
     with WidgetsBindingObserver {
   VisitDraft? _draft;
+  VisitEdit? _edit;
+  String? _editBaseline;
+  late final String _openingStaff;
+  late final int _openingEpoch;
   Timer? _draftTimer;
   bool _draftStarted = false,
       _draftDirty = false,
@@ -486,44 +492,39 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen>
     _draftTimer = Timer(const Duration(milliseconds: 240), _flushDraft);
   }
 
+  JMap _draftSnapshot() => {
+    for (final entry in _draftFields.entries) entry.key: entry.value.text,
+    if (_edit != null) 'original': _edit!.version,
+    'clinic': clinic,
+    'date': date,
+    'service': service,
+    'payment': payment,
+    'patient': selectedPatientId,
+    'isDebt': isDebt,
+    'analysis': hasAnalysis,
+    'analysisPay': analysisPay,
+    'labName': labName,
+    'prosType': prosType,
+    'report': reportEntries,
+    'reportMeta': reportMeta,
+    'customCode': fileCodeEdited,
+  };
+
   void _flushDraft() {
     _draftTimer?.cancel();
     if (!_draftDirty || !_draftEnabled || !_draftCurrent) return;
     try {
       if (!ref.read(writableClinicsProvider).contains(clinic)) return;
-      final fields = {
-        for (final entry in _draftFields.entries) entry.key: entry.value.text,
-      };
-      if ([
-            'name',
-            'phone',
-            'phone2',
-            'amount',
-            'first',
-            'lab',
-            'notes',
-            'price',
-          ].every((k) => fields[k]!.trim().isEmpty) &&
-          reportEntries.isEmpty) {
+      final fields = _draftSnapshot();
+      final unchanged = _edit != null && jsonEncode(fields) == _editBaseline;
+      if (unchanged || (_edit == null && [
+            'name', 'phone', 'phone2', 'amount', 'first', 'lab', 'notes', 'price',
+          ].every((k) => (fields[k] as String).trim().isEmpty) &&
+          reportEntries.isEmpty)) {
         _draft!.clearIfUnchanged();
         _resetDraft();
       } else {
-        _draft!.write({
-          ...fields,
-          'clinic': clinic,
-          'date': date,
-          'service': service,
-          'payment': payment,
-          'patient': selectedPatientId,
-          'isDebt': isDebt,
-          'analysis': hasAnalysis,
-          'analysisPay': analysisPay,
-          'labName': labName,
-          'prosType': prosType,
-          'report': reportEntries,
-          'reportMeta': reportMeta,
-          'customCode': fileCodeEdited,
-        });
+        _draft!.write(fields);
       }
       _draftDirty = false;
     } catch (_) {
@@ -548,9 +549,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen>
   }
 
   Future<void> _startDraft({String sourcePatient = ''}) async {
-    if (!mounted ||
-        widget.editEntry != null ||
-        ref.read(subscriptionReadOnlyProvider)) {
+    if (!mounted || ref.read(subscriptionReadOnlyProvider)) {
       return;
     }
     final db = ref.read(localDbProvider);
@@ -563,34 +562,41 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen>
     _draftSource = sourcePatient;
     _draftStaff = _staffKey();
     _draftEpoch = ref.read(accountEpochProvider);
-    final store = _draft = VisitDraft(
-      db,
-      auth is SignedIn ? auth.user.uid : 'local',
-      _draftStaff!,
-      sourcePatient: sourcePatient,
-    );
+    final login = auth is SignedIn ? auth.user.uid : 'local';
+    final edit = _edit;
+    if (edit != null) {
+      if (edit.id.isEmpty ||
+          !ref.read(writableClinicsProvider).contains(edit.clinic)) {
+        return;
+      }
+      _editBaseline = jsonEncode(_draftSnapshot());
+    }
+    final store = _draft = edit == null
+        ? VisitDraft(db, login, _draftStaff!, sourcePatient: sourcePatient)
+        : VisitDraft.edit(db, login, _draftStaff!, edit.kind, edit.id);
     try {
       final previous = store.load();
       if (previous != null) {
         if (!ref.read(writableClinicsProvider).contains(previous['clinic'])) {
           return;
         }
+        final stale = edit != null && previous['original'] != edit.version;
         final resume = await showDialog<bool>(
           context: context,
           barrierDismissible: false,
           builder: (ctx) => AlertDialog(
-            title: const Text('مسودة زيارة غير محفوظة'),
-            content: const Text(
-              'يمكنك استكمال الإدخال السابق ومراجعته قبل الحفظ.',
-            ),
+            title: Text(edit == null ? 'مسودة زيارة غير محفوظة' : 'مسودة تعديل الزيارة'),
+            content: Text(stale
+                ? 'تغيّرت الزيارة أو دفعاتها. لن نطبّق المسودة فوق التغييرات الأحدث.'
+                : 'يمكنك استكمال الإدخال السابق ومراجعته قبل الحفظ.'),
             actions: [
               TextButton(
                 onPressed: () => Navigator.pop(ctx, false),
                 child: const Text('حذف المسودة'),
               ),
               FilledButton(
-                onPressed: () => Navigator.pop(ctx, true),
-                child: const Text('استكمال المسودة'),
+                onPressed: () => Navigator.pop(ctx, stale ? null : true),
+                child: Text(stale ? 'الاحتفاظ بالمسودة' : 'استكمال المسودة'),
               ),
             ],
           ),
@@ -693,13 +699,21 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen>
       }
     });
     // م100 — وضع التعديل: تعبئة النموذج من السجل الأصلي فوراً.
+    _openingStaff = _staffKey();
+    _openingEpoch = ref.read(accountEpochProvider);
     final e = widget.editEntry;
-    if (e != null) _prefillFromEntry(e, widget.editDebt);
+    if (e != null) {
+      _edit = VisitEdit(widget.editKind, e, widget.editDebt);
+      _prefillFromEntry(e, widget.editDebt);
+    }
     // مسودة «زيارة جديدة» من قائمة مرضى العيادة — توأم query
     // {patient, clinic}: اسم مربوط + هاتف + عيادة مسبقة.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      if (widget.editEntry != null) return;
+      if (widget.editEntry != null) {
+        unawaited(_startDraft());
+        return;
+      }
       final draft = widget.initialPatient;
       if (widget.horizontal && draft == null) {
         nameFocus.requestFocus();
@@ -1640,8 +1654,18 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen>
       final guardDay = (incomeDay.isNotEmpty && incomeDay != kNoIncomeDay)
           ? incomeDay
           : (incomeDay == kNoIncomeDay ? '' : date);
-      if (!await confirmClosedDayWrite(context, repos.settings, guardDay)) {
-        return;
+      // Moving a posted entry affects both days. Confirm each closed day
+      // once, even if the replacement is excluded from daily income.
+      final originalIncome = '${e?['incomeDate'] ?? ''}';
+      final originalDay = originalIncome.isEmpty
+          ? '${e?['date'] ?? ''}'
+          : originalIncome;
+      for (final day in {
+        if (e != null && originalDay != kNoIncomeDay) originalDay,
+        guardDay,
+      }) {
+        if (!mounted || epoch != ref.read(accountEpochProvider)) return;
+        if (!await confirmClosedDayWrite(context, repos.settings, day)) return;
       }
       if (!mounted) return;
       if (ref.read(initialDataPendingProvider) ||
@@ -1681,16 +1705,31 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen>
       // كلاهما في معاملة واحدة: فشل أي خطوة يُبقي الأصل بلا بديل.
       if (widget.editEntry != null) {
         preflightSaveRecord(repos, input);
-        final oldId = '${widget.editEntry!['id']}';
+        final edit = _edit!;
+        final oldId = edit.id;
+        if (_openingStaff != _staffKey() || _openingEpoch != epoch ||
+            !ref.read(clinicMutationAllowedProvider) ||
+            !ref.read(writableClinicsProvider).contains(edit.clinic) ||
+            !ref.read(writableClinicsProvider).contains(input.clinic) ||
+            !gateStaff(context, 'records.edit')) {
+          throw ArgumentError('تغيّرت صلاحية التعديل. أعد فتح الزيارة.');
+        }
         repos.db.transaction(() {
+          final receipts = edit.check(repos);
           final res = saveNewRecord(repos, config, input);
-          deleteEntryCascade(
+          edit.relink(repos, receipts, res, input.clinic);
+          final removed = deleteEntryCascade(
             repos,
             config,
             id: oldId,
             replacing: true,
             source: widget.editKind == 'p' ? 'p' : 'r',
           );
+          if (removed == 0) throw ArgumentError('تعذّر استبدال السجل الأصلي.');
+          if (_draftEnabled) {
+            if (!_draftCurrent) throw ArgumentError('تغيّرت الجلسة، أعد فتح الزيارة.');
+            _draft!.consume();
+          }
           recordAudit(
             repos.db,
             action: 'record.replace',
@@ -1700,6 +1739,8 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen>
           );
         });
         committed = true;
+        _draftEnabled = false;
+        _resetDraft();
         followUp(() => ref.read(patientsRevProvider.notifier).state++);
         followUp(() => ref.read(financeRevProvider.notifier).state++);
         followUp(() => widget.onSaved?.call());
@@ -1847,7 +1888,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen>
         ? (config['payments'] as List).map((e) => '$e').toList()
         : const <String>['كاش', 'تحويل'];
     _applyDefaults(clinics, services, payments);
-    if (_draftStarted && !_saving) _queueDraft();
+    if ((_draftStarted || _edit != null) && !_saving) _queueDraft();
 
     final cur = ref.watch(currencyProvider);
     final n = formatNumber;

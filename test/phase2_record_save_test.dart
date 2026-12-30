@@ -365,6 +365,131 @@ void main() {
     expect(repos.debts.getAll(), isEmpty);
   });
 
+  for (final changed in [false, true]) {
+    testWidgets('resume only an unchanged visit draft, changed=$changed', (
+      t,
+    ) async {
+      final memory = LocalDb.open(':memory:');
+      final session = Repositories(memory);
+      session.patients.upsert({
+        'id': patientId,
+        'name': name,
+        'phone': phone,
+        'file_code': '133AB',
+      });
+      session.records.upsert({
+        'id': 'old',
+        'name': name,
+        'patient_name': name,
+        'patient_id': patientId,
+        'phone': phone,
+        'date': getCurrentDate(),
+        'clinic': 'ع1',
+        'service': 'حشو',
+        'amount': 70,
+        'payment': 'كاش',
+      });
+      container.dispose();
+      container = ProviderContainer(
+        overrides: [
+          staffAdminSession(),
+          dbDirProvider.overrideWithValue(tmp.path),
+          reposProvider.overrideWithValue(session),
+          localDbProvider.overrideWithValue(memory),
+          writableClinicsProvider.overrideWithValue(['ع1']),
+          appConfigProvider.overrideWithValue(cfg),
+        ],
+      );
+      repos = session;
+      await mount(t, edit: true);
+      await t.enterText(find.byKey(const Key('rec-amount')), '125');
+      await settle(t);
+      await disposeWidget(t);
+      if (changed) {
+        final old = session.records.getById('old')!;
+        session.records.upsertLocal({...old, 'amount': 75}, base: old);
+      }
+      await mount(t, edit: true);
+      expect(find.text('مسودة تعديل الزيارة'), findsOneWidget);
+      if (changed) {
+        expect(find.text('استكمال المسودة'), findsNothing);
+        await t.tap(find.text('الاحتفاظ بالمسودة'));
+        await settle(t);
+        expect(session.records.getById('old')!['amount'], 75);
+        expect(find.text('125'), findsNothing);
+      } else {
+        await t.tap(find.text('استكمال المسودة'));
+        await settle(t);
+        expect(find.text('125'), findsOneWidget);
+        submit(t)();
+        await settle(t);
+        expect(saved, 1);
+        expect(session.records.getAll().single['amount'], 125);
+        expect(
+          memory.query(
+            "SELECT key FROM sync_meta WHERE key LIKE 'local.visit.edit.%'",
+          ),
+          isEmpty,
+        );
+      }
+      await disposeWidget(t);
+      memory.close();
+    });
+  }
+
+  testWidgets('an edit cannot replace a newer visit after the day dialog', (
+    t,
+  ) async {
+    repos.settings.set('dayclose:${getCurrentDate()}', {'closedAt': 1});
+    await mount(t, edit: true);
+    submit(t)();
+    await settle(t);
+    expect(find.byKey(const Key('closed-day-continue')), findsOneWidget);
+    final original = repos.records.getById('old')!;
+    repos.records.upsertLocal({...original, 'amount': 95}, base: original);
+    await t.tap(find.byKey(const Key('closed-day-continue')));
+    await settle(t);
+    expect(saved, 0);
+    expect(repos.records.getAll().single['amount'], 95);
+    expect(find.textContaining('تغيّرت الزيارة'), findsOneWidget);
+    await disposeWidget(t);
+  });
+
+  testWidgets(
+    'replacing a visit retains one receipt and its collection details',
+    (t) async {
+      repos.records.upsertLocal({
+        'id': 'receipt',
+        'isAnalysis': 1,
+        'analysisOf': 'old',
+        'patient_id': patientId,
+        'clinic': 'ع1',
+        'date': getCurrentDate(),
+        'name': name,
+        'amount': 81.45,
+        'payment': 'تحويل',
+        'incomeDate': '2025-03-09',
+        'analysisName': 'التحاليل الثلاثية',
+      });
+      await mount(t, edit: true);
+      await t.enterText(find.byKey(const Key('rec-amount')), '110');
+      submit(t)();
+      await settle(t);
+      expect(saved, 1);
+      final rows = repos.records.getAll();
+      expect(rows, hasLength(2));
+      final receipt = repos.records.getById('receipt')!;
+      final visit = rows.singleWhere((r) => r['id'] != 'receipt');
+      expect(visit['amount'], 110);
+      expect(visit['id'], isNot('old'));
+      expect(receipt['analysisOf'], visit['id']);
+      expect(receipt['amount'], 81.45);
+      expect(receipt['payment'], 'تحويل');
+      expect(receipt['incomeDate'], '2025-03-09');
+      await disposeWidget(t);
+    },
+  );
+
   for (final desktop in [false, true]) {
     testWidgets('double unchanged-date edit across await desktop=$desktop', (
       t,
