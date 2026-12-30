@@ -26,6 +26,8 @@ on:
       - 'lib/features/xrays/**'
       - 'supabase/worker/**'
       - 'supabase/**/*_clinic_access_phase5.sql'
+      - 'test/phase2_startup_flow_test.dart'
+      - 'test/phase4_phone_search_test.dart'
       - 'test/phase5_*.dart'
       - 'tool/check_stability_phase5.sql'
       - 'tool/phase5_access_fixture.py'

@@ -3,10 +3,11 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:dental_clinic_flutter/app/providers.dart';
+import 'package:dental_clinic_flutter/data/cloud/clinic_permissions.dart';
 import 'package:dental_clinic_flutter/data/cloud/cloud_config.dart';
+import 'package:dental_clinic_flutter/data/cloud/membership_transport.dart';
 import 'package:dental_clinic_flutter/data/db/local_db.dart';
 import 'package:dental_clinic_flutter/data/repositories/repositories.dart';
-import 'package:dental_clinic_flutter/data/sync/context.dart';
 import 'package:dental_clinic_flutter/data/sync/fake_server.dart';
 import 'package:dental_clinic_flutter/data/sync/feature_flags.dart';
 import 'package:dental_clinic_flutter/data/sync/transport.dart';
@@ -73,17 +74,22 @@ void main() {
   late Repositories repos;
   late ProviderContainer container;
   late _PhoneServer server;
+  FakeMembershipTransport? membership;
+  late Duration elapsed;
   var remoteEnabled = false;
 
   setUp(() {
     syncFlags.resetForTest();
     remoteEnabled = false;
+    membership = null;
+    elapsed = Duration.zero;
     syncFlags.coldNameSearch = true;
     directory = Directory.systemTemp.createTempSync('phase4_phone_');
     db = _PhoneDb(LocalDb.open(':memory:'));
     repos = Repositories(db);
     server = _PhoneServer();
-    repos.settings.set('app.config', {
+    // Seeding the fixture must not create a pending staff edit.
+    repos.settings.setBaseline('app.config', {
       'clinics': ['Clinic A', 'Clinic B'],
       'services': ['Test'],
       'payments': ['Cash'],
@@ -91,6 +97,8 @@ void main() {
     container = ProviderContainer(
       overrides: [
         staffAdminSession(),
+        membershipTransportProvider.overrideWith((ref) => membership),
+        membershipMonotonicClockProvider.overrideWithValue(() => elapsed),
         dbDirProvider.overrideWithValue(directory.path),
         localDbProvider.overrideWithValue(db),
         reposProvider.overrideWithValue(repos),
@@ -101,14 +109,7 @@ void main() {
               : null,
         ),
         supabaseAuthProvider.overrideWithValue(null),
-        syncContextProvider.overrideWithValue(
-          SyncContext(
-            db: db,
-            repos: repos,
-            transport: server,
-            isOnline: () => remoteEnabled,
-          ),
-        ),
+        onlineProvider.overrideWith((ref) => remoteEnabled),
       ],
     );
   });
@@ -181,6 +182,7 @@ void main() {
 
   void enableRemote() {
     remoteEnabled = true;
+    container.read(onlineProvider.notifier).state = true;
     container.invalidate(cloudConfigProvider);
   }
 
@@ -528,41 +530,64 @@ void main() {
     },
   );
 
-  testWidgets(
-    'selected clinic loses permission with unchanged query and clears retained IDs',
-    (t) async {
-      db.setOwnerUid('owner');
-      seed('a', 'Search Person', '111AB');
-      void permit(String clinic) => db.execute(
-        'INSERT OR REPLACE INTO sync_meta(key,value) VALUES (?,?)',
-        [
-          'membership.cache',
-          jsonEncode({
-            'tenant_id': 'owner',
-            'role': 'clinic',
-            'clinics': [clinic],
-            'active': true,
-            'lease_days': 7,
-            'last_renewed_at': DateTime.now().toUtc().toIso8601String(),
-            'epoch': 1,
-            'is_owner': false,
-          }),
-        ],
-      );
-      permit('Clinic A');
-      await mount(t, const ClinicPatientsScreen(clinicName: 'Clinic A'));
-      await search(t, 'cp-search', 'Search');
-      expect(renderedIds(t), ['a']);
-      permit('Clinic B');
-      container.read(patientsRevProvider.notifier).state++;
-      await t.pump();
-      await t.pump(const Duration(milliseconds: 650));
-      await t.pump();
-      expect(renderedIds(t), isEmpty);
-      expect(find.byKey(const Key('server-search-more')), findsNothing);
-      await t.pumpWidget(const SizedBox.shrink());
-    },
-  );
+  for (final change in ['assignment', 'records permission', 'display lease']) {
+    testWidgets(
+      'selected clinic loses $change with unchanged query and clears retained IDs',
+      (t) async {
+        db.setOwnerUid('staff');
+        Membership permit(String clinic, int epoch) => Membership(
+          tenantId: 'owner',
+          role: 'clinic',
+          clinics: [clinic],
+          active: true,
+          leaseDays: 7,
+          lastRenewedAt: null,
+          epoch: epoch,
+          isOwner: false,
+          permissions: ClinicPermissions(
+            patientsRecords: epoch == 1 || change == 'assignment',
+          ),
+        );
+        final channel = FakeMembershipTransport(permit('Clinic A', 1));
+        membership = channel;
+        final controller = container.read(membershipProvider.notifier);
+        expect(await controller.renewIfDue(force: true), isTrue);
+        seed('a', 'Search Person', '111AB');
+        await mount(t, const ClinicPatientsScreen(clinicName: 'Clinic A'));
+        await search(t, 'cp-search', 'Search');
+        expect(renderedIds(t), ['a']);
+        if (change == 'display lease') {
+          // No navigation, database write or periodic membership refresh.
+          channel.offline = true;
+          elapsed = MembershipController.permissionLease;
+          await t.pump(elapsed);
+        } else {
+          final oldContext = container.read(syncContextProvider);
+          channel.current = permit(
+            change == 'assignment' ? 'Clinic B' : 'Clinic A',
+            2,
+          );
+          expect(await controller.renewIfDue(force: true), isTrue);
+          expect(oldContext.isStaleEpoch, isTrue);
+        }
+        await t.pump();
+        expect(renderedIds(t), isEmpty);
+        await t.pump(const Duration(milliseconds: 650));
+        await t.pump();
+        expect(renderedIds(t), isEmpty);
+        expect(find.byKey(const Key('server-search-more')), findsNothing);
+        if (change == 'display lease') {
+          channel.offline = false;
+          expect(await controller.renewIfDue(force: true), isTrue);
+          await t.pump();
+          await t.pump(const Duration(milliseconds: 650));
+          await t.pump();
+          expect(renderedIds(t), ['a']);
+        }
+        await t.pumpWidget(const SizedBox.shrink());
+      },
+    );
+  }
 
   testWidgets(
     'landing external seed and query replacement clear the old identity list',

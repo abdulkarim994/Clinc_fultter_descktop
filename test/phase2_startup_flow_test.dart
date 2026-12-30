@@ -741,75 +741,106 @@ void main() {
 
   for (final denialAt in ['pending core', 'completed core']) {
     for (final status in ['frozen', 'banned']) {
-      testWidgets(
-        'round2 F1 picker upgrade cannot overwrite $status denial during $denialAt',
-        (tester) async {
-          cloudMode = true;
-          server.core = Completer<void>();
-          server.archive = Completer<void>();
-          prepareEngine();
-          engine.startEngine();
-          await mount(tester);
-          await tick(tester, 1200);
-          expect(find.byKey(const Key('clinics-pick-save')), findsOneWidget);
-          expect(find.byType(AppShellScreen), findsNothing);
+      for (final denialFirst in [false, true]) {
+        testWidgets(
+          'round2 F1 picker upgrade cannot overwrite $status denial during $denialAt (denial first: $denialFirst)',
+          (tester) async {
+            cloudMode = true;
+            server.core = Completer<void>();
+            server.archive = Completer<void>();
+            prepareEngine();
+            engine.startEngine();
+            await mount(tester);
+            await tick(tester, 1200);
+            expect(find.byKey(const Key('clinics-pick-save')), findsOneWidget);
+            expect(find.byType(AppShellScreen), findsNothing);
 
-          final upgrade = Completer<Map<String, Object?>>();
-          final denial = Completer<Map<String, Object?>>();
-          addTearDown(() async {
-            for (final check in [upgrade, denial]) {
-              if (!check.isCompleted) check.complete(license.payload);
+            final upgrade = Completer<Map<String, Object?>>();
+            final denial = Completer<Map<String, Object?>>();
+            addTearDown(() async {
+              for (final check in [upgrade, denial]) {
+                if (!check.isCompleted) check.complete(license.payload);
+              }
+              await tick(tester, 100);
+            });
+            final before = license.calls;
+            license.pending = upgrade;
+            await recheck(tester, 'resume');
+            license.pending = denial;
+            await recheck(tester, 'poke');
+            expect(license.calls, before + 2);
+            expect(upgrade.isCompleted, isFalse);
+            expect(denial.isCompleted, isFalse);
+            expect(find.byKey(const Key('clinics-pick-save')), findsOneWidget);
+
+            final beforeReply = cachedLicense();
+            void approve() => upgrade.complete({
+              ...license.payload,
+              'features': {'max_clinics': 2},
+            });
+            void deny() => denial.complete({
+              ...license.payload,
+              'status': status,
+              'features': {'max_clinics': 2},
+            });
+            if (denialFirst) {
+              deny();
+            } else {
+              approve();
             }
-            await tick(tester, 100);
-          });
-          final before = license.calls;
-          license.pending = upgrade;
-          await recheck(tester, 'resume');
-          license.pending = denial;
-          await recheck(tester, 'poke');
-          expect(license.calls, before + 2);
-          expect(upgrade.isCompleted, isFalse);
-          expect(denial.isCompleted, isFalse);
-          expect(find.byKey(const Key('clinics-pick-save')), findsOneWidget);
+            await tick(tester, 350);
+            expect(server.core!.isCompleted, isFalse);
+            if (denialAt == 'completed core') {
+              server.core!.complete();
+              await tick(tester, 100);
+            }
+            // Only the most recently started check may change the plan, even
+            // while a later request is still pending and core is already ready.
+            expect(find.byKey(const Key('gate-welcome-name')), findsNothing);
+            expect(find.byKey(const Key('boot-spinner-percent')), findsNothing);
+            expect(find.byType(AppShellScreen), findsNothing);
+            final afterReply = cachedLicense();
+            if (denialFirst) {
+              expect(find.byKey(const Key('activation-code')), findsOneWidget);
+              approve();
+            } else {
+              expect(afterReply, beforeReply);
+              expect(clinicAccessOf(db).needsPick, isTrue);
+              expect(
+                find.byKey(const Key('clinics-pick-save')),
+                findsOneWidget,
+              );
+              deny();
+            }
+            await tick(tester, 50);
+            expect(find.byKey(const Key('activation-code')), findsOneWidget);
+            expect(find.byType(AppShellScreen), findsNothing);
 
-          upgrade.complete({
-            ...license.payload,
-            'features': {'max_clinics': 2},
-          });
-          await tick(tester, 350);
-          expect(find.byKey(const Key('gate-welcome-name')), findsOneWidget);
-          expect(server.core!.isCompleted, isFalse);
-          if (denialAt == 'completed core') {
-            server.core!.complete();
-            await tick(tester, 100);
-          }
-          expect(find.byKey(const Key('boot-spinner-percent')), findsNothing);
-          expect(find.byKey(const Key('gate-welcome-name')), findsOneWidget);
-          expect(find.byType(AppShellScreen), findsNothing);
-          denial.complete({
-            ...license.payload,
-            'status': status,
-            'features': {'max_clinics': 2},
-          });
-          await tick(tester, 50);
-          expect(find.byKey(const Key('activation-code')), findsOneWidget);
-          expect(find.byType(AppShellScreen), findsNothing);
+            // The sync completion below can launch another legitimate
+            // verification. Check the original response timestamp before it.
+            if (denialFirst) expect(cachedLicense(), afterReply);
 
-          // نحرر النواة والأرشيف وكل فحص قبل الحكم؛ لا يخفي الإغلاق استمراراً قديماً.
-          await release(tester);
-          expect(server.phases, contains(6));
-          expect(cycles, hasLength(1));
-          expect(
-            find.byType(AppShellScreen),
-            findsNothing,
-            reason:
-                'a superseding security denial must survive pending welcome',
-          );
-          expect(find.byKey(const Key('activation-code')), findsOneWidget);
-          await tester.pumpWidget(const SizedBox());
-          await engine.stopEngine();
-        },
-      );
+            // نحرر النواة والأرشيف وكل فحص قبل الحكم؛ لا يخفي الإغلاق استمراراً قديماً.
+            await release(tester);
+            expect(
+              container.read(licenseServiceProvider).evaluateCached().result,
+              status == 'banned'
+                  ? LicenseGateResult.banned
+                  : LicenseGateResult.frozen,
+            );
+            expect(server.phases, contains(6));
+            expect(cycles, hasLength(1));
+            expect(
+              find.byType(AppShellScreen),
+              findsNothing,
+              reason: 'the latest denial must survive all pending startup work',
+            );
+            expect(find.byKey(const Key('activation-code')), findsOneWidget);
+            await tester.pumpWidget(const SizedBox());
+            await engine.stopEngine();
+          },
+        );
+      }
     }
   }
 

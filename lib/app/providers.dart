@@ -559,6 +559,7 @@ class MembershipState {
     this.revoked = false,
     this.leaseExpired = false,
     this.permissionLeaseExpired = false,
+    this.permissionDeadline,
     this.scopeHeld = false,
   });
 
@@ -577,6 +578,10 @@ class MembershipState {
   /// Sensitive clinic sections require a process-scoped monotonic 15-minute
   /// display lease. It is intentionally not persisted across restarts.
   final bool permissionLeaseExpired;
+
+  /// Absolute reading of the process clock. Retained search results must
+  /// expire even between membership polls, without consulting wall time.
+  final Duration? permissionDeadline;
   final bool scopeHeld;
 
   bool get isMember => membership?.isMember ?? false;
@@ -653,11 +658,11 @@ class MembershipController extends Notifier<MembershipState> {
 
   MembershipState _compose(Membership? m, DateTime? last, bool revoked) {
     final mono = ref.read(membershipMonotonicClockProvider)();
+    final deadline = m?.isClinicScoped == true && _permissionGrantedAt != null
+        ? _permissionGrantedAt! + permissionLease
+        : null;
     final permissionExpired =
-        m != null &&
-        m.isClinicScoped &&
-        (_permissionGrantedAt == null ||
-            mono - _permissionGrantedAt! >= permissionLease);
+        m?.isClinicScoped == true && (deadline == null || mono >= deadline);
     final db = ref.read(localDbProvider);
     final actor = db.getOwnerUid();
     db.guardMemberWrite = (table, row) {
@@ -681,6 +686,7 @@ class MembershipController extends Notifier<MembershipState> {
           m != null &&
           membershipLeaseExpired(membership: m, lastRenewed: last, now: _now()),
       permissionLeaseExpired: permissionExpired,
+      permissionDeadline: deadline,
       scopeHeld: _scopeHeld,
     );
   }

@@ -14,6 +14,7 @@ import '../../app/providers.dart'
         configRevProvider,
         localDbProvider,
         membershipClockProvider,
+        membershipMonotonicClockProvider,
         membershipProvider,
         reposProvider,
         syncContextProvider;
@@ -46,6 +47,7 @@ PatientSearchSession createAppPatientSearchSession(
   var refreshQueued = false;
   Timer? leaseTimer;
   DateTime? armedExpiry;
+  Duration? armedDeadline;
   final retiredKey = Object();
   late final PatientSearchSession session;
 
@@ -62,18 +64,35 @@ PatientSearchSession createAppPatientSearchSession(
     });
   }
 
-  void armLease(PatientSearchScopeSnapshot scope, DateTime now) {
+  // A clinic has two independent limits. The membership is valid through
+  // its last wall-clock instant, the shorter display lease expires at its
+  // monotonic deadline. Wake at the earlier limit, even on an idle screen.
+  void armLease(
+    PatientSearchScopeSnapshot scope,
+    DateTime now,
+    Duration? deadline,
+    Duration? displayRemaining,
+  ) {
     final expiry = scope.isValid ? scope.leaseExpiresAt : null;
-    if (expiry == armedExpiry) return;
+    final target = scope.isValid ? deadline : null;
+    if (expiry == armedExpiry && target == armedDeadline) return;
     leaseTimer?.cancel();
     leaseTimer = null;
     armedExpiry = expiry;
-    if (expiry == null) return;
-    // Existing lease policy permits the exact final instant (strict >).
-    final remaining = expiry
-        .add(const Duration(milliseconds: 1))
-        .difference(now);
-    leaseTimer = Timer(remaining.isNegative ? Duration.zero : remaining, () {
+    armedDeadline = target;
+    if (!scope.isValid) return;
+    var delay = expiry?.add(const Duration(milliseconds: 1)).difference(now);
+    if (displayRemaining != null &&
+        (delay == null || displayRemaining < delay)) {
+      delay = displayRemaining;
+    }
+    if (delay == null) return;
+    // Timers truncate fractional milliseconds. Round up and recheck both
+    // clocks on wake, including an early wake or a wall-clock adjustment.
+    final ms = (delay.inMicroseconds + 999) ~/ 1000;
+    leaseTimer = Timer(Duration(milliseconds: ms), () {
+      armedExpiry = null;
+      armedDeadline = null;
       if (canRead()) queueRefresh();
     });
   }
@@ -85,6 +104,13 @@ PatientSearchSession createAppPatientSearchSession(
     final membership = ref.read(membershipProvider);
     final staff = ref.read(currentStaffProvider);
     final now = ref.read(membershipClockProvider)();
+    final deadline = membership.permissionDeadline;
+    final displayRemaining = deadline == null
+        ? null
+        : deadline - ref.read(membershipMonotonicClockProvider)();
+    final displayExpired =
+        membership.permissionLeaseExpired ||
+        (displayRemaining != null && displayRemaining <= Duration.zero);
     final onlyLocal = localOnly?.call() ?? false;
     final scope = readPatientSearchScope(
       repos,
@@ -101,7 +127,7 @@ PatientSearchSession createAppPatientSearchSession(
             ),
       staffClinics: staffClinicsOf(staff),
       membership: membership.membership,
-      membershipRevoked: membership.locked,
+      membershipRevoked: membership.locked || displayExpired,
       lastRenewedAt: membership.lastRenewedAt,
       now: now,
       selectedClinic: clinicFilter?.call(),
@@ -117,7 +143,7 @@ PatientSearchSession createAppPatientSearchSession(
           identical(sync.repos, repos) &&
           identical(sync.db, repos.db),
     );
-    armLease(scope, now);
+    armLease(scope, now, deadline, displayRemaining);
     return scope;
   }
 
