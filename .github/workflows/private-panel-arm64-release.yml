@@ -1,0 +1,84 @@
+name: Private control panel ARM64 Release
+on:
+  push:
+    branches: ['dot/build-panel-arm64-20261230-68d4039']
+    paths: ['.github/workflows/private-panel-arm64-release.yml']
+permissions:
+  contents: read
+concurrency:
+  group: private-panel-arm64-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  SOURCE_SHA: '68d40398bb7aed3423d66a87de46559159a9152c'
+  FLUTTER_VERSION: '3.44.8'
+jobs:
+  release:
+    if: github.repository == 'abdulkarim994/Clinc_fultter_descktop' && github.ref == 'refs/heads/dot/build-panel-arm64-20261230-68d4039'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: build-helper
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: source
+          ref: '68d40398bb7aed3423d66a87de46559159a9152c'
+          persist-credentials: false
+      - name: Verify exact panel source
+        working-directory: source
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          test -z "$(git status --porcelain)"
+          test -s panel/pubspec.yaml
+          test -s ../build-helper/tool/private_performance_release/recipient-cert.pem
+          echo "Verified pinned and unmodified panel source."
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.44.8'
+          channel: stable
+          cache: true
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper/dists
+          key: panel-gradle-${{ runner.os }}-${{ runner.arch }}-jdk17-flutter3.44.8-${{ hashFiles('source/panel/android/**/*.gradle*', 'source/panel/android/gradle.properties', 'source/panel/android/**/gradle-wrapper.properties', 'source/panel/pubspec.yaml', 'source/panel/pubspec.lock') }}
+      - name: Resolve panel SDK and dependencies
+        working-directory: source/panel
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          test -d "$sdk_root"
+          echo "ANDROID_HOME=$sdk_root" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$sdk_root" >> "$GITHUB_ENV"
+          flutter config --android-sdk "$sdk_root"
+          flutter pub get
+      - name: Build, verify and encrypt control panel Release
+        working-directory: source/panel
+        shell: bash
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          PANEL_RECIPIENT_CERT: ${{ github.workspace }}/build-helper/tool/private_performance_release/recipient-cert.pem
+        run: bash ../../build-helper/tool/private_performance_release/build_panel.sh
+      - name: Upload only encrypted panel APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: encrypted-control-panel-arm64-68d4039
+          path: ${{ runner.temp }}/control-panel-arm64-release.apk.cms
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+      - name: Clean encrypted handoff
+        if: always()
+        shell: bash
+        run: rm -f "$RUNNER_TEMP/control-panel-arm64-release.apk.cms"
