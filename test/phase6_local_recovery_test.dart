@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'package:dental_clinic_flutter/features/patients/treatment_plan_store.dart';
+import 'package:dental_clinic_flutter/features/xrays/storage_meter.dart';
 import 'package:dental_clinic_flutter/core/utils/exclusive_action.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:dental_clinic_flutter/data/audit/recycle_bin.dart';
@@ -27,6 +29,71 @@ void main() {
     r = Repositories(db);
   });
   tearDown(() => db.close());
+  test(
+    'full file restores debt, appointment and treatment stages without overwriting a reused code',
+    () {
+      const id = 'p-archive';
+      r.patients.upsertLocal({
+        'id': id,
+        'name': 'Synthetic',
+        'patient_id': id,
+        'file_code': '122AB',
+      });
+      const base = {
+        'name': 'Synthetic',
+        'patient_id': id,
+        'clinic': 'A',
+        'date': '2026-09-02',
+      };
+      r.records.upsertLocal({
+        ...base,
+        'id': 'visit',
+        'amount': 15,
+        'isDebt': true,
+      });
+      r.debts.upsertLocal({
+        ...base,
+        'id': 'debt',
+        'totalAmount': 15,
+        'remaining': 15,
+        'recordId': 'visit',
+      });
+      r.appointments.upsertLocal({...base, 'id': 'appointment'});
+      final plans = TreatmentPlanStore(r.settings);
+      final stage = plans.add('Synthetic', 'A', 'stage');
+      deletePatientData(
+        r,
+        {},
+        name: 'Synthetic',
+        clinic: 'A',
+        patientId: id,
+        db: db,
+        meter: StorageMeter(db),
+      );
+      final group = RecycledGroup.page(db).single;
+      expect(group.table, 'patients');
+      expect(group.size, 4);
+      expect(plans.read('Synthetic', 'A'), isEmpty);
+      r.patients.upsertLocal({
+        'id': 'other',
+        'name': 'New',
+        'file_code': '122AB',
+      });
+      expect(() => group.restore(r), throwsStateError);
+      expect(r.records.getAll(), isEmpty);
+      expect(group.preview(r), isNull);
+      r.patients.delete('other');
+      expect(group.incomeDays(r), {'2026-09-02'});
+      group.restore(r);
+      expect(r.patients.getById(id)?['file_code'], '122AB');
+      expect(r.records.getAll().single['patient_id'], id);
+      expect(r.debts.getAll().single['remaining'], 15);
+      expect(r.appointments.getAll().single['patient_id'], id);
+      expect(plans.read('Synthetic', 'A').single.id, stage.id);
+      expect(RecycledGroup.page(db), isEmpty);
+    },
+  );
+
   test('a payment arriving before its debt blocks replacement', () {
     final saved = saveNewRecord(
       r,

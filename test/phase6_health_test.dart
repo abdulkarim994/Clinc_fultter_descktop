@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'package:dental_clinic_flutter/features/records/form_draft.dart';
 
 import 'package:dental_clinic_flutter/app/providers.dart';
 import 'package:dental_clinic_flutter/data/cloud/supabase_transport.dart';
@@ -65,6 +66,80 @@ void main() {
       expect(report['unexpired_archive'], isNull);
     },
   );
+  test(
+    'one-session endpoint accepts opaque targets only and never retries on 401',
+    () async {
+      final target = 'a7' * 32;
+      var calls = 0;
+      final client = SupabaseTransport(
+        baseUrl: 'https://example.invalid',
+        anonKey: 'public',
+        accessToken: () async => 'fake',
+        httpClient: MockClient((r) async {
+          expect(r.method, 'POST');
+          expect(r.url.path, '/rest/v1/rpc/end_other_session_v6');
+          expect(jsonDecode(r.body), {'target': target});
+          expect(r.headers['Authorization'], 'Bearer fake');
+          calls++;
+          return calls == 1
+              ? http.Response('true', 200)
+              : http.Response('', 401);
+        }),
+      );
+      addTearDown(client.close);
+      await expectLater(client.signOutSession('invalid'), throwsArgumentError);
+      expect(calls, 0);
+      expect(await client.signOutSession(target), isTrue);
+      await expectLater(client.signOutSession(target), throwsStateError);
+      expect(calls, 2);
+    },
+  );
+  testWidgets(
+    'form draft survives immediate teardown, scopes and respects changed base values',
+    (t) async {
+      final db = LocalDb.open(':memory:')..setOwnerUid('a');
+      addTearDown(db.close);
+      final scope = ProviderContainer(
+        overrides: [
+          localDbProvider.overrideWithValue(db),
+          cloudConfigProvider.overrideWithValue(null),
+          dbDirProvider.overrideWithValue('.'),
+        ],
+      );
+      addTearDown(scope.dispose);
+      late WidgetRef ref;
+      await t.pumpWidget(
+        UncontrolledProviderScope(
+          container: scope,
+          child: Consumer(
+            builder: (ctx, r, child) {
+              ref = r;
+              return const SizedBox();
+            },
+          ),
+        ),
+      );
+      String open(String base, {String? value, bool save = false}) {
+        final field = TextEditingController(text: base);
+        final d = FormDraft(ref, 'settings', {'centerName': field})..attach();
+        final initial = field.text;
+        if (value != null) field.text = value;
+        if (save) d.saved(['centerName']);
+        d.dispose();
+        field.dispose();
+        return initial;
+      }
+
+      open('old', value: 'new');
+      db.setOwnerUid('b');
+      expect(open('old'), 'old');
+      db.setOwnerUid('a');
+      expect(open('server'), 'server');
+      expect(open('old', save: true), 'new');
+      expect(open('old'), 'old');
+    },
+  );
+
   test(
     'session review and logout target only other sessions and never replay',
     () async {
