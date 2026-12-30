@@ -27,12 +27,13 @@ import '../../../app/providers.dart';
 import '../../../core/display_prefs.dart'
     show appDigits, formatClock, kPeriodCutoffHour;
 import '../../../core/theme/app_theme.dart';
-import '../../../core/utils/js_compat.dart' show getCurrentDate;
+import '../../../core/utils/js_compat.dart' show getCurrentDate, jsTruthy;
 import '../../../core/widgets/double_confirm.dart' show confirmDelete;
 import '../../../data/audit/audit_trail.dart' show recordAudit;
 import '../../expenses/expenses_report.dart'
     show expenseCategoryLabel, expenseIsCash;
 import '../../expenses/expenses_screen.dart' show expensesRefreshProvider;
+import '../../finance/daily_receipt.dart';
 import '../../finance/finance_screen.dart' show financeRevProvider;
 import '../../patients/patient_profile_target.dart'
     show resolvePatientProfileTarget, patientProfileForTarget;
@@ -240,7 +241,7 @@ class _DesktopHomeScreenState extends ConsumerState<DesktopHomeScreen> {
     //
     // الآن: تبديلُ مرشّحٍ = **صفرُ قراءات**، والكتابةُ الحقيقية وحدَها
     // تُبطل الذاكرة. ونفسُ القوائم تصل `todayLedgerRows` و`buildAnalysisIndex`
-    // و`dayAnalysesTotals` وخريطةَ الملاحظات ⇒ لا رقمَ يتغيّر.
+    // وخريطةَ الملاحظات. يتضمن الدفتر إيصالات المركز مرة واحدة.
     // م303/ي-9 — دفترُ اليوم يقرأ **يومَه** لا عشرَ سنين (مطفأٌ افتراضياً).
     // م303/ي-9 — عند الإطفاء (وهو المشحون) تُراقَب الجداولُ الكاملةُ
     // **مباشرةً كما كان** — لا مزوّدَ وسيطاً (انظر [dayTablesProvider]).
@@ -260,7 +261,7 @@ class _DesktopHomeScreenState extends ConsumerState<DesktopHomeScreen> {
     final payOpts = ledgerPayOptions(all);
 
     // نظام «التحاليل» — فهرس ربط الصفوف بتحاليلها (عرضاً فقط؛ صفوف
-    // التحاليل محروسةٌ خارج الجدول والمالية). يُبنى من كل السجلات مباشرة.
+    // الإيصالات منفصلة عن عداد الزيارات).
     // م303 — من `analysisRows`: صفوفُ اليوم وحدَها لا تكفي الفهرسَ.
     final analIndex = buildAnalysisIndex(src.analysisRows);
     final today = day; // م356 — «اليوم» هنا هو اليومُ المفتوح في الدفتر
@@ -289,6 +290,14 @@ class _DesktopHomeScreenState extends ConsumerState<DesktopHomeScreen> {
     // م168 — عبر effAnalFilter (يؤول إلى «الكل» عند إخفاء الميزة).
     bool analOk(LedgerRow r) {
       if (effAnalFilter == _AnalFilter.all) return true;
+      if (r.isExtraRevenue) {
+        return switch (effAnalFilter) {
+          _AnalFilter.cash => r.payment == 'كاش',
+          _AnalFilter.transfer => r.payment == 'تحويل',
+          _AnalFilter.none => false,
+          _ => true,
+        };
+      }
       final links = analOf(r);
       switch (effAnalFilter) {
         case _AnalFilter.none:
@@ -317,40 +326,25 @@ class _DesktopHomeScreenState extends ConsumerState<DesktopHomeScreen> {
     final fileCodes = repos.patients.fileCodesByIds(
       income.map((r) => r.patientId).where((id) => id.isNotEmpty),
     );
-    // م151 — الحساب المالي للتحاليل من صفوفها المستقلة حصراً (منع تكرار
-    // بالمعرّف)، بنفس فلاتر الشاشة: العيادة/طريقة الدفع/الفترة — فيُعاد
-    // الحساب فوراً مع كل تغيير. علامات ✓ وعدد الصفوف ليسا مصدراً أبداً.
-    final anal = dayAnalysesTotals(
-      records,
-      day: day,
-      clinics: _clinics,
-      payments: _payments,
-      period: _period,
-      cutoffHour: kPeriodCutoffHour,
-    );
-    final tot0 = ledgerTotals(rows);
-    // خانات المال حسب وضع فلتر التحاليل (مواصفة المالك م151):
-    //  «الكل» = الإيراد + التحاليل مرةً واحدة؛ «تحاليل كاش/تحويل/إجمالي
-    //  التحاليل» = قيم التحاليل وحدها؛ «بلا تحاليل» = الإيراد العادي فقط.
-    // م168 — عبر effAnalFilter: عند الإخفاء يبقى الحساب على وضع «الكل»
-    // (الإيراد + التحاليل مرةً واحدة) فلا يتغير أي إجمالي مالي.
-    final tot = switch (effAnalFilter) {
-      _AnalFilter.all => totalsWithAnalyses(tot0, anal),
-      _AnalFilter.none => tot0,
-      _AnalFilter.cash => analysesOnlyTotals(tot0, (
-        cash: anal.cash,
-        transfer: 0,
-      )),
-      _AnalFilter.transfer => analysesOnlyTotals(tot0, (
-        cash: 0,
-        transfer: anal.transfer,
-      )),
-      _AnalFilter.totals => analysesOnlyTotals(tot0, anal),
-    };
+    // The table, reports and summary now share the same deduplicated rows.
+    final base = ledgerTotals(rows);
+    final onlyReceipts = effAnalFilter != _AnalFilter.all &&
+        effAnalFilter != _AnalFilter.none;
+    final receipts = onlyReceipts
+        ? ledgerTotals(income.where((r) => r.isExtraRevenue).toList())
+        : null;
+    final tot = receipts == null ? base : analysesOnlyTotals(base, (
+      cash: receipts.paidBy['كاش'] ?? 0,
+      transfer: receipts.paidBy['تحويل'] ?? 0,
+    ));
 
     // «ملاحظات مختصرة» — حقل notes الموجود على السجل/التركيبة/المصروف.
     final notes = <String, String>{};
     for (final r in records) {
+      if (jsTruthy(r['isAnalysis'])) {
+        notes['revenue:${r['id']}'] = '${r['extraRevenueNote'] ?? ''}'.trim();
+        continue;
+      }
       final n = '${r['notes'] ?? ''}'.trim();
       if (n.isNotEmpty && n != 'null') notes['r:${r['id']}'] = n;
     }
@@ -912,6 +906,10 @@ class _DesktopHomeScreenState extends ConsumerState<DesktopHomeScreen> {
     String? currentTag,
     List<AnalysisLink> Function(LedgerRow) getAnalOf,
   ) {
+    if (row.isExtraRevenue) {
+      return [CtxItem('عرض الإيصال', icon: Icons.receipt_long_outlined,
+          keyId: 'view-receipt', onTap: () => showDailyReceipt(context, ref, row.id))];
+    }
     return [
       if (!row.isExpense) ...[
         if (staffAllowed('patients.view'))
@@ -1024,6 +1022,10 @@ class _DesktopHomeScreenState extends ConsumerState<DesktopHomeScreen> {
 
   /// الدفعات الداخلية للملف محصورة في Navigator اللوحة.
   void _openProfile(LedgerRow row, {bool quickVisit = false}) {
+    if (row.isExtraRevenue) {
+      showDailyReceipt(context, ref, row.id);
+      return;
+    }
     if (row.isExpense) return;
     final repos = ref.read(reposProvider);
     final child = row.kind == 'p'
@@ -1126,6 +1128,7 @@ class _DesktopHomeScreenState extends ConsumerState<DesktopHomeScreen> {
   /// م117/م119 — توأم _deleteRow حرفياً (بوابات، توقيع الإدارة للمصروف،
   /// حوار الحذف المزدوج، الحذف المتسلسل، التدقيق، النبضات).
   Future<void> _deleteRow(LedgerRow row) async {
+    if (row.isExtraRevenue) return showDailyReceipt(context, ref, row.id);
     // م376 — قبل أيِّ تأكيدٍ أو توقيعِ مسؤول: لا نطلب من الطبيب أن يؤكّد
     // حذفاً سيُرفض في المستودع ثم يبتلعه حدُّ الأخطاء بلا كلمة.
     if (blockedByReadOnly(context, ref)) return;
@@ -1360,7 +1363,7 @@ class _DesktopHomeScreenState extends ConsumerState<DesktopHomeScreen> {
     final repos = ref.read(reposProvider);
     final today = _day; // م356 — اليومُ المفتوح في الدفتر
     // م220 — جدولُ السجلات كان يُمسح **مرتين** في هذا النداء (هنا وفي
-    // `dayAnalysesTotals` أدناه). قراءةٌ واحدةٌ تُشارَك: نفسُ الصفوف ⇒ نفسُ
+    // `ledgerTotals` أدناه). قراءةٌ واحدةٌ تُشارَك: نفسُ الصفوف ⇒ نفسُ
     // الأرقام، ومسحٌ أقلُّ في كلِّ طبعةِ ورديّة.
     final recs = repos.records.getAll().cast<Map<String, Object?>>();
     final all = todayLedgerRows(
@@ -1381,14 +1384,7 @@ class _DesktopHomeScreenState extends ConsumerState<DesktopHomeScreen> {
         : rowsAll.where((r) => r.by.isEmpty).length;
     // م151 — قيم التحاليل تدخل إجماليات التقرير مرةً واحدة (من صفوفها
     // المستقلة، منسوبةً للموظف عند تقرير موظفٍ بعينه — قرار المالك).
-    final tot = totalsWithAnalyses(
-      ledgerTotals(rows),
-      dayAnalysesTotals(
-        recs,
-        day: _day,
-        by: username,
-      ), // م220 — القراءةُ المشتركة
-    );
+    final tot = ledgerTotals(rows);
     final n = formatNumber;
     final cfg = ref.read(appConfigProvider);
     final now = DateTime.now();
@@ -1409,7 +1405,7 @@ class _DesktopHomeScreenState extends ConsumerState<DesktopHomeScreen> {
               [
                 '${++i}',
                 formatClock(r.timeMs),
-                r.name,
+                r.isExtraRevenue ? '${r.name} · ${r.service}' : r.name,
                 r.clinic,
                 r.kind == 'dp'
                     ? '${r.effectiveMethod.isEmpty ? r.payment : r.effectiveMethod} (${r.remaining <= 0 ? 'نهائية' : 'دفعة دين'})'
@@ -1566,10 +1562,7 @@ class _DesktopHomeScreenState extends ConsumerState<DesktopHomeScreen> {
     final rows = [...all, ..._todayExpenseRows(null).reversed];
     // م151 — قيم التحاليل تدخل إجماليات التقفيل ولقطته مرةً واحدة
     // (من صفوفها المستقلة حصراً — قرار المالك).
-    final tot = totalsWithAnalyses(
-      ledgerTotals(rows),
-      dayAnalysesTotals(recs, day: _day),
-    );
+    final tot = ledgerTotals(rows);
     final n = formatNumber;
     final cfg = ref.read(appConfigProvider);
     final cur = '${cfg['currency'] ?? 'د.ل'}';
@@ -1606,7 +1599,7 @@ class _DesktopHomeScreenState extends ConsumerState<DesktopHomeScreen> {
               [
                 '${++i}',
                 formatClock(r.timeMs),
-                r.name,
+                r.isExtraRevenue ? '${r.name} · ${r.service}' : r.name,
                 r.clinic,
                 r.kind == 'dp'
                     ? '${r.effectiveMethod.isEmpty ? r.payment : r.effectiveMethod} (${r.remaining <= 0 ? 'نهائية' : 'دفعة دين'})'

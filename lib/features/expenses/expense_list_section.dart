@@ -13,6 +13,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
+import '../../data/repositories/repositories.dart';
 import '../../core/utils/js_compat.dart' show getCurrentDate, jsNumOr0;
 import '../../core/utils/uid.dart' show genId;
 import '../../data/audit/audit_trail.dart' show recordAudit;
@@ -216,23 +217,8 @@ class ExpenseListSection extends ConsumerWidget {
         !await confirmClosedDayWrite(context, repos.settings, date)) {
       return;
     }
-    final id = editing ? '${existing['id']}' : genId();
-    repos.expenses.upsertLocal({
-      'id': id,
-      // م120 — هوية المُدخِل (تبقى هوية المنشئ الأصلي عند التعديل عبر base).
-      if (!editing) 'createdBy': ?staffCreatedBy(),
-      'category': category,
-      'title': titleC.text.trim(),
-      'amount': amt,
-      'date': date,
-      'payment': payment,
-      'note': noteC.text.trim(),
-    }, base: existing);
-    recordAudit(repos.db,
-        action: editing ? 'expense.edit' : 'expense.add',
-        entity: 'expenses',
-        entityId: id,
-        detail: {'category': category, 'amount': amt});
+    saveExpenseItem(repos, category: category, title: titleC.text, amt: amt,
+        date: date, payment: payment, note: noteC.text, existing: existing);
     ref.read(expensesRefreshProvider.notifier).state++;
   }
 
@@ -376,4 +362,30 @@ class _ItemRow extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Both entry points use the same sync envelope and audit trail.
+void saveExpenseItem(Repositories repos, {required String category,
+    required String title, required num amt, required String date,
+    required String payment, required String note, Map<String, Object?>? existing}) {
+  final editing = existing != null;
+  repos.db.transaction(() {
+    final id = editing ? '${existing['id']}' : genId();
+    repos.expenses.upsertLocal({
+      'id': id,
+      // م120 — هوية المُدخِل (تبقى هوية المنشئ الأصلي عند التعديل عبر base).
+      if (!editing) 'createdBy': ?staffCreatedBy(),
+      'category': category,
+      'title': title.trim(),
+      'amount': amt,
+      'date': date,
+      'payment': payment,
+      'note': note.trim(),
+    }, base: existing);
+    recordAudit(repos.db,
+        action: editing ? 'expense.edit' : 'expense.add',
+        entity: 'expenses',
+        entityId: id,
+        detail: {'category': category, 'amount': amt});
+  });
 }

@@ -733,18 +733,6 @@ class _ProfitsSectionState extends ConsumerState<ProfitsSection> {
         // م190 — الهاتف: جدولٌ **مختصر** (بلا عمود مصروفات، والإيراد بعد
         // المختبرات، والصافي شامل) + أيقونة تكبيرٍ تفتح الجدول الكامل
         // بأعمدة الكمبيوتر مع تمريرٍ أفقي — طلب المالك.
-        Align(
-          alignment: AlignmentDirectional.topStart,
-          child: TextButton.icon(
-            label:const Text('عرض كل أعمدة الجدول'),
-            key: const Key('prof-pnl-expand'),
-            style:TextButton.styleFrom(visualDensity:VisualDensity.compact),
-            icon: Icon(Icons.open_in_full_rounded,
-                size: 18, color: (GlassColors.active(context) ? GlassColors.of(context).brandIcon : GlassColors.of(context).brand600)),
-            onPressed: () => showYearPnlFullSheet(context,
-                report: rep, showDoctor: ratesOn),
-          ),
-        ),
         YearPnlTable(
             pendingMonths: pending,
             report: rep, dense: true, showDoctor: ratesOn, full: false),

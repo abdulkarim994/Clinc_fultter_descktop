@@ -77,6 +77,28 @@ void main() {
     expect(find.text('زيارة جديدة'), findsWidgets);
   });
 
+  testWidgets('Alt shortcuts keep the dock and isolate unsaved fields', (t) async {
+    await boot(t);
+    await sendCtrlN(t);
+    final dock = find.byType(AddRecordSidePanel);
+    final frame = t.getRect(dock);
+    Future<void> switchTo(LogicalKeyboardKey key) async {
+      await t.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
+      await t.sendKeyEvent(key);
+      await t.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
+      await t.pumpAndSettle();
+      expect(t.getRect(dock), frame);
+    }
+    await t.enterText(find.byKey(const Key('rec-name')), 'هند');
+    await switchTo(LogicalKeyboardKey.digit2);
+    await t.enterText(find.byKey(const Key('entry-expense-title')), 'كهرباء');
+    await switchTo(LogicalKeyboardKey.digit3);
+    expect(find.byKey(const Key('revenue-patient-name')), findsOneWidget);
+    await switchTo(LogicalKeyboardKey.digit1);
+    expect(t.widget<TextField>(find.byKey(const Key('rec-name'))).controller!.text, 'هند');
+    expect(t.takeException(), isNull);
+  });
+
   testWidgets('resize preserves the draft and keeps save inside the workspace',
       (tester) async {
     await boot(tester);

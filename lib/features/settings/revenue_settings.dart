@@ -26,10 +26,18 @@ class RevenueSettings extends ConsumerWidget {
         ref.read(clinicMutationAllowedProvider) &&
         ref.read(currentStaffProvider) == staff;
 
-    Future<void> edit([RevenueType? type]) async {
+    Future<void> edit([
+      RevenueType? type,
+      bool pharmacy = false,
+      String? suggestion,
+    ]) async {
       final result = await showDialog<RevenueType>(
         context: context,
-        builder: (_) => _RevenueTypeForm(type: type),
+        builder: (_) => _RevenueTypeForm(
+          type: type,
+          pharmacy: type?.pharmacy ?? pharmacy,
+          suggestion: suggestion,
+        ),
       );
       if (result == null || !context.mounted || !current()) return;
       final cfg = ref.read(appConfigProvider);
@@ -37,6 +45,7 @@ class RevenueSettings extends ConsumerWidget {
       if (latest?.name != type?.name ||
           latest?.price != type?.price ||
           latest?.enabled != type?.enabled ||
+          latest?.pharmacy != type?.pharmacy ||
           revenueTypeError(cfg, result) != null) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
@@ -51,50 +60,80 @@ class RevenueSettings extends ConsumerWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const Text(
-          'أنواع الإيرادات',
-          style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
-        ),
-        const SizedBox(height: 4),
-        const Text(
-          'يظهر كل نوع في السجلات. إيقافه يمنع الإضافة الجديدة ويحفظ الحركات السابقة وأسعارها.',
-          style: TextStyle(fontSize: 13),
-        ),
-        const SizedBox(height: 12),
-        for (final type in types.values.where((e) => e.id != triRevenueId))
-          ListTile(
-            contentPadding: EdgeInsets.zero,
-            key: ValueKey('revenue-type-${type.id}'),
-            title: Text(type.name),
-            subtitle: Text(
-              !type.enabled
-                  ? 'متوقف'
-                  : type.price == 0
-                  ? 'السعر عند الإدخال'
-                  : '${formatEditableAmount(type.price)} $currency',
-            ),
-            leading: IconButton(
-              tooltip: 'تعديل النوع',
-              icon: const Icon(Icons.edit_outlined),
-              onPressed: canWrite ? () => edit(type) : null,
-            ),
-            trailing: Switch.adaptive(
-              value: type.enabled,
-              onChanged: canWrite
-                  ? (v) {
-                      if (current()) {
-                        onSave(RevenueType(type.id, type.name, type.price, v));
-                      }
-                    }
-                  : null,
-            ),
+        for (final pharmacy in [false, true]) ...[
+          if (pharmacy) const Divider(height: 32),
+          Text(
+            pharmacy ? 'الصيدلية' : 'أنواع الإيرادات',
+            style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
           ),
-        FilledButton.icon(
-          key: const Key('add-revenue-type'),
-          onPressed: canWrite ? () => edit() : null,
-          icon: const Icon(Icons.add_rounded),
-          label: const Text('إضافة نوع إيراد'),
-        ),
+          const SizedBox(height: 4),
+          Text(
+            pharmacy
+                ? 'أضف أصناف البيع وسعر الوحدة. تظهر المبيعات في إيرادات المركز.'
+                : 'يظهر كل نوع في السجلات. إيقافه يمنع الإضافة الجديدة ويحفظ الحركات السابقة وأسعارها.',
+            style: TextStyle(fontSize: 13),
+          ),
+          const SizedBox(height: 12),
+          if (!pharmacy && canWrite)
+            Wrap(
+              spacing: 8,
+              children: [
+                for (final template in ['صور OPG', 'صور CBCT'])
+                  if (!types.values.any(
+                    (t) => typeNameKey(t.name) == typeNameKey(template),
+                  ))
+                    ActionChip(
+                      avatar: const Icon(Icons.add, size: 16),
+                      label: Text(template),
+                      onPressed: () => edit(null, false, template),
+                    ),
+              ],
+            ),
+          for (final type in types.values.where(
+            (e) => e.id != triRevenueId && e.pharmacy == pharmacy,
+          ))
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              key: ValueKey('revenue-type-${type.id}'),
+              title: Text(type.name),
+              subtitle: Text(
+                !type.enabled
+                    ? 'متوقف'
+                    : type.price == 0
+                    ? 'السعر عند الإدخال'
+                    : '${formatEditableAmount(type.price)} $currency',
+              ),
+              leading: IconButton(
+                tooltip: 'تعديل النوع',
+                icon: const Icon(Icons.edit_outlined),
+                onPressed: canWrite ? () => edit(type) : null,
+              ),
+              trailing: Switch.adaptive(
+                value: type.enabled,
+                onChanged: canWrite
+                    ? (v) {
+                        if (current()) {
+                          onSave(
+                            RevenueType(
+                              type.id,
+                              type.name,
+                              type.price,
+                              v,
+                              pharmacy: type.pharmacy,
+                            ),
+                          );
+                        }
+                      }
+                    : null,
+              ),
+            ),
+          FilledButton.icon(
+            key: Key(pharmacy ? 'add-pharmacy-item' : 'add-revenue-type'),
+            onPressed: canWrite ? () => edit(null, pharmacy) : null,
+            icon: const Icon(Icons.add_rounded),
+            label: Text(pharmacy ? 'إضافة صنف للصيدلية' : 'إضافة نوع إيراد'),
+          ),
+        ],
       ],
     );
   }
@@ -102,13 +141,17 @@ class RevenueSettings extends ConsumerWidget {
 
 class _RevenueTypeForm extends ConsumerStatefulWidget {
   final RevenueType? type;
-  const _RevenueTypeForm({this.type});
+  final bool pharmacy;
+  final String? suggestion;
+  const _RevenueTypeForm({this.type, required this.pharmacy, this.suggestion});
   @override
   ConsumerState<_RevenueTypeForm> createState() => _TypeFormState();
 }
 
 class _TypeFormState extends ConsumerState<_RevenueTypeForm> {
-  late final name = TextEditingController(text: widget.type?.name);
+  late final name = TextEditingController(
+    text: widget.type?.name ?? widget.suggestion,
+  );
   late final price = TextEditingController(
     text: widget.type == null ? '' : formatEditableAmount(widget.type!.price),
   );
@@ -129,6 +172,7 @@ class _TypeFormState extends ConsumerState<_RevenueTypeForm> {
       name.text.trim(),
       jsNumOr0(price.text),
       widget.type?.enabled ?? true,
+      pharmacy: widget.pharmacy,
     );
     final e = !validMoneyInput(price.text)
         ? moneyInputError
@@ -144,7 +188,13 @@ class _TypeFormState extends ConsumerState<_RevenueTypeForm> {
   @override
   Widget build(BuildContext context) => AlertDialog(
     scrollable: true,
-    title: Text(widget.type == null ? 'نوع إيراد جديد' : 'تعديل النوع'),
+    title: Text(
+      widget.pharmacy
+          ? (widget.type == null ? 'صنف جديد للصيدلية' : 'تعديل الصنف')
+          : widget.type == null
+          ? 'نوع إيراد جديد'
+          : 'تعديل النوع',
+    ),
     content: SizedBox(
       width: 370,
       child: Column(
@@ -155,9 +205,11 @@ class _TypeFormState extends ConsumerState<_RevenueTypeForm> {
             controller: name,
             autofocus: true,
             maxLength: 60,
-            decoration: const InputDecoration(
-              labelText: 'اسم النوع',
-              hintText: 'مثل صور OPG أو CBCT',
+            decoration: InputDecoration(
+              labelText: widget.pharmacy ? 'اسم الصنف' : 'اسم النوع',
+              hintText: widget.pharmacy
+                  ? 'مثل معجون أسنان'
+                  : 'مثل صور OPG أو CBCT',
             ),
           ),
           const SizedBox(height: 12),
@@ -165,8 +217,10 @@ class _TypeFormState extends ConsumerState<_RevenueTypeForm> {
             key: const Key('revenue-type-price'),
             controller: price,
             keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            decoration: const InputDecoration(
-              labelText: 'السعر الافتراضي (اختياري)',
+            decoration: InputDecoration(
+              labelText: widget.pharmacy
+                  ? 'سعر بيع الوحدة'
+                  : 'السعر الافتراضي (اختياري)',
             ),
             onSubmitted: (_) => save(),
           ),

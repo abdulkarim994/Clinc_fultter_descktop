@@ -1278,7 +1278,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       icon: Icons.add_chart_rounded,
       iconColor: null,
       title: revenueTitle,
-      sub: 'أنواع الإيرادات وأسعارها وإعدادات التحليل الثلاثي',
+      sub: 'أنواع الإيرادات وأصناف الصيدلية وأسعارها والتحليل الثلاثي',
       body: (cfg) {
         final staff = ref.watch(currentStaffProvider);
         if (staff != null && !staffIsAdmin(staff)) return const Text('متاح للإدارة فقط');

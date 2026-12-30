@@ -1602,7 +1602,7 @@ class _MasterPanel extends StatelessWidget {
                         const SizedBox(width: 8),
                         Expanded(
                           child: Text(
-                            'الإيرادات الإضافية للعيادة',
+                            'الإيرادات الإضافية للمركز',
                             style: TextStyle(
                               fontSize: 12.5,
                               fontWeight: FontWeight.w800,

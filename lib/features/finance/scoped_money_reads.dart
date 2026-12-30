@@ -377,8 +377,9 @@ List<Map<String, Object?>> _closedRangeRows(
   final q = nameQuery.trim();
   if (q.isNotEmpty) {
     extra.write(" AND (instr(IFNULL(json_extract(data, '\$.name'), ''), ?) > 0"
+        " OR instr(IFNULL(json_extract(data, '\$.extraRevenuePatientName'), ''), ?) > 0"
         ' OR instr(IFNULL(patient_name, \'\'), ?) > 0)');
-    extraParams.addAll([q, q]);
+    extraParams.addAll([q, q, q]);
   }
   if (clinics.isNotEmpty && hasClinicColumn) {
     final marks = List.filled(clinics.length, '?').join(',');

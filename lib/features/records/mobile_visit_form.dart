@@ -157,7 +157,7 @@ extension _PhoneVisitLayout on _AddRecordScreenState {
       ),
     );
 
-    final header = Padding(
+    final header = widget.workspaceHeader ? const SizedBox.shrink() : Padding(
       key: const Key('mobile-visit-header'),
       padding: const EdgeInsetsDirectional.fromSTEB(16, 8, 8, 8),
       child: Row(
@@ -688,7 +688,7 @@ extension _PhoneVisitLayout on _AddRecordScreenState {
         }
         // In short landscape windows the keyboard can leave less room than
         // the fixed bars alone. Keep the same viewport and focused fields.
-        final short = constraints.maxHeight < 180;
+        final short = constraints.maxHeight < (widget.workspaceHeader ? 118 : 180);
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [

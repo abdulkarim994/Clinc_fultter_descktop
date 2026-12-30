@@ -279,7 +279,7 @@ class _DesktopTreasuryScreenState
                 child: TreasuryMasterRow(
                   key: const Key('tr2-row-anal'),
                   icon: Icons.add_chart_rounded,
-                  label: 'الإيرادات الإضافية للعيادة',
+                  label: 'الإيرادات الإضافية للمركز',
                   value: det ? '${n(cloud?.analyses ?? anal.total)} $cur' : '—',
                   color: BrandColors.green,
                   selected: effSel == 'anal',
@@ -375,7 +375,7 @@ class _DesktopTreasuryScreenState
     final title = isClinic
         ? clinic
         : sel == 'anal'
-            ? 'الإيرادات الإضافية للعيادة'
+            ? 'الإيرادات الإضافية للمركز'
             : 'المصروفات';
 
     final rows = isClinic

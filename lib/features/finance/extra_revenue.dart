@@ -7,7 +7,8 @@ import '../settings/analyses3.dart';
 typedef RevenueRow = Map<String, Object?>;
 const revenueTypesKey = 'extraRevenueTypes';
 const triRevenueId = 'tri';
-const revenueTitle = 'الإيرادات الإضافية للعيادة';
+const pharmacyGroup = 'group:pharmacy';
+const revenueTitle = 'الإيرادات الإضافية للمركز';
 
 String revenueLabel(RevenueRow row) {
   final name = '${row['analysisName'] ?? ''}'.trim();
@@ -18,12 +19,39 @@ String revenueLabel(RevenueRow row) {
       : service;
 }
 
+bool pharmacyReceipt(RevenueRow row) => row['extraRevenueKind'] == 'pharmacy';
+
+String receiptDescription(RevenueRow row) => pharmacyReceipt(row)
+    ? "الصيدلية · ${revenueLabel(row)} × ${row['extraRevenueQuantity'] ?? 1}"
+    : revenueLabel(row);
+
+// Validate the exact cent total before multiplication, including on web.
+num? saleTotal(num unitPrice, int quantity) {
+  if (quantity < 1 || !isLedgerAmount(unitPrice) || unitPrice <= 0) return null;
+  final cents = toCents(unitPrice);
+  if (cents <= 0 || quantity > 9007199254740991 ~/ cents) return null;
+  final total = fromCents(cents * quantity);
+  return toCents(total) == cents * quantity ? total : null;
+}
+
 String revenueDay(RevenueRow row) {
   final day = '${row['incomeDate'] ?? ''}'.trim();
   return day.isEmpty || day == 'null' ? '${row['date'] ?? ''}' : day;
 }
 
+bool centerReceipt(RevenueRow row) => row['extraRevenueScope'] == 'center';
+
+// A name on a centre receipt is a label, never a key to a clinical file.
+String revenuePatient(RevenueRow row) {
+  for (final field in ['extraRevenuePatientName', 'name', 'patient_name']) {
+    final text = '${row[field] ?? ''}'.trim();
+    if (text.isNotEmpty && text != 'null') return text;
+  }
+  return '';
+}
+
 String revenueClinic(RevenueRow row) {
+  if (centerReceipt(row)) return '';
   final name = '${row['clinic'] ?? ''}'.trim();
   return name.isEmpty || name == 'null' ? '${row['clinic_id'] ?? ''}' : name;
 }
@@ -44,10 +72,21 @@ String revenueId(RevenueRow row) {
 class RevenueType {
   final String id, name;
   final num price;
-  final bool enabled;
-  const RevenueType(this.id, this.name, this.price, this.enabled);
+  final bool enabled, pharmacy;
+  const RevenueType(
+    this.id,
+    this.name,
+    this.price,
+    this.enabled, {
+    this.pharmacy = false,
+  });
 
-  RevenueRow toJson() => {'name': name, 'price': price, 'enabled': enabled};
+  RevenueRow toJson() => {
+    'name': name,
+    'price': price,
+    'enabled': enabled,
+    if (pharmacy) 'kind': 'pharmacy',
+  };
 }
 
 Map<String, RevenueType> revenueTypes(RevenueRow cfg) {
@@ -74,6 +113,7 @@ Map<String, RevenueType> revenueTypes(RevenueRow cfg) {
           name,
           jsNumOr0(value['price']),
           value['enabled'] == true,
+          pharmacy: value['kind'] == 'pharmacy',
         );
       }
     }
@@ -93,6 +133,7 @@ String? revenueTypeError(RevenueRow cfg, RevenueType type) {
       ).values.any((e) => e.id != type.id && typeNameKey(e.name) == key)) {
     return 'هذا الاسم مستخدم بالفعل';
   }
+  if (type.pharmacy && type.price <= 0) return 'أدخل سعر بيع الوحدة';
   if (!isLedgerAmount(type.price) || type.price < 0) return moneyInputError;
   return null;
 }
@@ -116,26 +157,29 @@ RevenueRow revenueRecord({
   required RevenueType type,
   required num amount,
   required String day,
-  required String clinic,
+  String patientName = '',
+  int quantity = 1,
   required String payment,
   required String note,
   String? createdBy,
 }) {
   if (amount <= 0 ||
       !isLedgerAmount(amount) ||
-      clinic.trim().isEmpty ||
       !{'كاش', 'تحويل'}.contains(payment) ||
       day.length != 10 ||
       DateTime.tryParse(day)?.toIso8601String().substring(0, 10) != day) {
     throw ArgumentError('بيانات الإيراد غير صالحة');
   }
+  final total = type.pharmacy ? saleTotal(amount, quantity) : amount;
+  if (total == null || (!type.pharmacy && quantity != 1)) {
+    throw ArgumentError('راجع الكمية وسعر الوحدة');
+  }
   final same = original != null && revenueId(original) == type.id;
-  if ((!type.enabled && !same) ||
+  if ((original != null && pharmacyReceipt(original) != type.pharmacy) ||
+      (!type.enabled && !same) ||
       (original != null &&
           jsTruthy(original['analysisOf']) &&
-          (!same ||
-              revenueClinic(original) != clinic ||
-              day != revenueDay(original)))) {
+          (!same || day != revenueDay(original)))) {
     throw ArgumentError('لا يمكن تغيير ارتباط الإيراد بالزيارة');
   }
   final label = same ? revenueLabel(original) : type.name;
@@ -155,13 +199,22 @@ RevenueRow revenueRecord({
       'date': day,
       'incomeDate': day,
     },
-    if (original == null || clinic != revenueClinic(original)) ...{
-      'clinic': clinic,
-      'clinic_id': clinic,
+    if (original == null) ...{
+      'clinic': '',
+      'clinic_id': '',
+      'extraRevenueScope': 'center',
+      'createdAt': jsNow(),
     },
+    if (original == null || centerReceipt(original))
+      'extraRevenuePatientName': patientName.trim(),
     'isAnalysis': 1,
     'payment': payment,
-    'amount': amount,
+    'amount': total,
+    if (type.pharmacy) ...{
+      'extraRevenueKind': 'pharmacy',
+      'extraRevenueQuantity': quantity,
+      'extraRevenueUnitPrice': amount,
+    },
     'analysisName': label,
     'extraRevenueTypeId': type.id,
     'extraRevenueNote': note.trim(),

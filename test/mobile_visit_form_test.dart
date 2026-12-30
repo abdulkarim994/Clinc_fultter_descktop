@@ -5,6 +5,7 @@ import 'package:dental_clinic_flutter/app/providers.dart';
 import 'package:dental_clinic_flutter/core/theme/app_theme.dart';
 import 'package:dental_clinic_flutter/features/desktop/desktop_gate.dart';
 import 'package:dental_clinic_flutter/features/records/add_record_screen.dart';
+import 'package:dental_clinic_flutter/features/records/daily_income_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -139,6 +140,91 @@ void main() {
       image.dispose();
     });
   }
+
+  testWidgets(
+    'quick entry keeps visit fields, posts centre pharmacy sales and expenses once',
+    (t) async {
+      final repos = container.read(reposProvider);
+      repos.settings.set('app.config', {
+        ...container.read(appConfigProvider),
+        'extraRevenueTypes': {
+          'paste': {
+            'name': 'معجون',
+            'price': 12.35,
+            'enabled': true,
+            'kind': 'pharmacy',
+          },
+        },
+      });
+      container.read(configRevProvider.notifier).state++;
+      await boot(t, width: 360, height: 800);
+      Finder key(String id) => find.byKey(Key(id));
+      Future<void> tap(String id) async {
+        await t.ensureVisible(key(id));
+        await t.pumpAndSettle();
+        await t.tap(key(id));
+        await t.pumpAndSettle();
+      }
+
+      final frame = t.getRect(key('mobile-visit-sheet'));
+      await t.enterText(key('rec-name'), 'مريم');
+      await tap('entry-expense');
+      await t.enterText(key('entry-expense-title'), 'أدوات');
+      await t.enterText(key('entry-expense-amount'), '٢٢٫٥٠');
+      await t.pumpAndSettle();
+      await shot(t, 'quick-expense');
+      await tap('entry-revenue');
+      expect(t.getRect(key('mobile-visit-sheet')), frame);
+      expect(key('revenue-select-clinic'), findsNothing);
+      await t.enterText(key('revenue-patient-name'), 'مريم');
+      await t.tap(find.text('الصيدلية'));
+      await t.pumpAndSettle();
+      await t.enterText(key('pharmacy-quantity'), '٣');
+      await t.pumpAndSettle();
+      expect(find.textContaining('37.05'), findsOneWidget);
+      await shot(t, 'quick-pharmacy');
+      await tap('entry-visit');
+      expect(t.widget<TextField>(key('rec-name')).controller!.text, 'مريم');
+      await tap('entry-revenue');
+      await tap('entry-save-another');
+      final receipt = repos.records.getAll().single;
+      expect(receipt['clinic'], anyOf(isEmpty, isNull));
+      expect(receipt['patient_id'], anyOf(isNull, ''));
+      expect(receipt['extraRevenuePatientName'], 'مريم');
+      expect(receipt['extraRevenueQuantity'], 3);
+      expect(receipt['extraRevenueUnitPrice'], 12.35);
+      expect(receipt['amount'], 37.05);
+      expect(repos.patients.getAll(), isEmpty);
+      await tap('entry-expense');
+      expect(
+        t.widget<TextField>(key('entry-expense-title')).controller!.text,
+        'أدوات',
+      );
+      await tap('entry-expense-save');
+      expect(repos.expenses.getAll().single['amount'], 22.5);
+      expect(key('mobile-visit-sheet'), findsNothing);
+      await t.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: buildAppTheme(),
+            home: const Directionality(
+              textDirection: TextDirection.rtl,
+              child: Scaffold(body: DailyIncomeScreen()),
+            ),
+          ),
+        ),
+      );
+      await t.pumpAndSettle();
+      final cell = key('daily-revenue-${receipt['id']}');
+      expect(cell, findsOneWidget);
+      expect(t.widget<Text>(cell).data, contains('معجون'));
+      await t.tap(cell);
+      await t.pumpAndSettle();
+      expect(find.text('تعديل الإيراد'), findsOneWidget);
+      expect(t.takeException(), isNull);
+    },
+  );
 
   testWidgets(
     'phone patient search remains usable above a landscape keyboard',

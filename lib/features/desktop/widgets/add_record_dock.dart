@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/legacy.dart';
 
 import '../../../core/theme/app_theme.dart';
+import '../../records/entry_workspace.dart';
 import '../../records/add_record_screen.dart' show AddRecordScreen;
 
 /// طلب فتح اللوح: التعديل يحمل السجل الأصلي ونوعه ودينه؛ الجديد كلها null.
@@ -75,84 +76,27 @@ class AddRecordSidePanel extends ConsumerWidget {
         borderRadius: BorderRadius.circular(18),
         side: BorderSide(color: BrandColors.line),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          MouseRegion(
-            cursor: SystemMouseCursors.grab,
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onPanUpdate: (event) => onDrag?.call(event.delta),
-              onPanEnd: (_) => onDragEnd?.call(),
-              child: Container(
-                height: 58,
-                padding: const EdgeInsetsDirectional.only(start: 18, end: 12),
-                color: BrandColors.brand700,
-                child: Row(
-                  children: [
-                    const Icon(
-                      Icons.drag_indicator_rounded,
-                      color: Colors.white54,
-                      size: 17,
-                    ),
-                    const SizedBox(width: 10),
-                    Icon(
-                      request.isEdit
-                          ? Icons.edit_note_rounded
-                          : Icons.post_add_rounded,
-                      color: BrandColors.goldLight,
-                      size: 24,
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Text(
-                        request.isEdit ? 'تعديل السجل' : 'زيارة جديدة',
-                        key: const Key('dock-title'),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 18,
-                          fontWeight: FontWeight.w800,
-                        ),
-                      ),
-                    ),
-                    const Text(
-                      'Esc',
-                      style: TextStyle(color: Colors.white70, fontSize: 12),
-                    ),
-                    const SizedBox(width: 4),
-                    IconButton(
-                      key: const Key('dock-close'),
-                      tooltip: 'إغلاق (Esc)',
-                      onPressed: close,
-                      icon: const Icon(
-                        Icons.close_rounded,
-                        color: Colors.white,
-                        size: 21,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-          Expanded(
-            child: AddRecordScreen(
-              key: ValueKey(
-                'panel-${request.isEdit ? '${request.editKind}-${request.editEntry!['id']}' : 'new-${request.initialDate ?? ''}-${request.initialPatient?['patient_id'] ?? ''}-${request.initialPatient?['clinic'] ?? ''}'}',
-              ),
-              compact: true,
-              horizontal: true,
-              initialPatient: request.initialPatient,
-              editEntry: request.editEntry,
-              editKind: request.editKind,
-              editDebt: request.editDebt,
-              initialDate: request.initialDate,
-              onSaved: close,
-            ),
-          ),
-        ],
+      child: EntryWorkspace(
+        key: ValueKey(
+          'panel-${request.isEdit ? '${request.editKind}-${request.editEntry!['id']}' : 'new-${request.initialDate ?? ''}-${request.initialPatient?['patient_id'] ?? ''}-${request.initialPatient?['clinic'] ?? ''}'}',
+        ),
+        desktop: true,
+        editing: request.isEdit,
+        allowModes: !request.isEdit && request.initialPatient == null,
+        initialDate: request.initialDate,
+        onClose: close,
+        onDrag: onDrag,
+        onDragEnd: onDragEnd,
+        visit: AddRecordScreen(
+          compact: true,
+          horizontal: true,
+          initialPatient: request.initialPatient,
+          editEntry: request.editEntry,
+          editKind: request.editKind,
+          editDebt: request.editDebt,
+          initialDate: request.initialDate,
+          onSaved: close,
+        ),
       ),
     );
   }

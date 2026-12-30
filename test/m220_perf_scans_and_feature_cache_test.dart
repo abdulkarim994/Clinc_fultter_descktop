@@ -249,9 +249,9 @@ void main() {
         );
         // والمجاميعُ ما زالت تُحسب من التحاليل (لم نحذف حساباً).
         expect(
-          body.contains('dayAnalysesTotals('),
+          body.contains('todayLedgerRows(') && body.contains('ledgerTotals(rows)'),
           isTrue,
-          reason: 'الحسابُ باقٍ، المتغيّرُ وحده تغيّر — $sig',
+          reason: 'تشمل صفوف الدخل الإيصالات وتحسب مرة واحدة — $sig',
         );
       }
     });

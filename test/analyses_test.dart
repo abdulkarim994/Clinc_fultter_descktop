@@ -193,7 +193,7 @@ void main() {
   // ── (ب) العزل المالي التام ──────────────────────────────────────────────
 
   group('العزل المالي', () {
-    test('todayLedgerRows بلا صف التحليل + ledgerTotals بلا قيمته', () {
+    test('إيصال التحليل في دفتر اليوم مرة واحدة دون زيادة عدد الزيارات', () {
       final c = container();
       addTearDown(c.dispose);
       seedVisitWithAnalysis(c); // زيارة 200 + تحليل 150
@@ -203,13 +203,14 @@ void main() {
         repos.prosthetics.getAll(),
         repos.debts.getAll(),
       );
-      // صفٌّ واحد فقط (الزيارة) — لا صفَّ للتحليل.
-      expect(rows, hasLength(1));
-      expect(rows.single.service, 'حشو');
+      expect(rows, hasLength(2));
+      expect(rows.where((r) => !r.isExtraRevenue).single.service, 'حشو');
+      expect(rows.where((r) => r.isExtraRevenue).single.paid, 150);
       final tot = ledgerTotals(rows);
-      expect(tot.paid, 200, reason: 'قيمة التحليل 150 خارج المدفوع');
-      expect(tot.value, 200);
-      expect(tot.paidBy['كاش'], 200);
+      expect(tot.count, 1);
+      expect(tot.paid, 350);
+      expect(tot.value, 350);
+      expect(tot.paidBy['كاش'], 350);
     });
 
     test('getMonthRecs/monthData بلا التحليل', () {

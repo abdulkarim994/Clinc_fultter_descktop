@@ -6,9 +6,9 @@ import '../../app/providers.dart';
 import '../../core/finance/cash_payment.dart';
 import '../../core/money.dart';
 import '../../core/utils/js_compat.dart';
-import '../../data/search/patient_search_session.dart';
+import '../records/money_entry_form.dart';
 import '../records/day_close_store.dart';
-import '../records/entry_patient_picker.dart';
+import '../staff/staff_clinics.dart';
 import '../staff/staff_gate.dart';
 import '../staff/staff_session.dart';
 import 'extra_revenue.dart';
@@ -26,6 +26,11 @@ bool revenueUnchanged(RevenueRow? current, RevenueRow original) =>
       'extraRevenueTypeId',
       'payment',
       'extraRevenueNote',
+      'extraRevenuePatientName',
+      'extraRevenueScope',
+      'extraRevenueKind',
+      'extraRevenueUnitPrice',
+      'extraRevenueQuantity',
       'clinic',
       'incomeDate',
       'date',
@@ -36,10 +41,15 @@ class RevenueEditor extends ConsumerStatefulWidget {
     super.key,
     this.original,
     this.typeId = '',
-    this.clinic = '',
+    this.initialDate,
+    this.onSaved,
+    this.onBusy,
   });
   final RevenueRow? original;
-  final String typeId, clinic;
+  final String typeId;
+  final String? initialDate;
+  final void Function(bool again, String typeId)? onSaved;
+  final ValueChanged<bool>? onBusy;
   @override
   ConsumerState<RevenueEditor> createState() => _RevenueEditorState();
 }
@@ -47,11 +57,21 @@ class RevenueEditor extends ConsumerStatefulWidget {
 class _RevenueEditorState extends ConsumerState<RevenueEditor>
     with WidgetsBindingObserver {
   final amount = TextEditingController();
+  final quantity = TextEditingController(text: '1');
+  int get units {
+    final digits = foldArabicDigits(quantity.text.trim());
+    return RegExp(r'^[0-9]+$').hasMatch(digits) ? int.tryParse(digits) ?? 0 : 0;
+  }
+
   final note = TextEditingController();
   late final int epoch;
   late final String? staff;
-  late String typeId, clinic, pay, day;
-  PatientSearchHit? patient;
+  late String typeId, pay, day;
+  final patient = TextEditingController();
+  bool get center => row == null || centerReceipt(row!);
+  bool get scopeAllowed => center
+      ? staffClinicsOf(ref.read(currentStaffProvider)).isEmpty
+      : ref.read(writableClinicsProvider).contains(revenueClinic(row!));
   bool busy = false;
   VisitDraft? draft;
   Timer? timer;
@@ -84,7 +104,8 @@ class _RevenueEditorState extends ConsumerState<RevenueEditor>
     try {
       final previous = store.load();
       if (previous != null) {
-        if (!ref.read(writableClinicsProvider).contains(previous['clinic'])) {
+        if (!scopeAllowed ||
+            (!center && previous['clinic'] != revenueClinic(row!))) {
           return;
         }
         if (previous['base'] != row?['_hlc'] ||
@@ -97,18 +118,12 @@ class _RevenueEditorState extends ConsumerState<RevenueEditor>
           return;
         }
         day = previous['day'] as String;
-        clinic = previous['clinic'] as String;
         typeId = previous['type'] as String;
         pay = previous['payment'] as String;
         amount.text = previous['amount'] as String;
+        quantity.text = '${previous['quantity'] ?? 1}';
         note.text = previous['note'] as String;
-        if (previous['patient'] is String) {
-          patient = PatientSearchHit(
-            id: previous['patient'] as String,
-            name: previous['name'] as String,
-            clinicId: clinic,
-          );
-        }
+        if (center) patient.text = '${previous['name'] ?? ''}';
         error = 'استعدنا مسودة غير محفوظة. راجعها قبل الحفظ أو ألغِها.';
       }
       draft = store;
@@ -130,7 +145,7 @@ class _RevenueEditorState extends ConsumerState<RevenueEditor>
         draft == null ||
         !sameSession ||
         !ref.read(clinicMutationAllowedProvider) ||
-        !ref.read(writableClinicsProvider).contains(clinic)) {
+        !scopeAllowed) {
       return;
     }
     try {
@@ -138,13 +153,13 @@ class _RevenueEditorState extends ConsumerState<RevenueEditor>
         'base': row?['_hlc'],
         'baseMod': row?['_mod'],
         'day': day,
-        'clinic': clinic,
+        'clinic': center ? '' : revenueClinic(row!),
         'type': typeId,
         'payment': pay,
         'amount': amount.text,
+        'quantity': quantity.text,
         'note': note.text,
-        'patient': patient?.id,
-        'name': patient?.name,
+        'name': patient.text,
       });
       changed = false;
     } catch (_) {
@@ -175,8 +190,9 @@ class _RevenueEditorState extends ConsumerState<RevenueEditor>
         () => RevenueType(
           revenueId(old),
           revenueLabel(old),
-          jsNumOr0(old['amount']),
+          jsNumOr0(old['extraRevenueUnitPrice'] ?? old['amount']),
           false,
+          pharmacy: pharmacyReceipt(old),
         ),
       );
     }
@@ -190,24 +206,25 @@ class _RevenueEditorState extends ConsumerState<RevenueEditor>
     staff = staffCreatedBy();
     staffKey = _staffKey();
     final types = choices(ref.read(appConfigProvider));
-    final clinics = ref.read(writableClinicsProvider);
     final old = row;
     typeId = old == null
         ? (types.containsKey(widget.typeId)
               ? widget.typeId
               : types.keys.firstOrNull ?? '')
         : revenueId(old);
-    clinic = old == null
-        ? (clinics.contains(widget.clinic)
-              ? widget.clinic
-              : clinics.firstOrNull ?? '')
-        : revenueClinic(old);
+    if (old == null && widget.typeId == pharmacyGroup) {
+      typeId = types.values.where((t) => t.pharmacy).firstOrNull?.id ?? typeId;
+    }
+    patient.text = old == null ? '' : revenuePatient(old);
     final price = old == null
         ? types[typeId]?.price ?? 0
-        : jsNumOr0(old['amount']);
+        : jsNumOr0(old['extraRevenueUnitPrice'] ?? old['amount']);
+    quantity.text = '${old?['extraRevenueQuantity'] ?? 1}';
     amount.text = price > 0 ? formatEditableAmount(price) : '';
     note.text = '${old?['extraRevenueNote'] ?? ''}';
-    day = old == null ? getCurrentDate() : revenueDay(old);
+    day = old == null
+        ? widget.initialDate ?? getCurrentDate()
+        : revenueDay(old);
     pay = old == null || isCashPayment(old['payment']) ? 'كاش' : 'تحويل';
     _startDraft();
     WidgetsBinding.instance.addObserver(this);
@@ -217,6 +234,8 @@ class _RevenueEditorState extends ConsumerState<RevenueEditor>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     timer?.cancel();
+    quantity.dispose();
+    patient.dispose();
     amount.dispose();
     note.dispose();
     super.dispose();
@@ -224,6 +243,7 @@ class _RevenueEditorState extends ConsumerState<RevenueEditor>
 
   void fail(String message) {
     if (mounted) {
+      widget.onBusy?.call(false);
       setState(() {
         error = message;
         busy = false;
@@ -231,7 +251,7 @@ class _RevenueEditorState extends ConsumerState<RevenueEditor>
     }
   }
 
-  Future<void> save() async {
+  Future<void> save([bool again = false]) async {
     if (busy) return;
     final old = row;
     final action = old == null ? 'records.add' : 'records.edit';
@@ -239,6 +259,13 @@ class _RevenueEditorState extends ConsumerState<RevenueEditor>
     if (!validMoneyInput(amount.text)) return fail(moneyInputError);
     final value = jsNumOr0(amount.text);
     if (value <= 0) return fail('أدخل مبلغًا أكبر من صفر');
+    final selected = choices(ref.read(appConfigProvider))[typeId];
+    if (selected == null) return fail('اختر نوع الإيراد');
+    final count = selected.pharmacy ? units : 1;
+    if (saleTotal(value, count) == null) {
+      return fail('راجع سعر الوحدة وأدخل كمية صحيحة أكبر من صفر');
+    }
+    widget.onBusy?.call(true);
     setState(() {
       busy = true;
       error = null;
@@ -251,7 +278,7 @@ class _RevenueEditorState extends ConsumerState<RevenueEditor>
           identical(repos, ref.read(reposProvider)) &&
           ref.read(clinicMutationAllowedProvider) &&
           staffAllowed(action) &&
-          ref.read(writableClinicsProvider).contains(clinic);
+          scopeAllowed;
       for (final date in {if (old != null) revenueDay(old), day}) {
         if (!current()) {
           return fail('تغيرت صلاحية الكتابة أو العيادة. أعد فتح السجل');
@@ -262,9 +289,13 @@ class _RevenueEditorState extends ConsumerState<RevenueEditor>
       }
       if (!current()) return fail('تغيرت صلاحية الكتابة. أعد فتح السجل');
       final type = choices(ref.read(appConfigProvider))[typeId];
-      if (type == null) return fail('اختر نوعًا نشطًا من الإعدادات');
+      if (type == null ||
+          type.name != selected.name ||
+          type.pharmacy != selected.pharmacy) {
+        return fail('تغيّر النوع. راجع بيانات الإيراد');
+      }
       if (old != null &&
-          (!ref.read(writableClinicsProvider).contains(revenueClinic(old)) ||
+          (!scopeAllowed ||
               !revenueUnchanged(repos.records.getById('${old['id']}'), old))) {
         return fail('تغيّر السجل. أغلق النافذة وراجع آخر تعديل');
       }
@@ -272,238 +303,224 @@ class _RevenueEditorState extends ConsumerState<RevenueEditor>
         original: old,
         type: type,
         amount: value,
+        quantity: count,
         day: day,
-        clinic: clinic,
+        patientName: patient.text,
         payment: pay,
         note: note.text,
         createdBy: staff,
       );
-      final hit = patient;
-      if (hit != null) {
-        final p = repos.patients.getById(hit.id);
-        if (p == null || p['name'] != hit.name || typeId == triRevenueId) {
-          return fail('أعد التحقق من ملف المريض');
-        }
-        result.addAll({
-          'patient_id': hit.id,
-          'name': hit.name,
-          'patient_name': hit.name,
-          'phone': p['phone'],
-        });
-      }
       timer?.cancel();
       repos.db.transaction(() {
         draft?.consume();
         repos.records.upsertLocal(result, base: old, inferPatientId: false);
       });
       changed = false;
-      if (mounted) Navigator.pop(context, true);
     } catch (_) {
-      fail('تعذّر الحفظ. راجع بيانات الإيراد وصلاحيات العيادة');
+      return fail('تعذّر الحفظ. راجع بيانات الإيراد والصلاحيات');
     }
-  }
-
-  Future<void> selectDay() async {
-    final date = await showDatePicker(
-      context: context,
-      firstDate: DateTime(1900),
-      lastDate: DateTime(2200),
-      initialDate: DateTime.tryParse(day) ?? DateTime.now(),
-    );
-    if (mounted && date != null) {
-      setState(() {
-        day = date.toIso8601String().substring(0, 10);
-        _queueDraft();
-      });
-    }
-  }
-
-  Future<void> selectPatient() async {
-    final p = await showDialog<PatientSearchHit>(
-      context: context,
-      builder: (_) => EntryPatientPicker(clinic: clinic, initial: ''),
-    );
-    if (mounted && p != null) {
-      setState(() {
-        patient = p;
-        _queueDraft();
-      });
+    if (!mounted) return;
+    if (widget.onSaved == null) {
+      Navigator.pop(context, true);
+    } else {
+      widget.onSaved!(again, typeId);
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    ref.watch(currentStaffProvider);
+    if (!center) ref.watch(writableClinicsProvider);
     if (epoch != ref.watch(accountEpochProvider) ||
         !ref.watch(revenueAccessProvider) ||
-        _staffKey() != staffKey) {
-      return AlertDialog(
-        title: const Text('تغيّرت جلسة الحساب'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('إغلاق'),
-          ),
-        ],
+        _staffKey() != staffKey ||
+        !scopeAllowed) {
+      return const Center(
+        child: Text('تغيّرت صلاحيات الحساب. أعد فتح النافذة.'),
       );
     }
     final types = choices(ref.watch(appConfigProvider));
-    final clinics = ref.watch(writableClinicsProvider);
-    final valid = types.containsKey(typeId) && clinics.contains(clinic);
-    final old = row;
-    final named =
-        old != null &&
-        '${old['name'] ?? old['patient_name'] ?? ''}'.trim().isNotEmpty;
-    final currency = ref.watch(currencyProvider);
+    final pharmacy =
+        types[typeId]?.pharmacy ?? (row != null && pharmacyReceipt(row!));
+    final items = types.values.where((t) => t.pharmacy == pharmacy);
+    final total = pharmacy && validMoneyInput(amount.text)
+        ? saleTotal(jsNumOr0(amount.text), units)
+        : null;
+    void selectType(RevenueType next) {
+      if (next.id == typeId) return;
+      setState(() {
+        typeId = next.id;
+        error = null;
+        if (row == null || pharmacy) {
+          amount.text = next.price > 0 ? formatEditableAmount(next.price) : '';
+          quantity.text = '1';
+        }
+        _queueDraft();
+      });
+    }
+
+    final valid =
+        types.containsKey(typeId) && ref.watch(clinicMutationAllowedProvider);
+    final message =
+        error ??
+        (types.isEmpty
+            ? 'أضف نوع إيراد أو صنفًا للصيدلية من الإعدادات ← الإيرادات الإضافية للمركز'
+            : valid
+            ? null
+            : 'راجع صلاحية الإضافة والأنواع المفعّلة في الإعدادات');
+    final fields = EntryFields(
+      compactPair: true,
+      compact: widget.onSaved == null,
+      title: pharmacy ? 'بيع من الصيدلية' : 'إيراد للمركز',
+      icon: pharmacy
+          ? Icons.local_pharmacy_outlined
+          : Icons.account_balance_outlined,
+      top:
+          row != null ||
+              !types.values.any((t) => t.pharmacy) ||
+              !types.values.any((t) => !t.pharmacy)
+          ? null
+          : SegmentedButton<bool>(
+              key: const Key('revenue-kind'),
+              showSelectedIcon: false,
+              segments: const [
+                ButtonSegment(
+                  value: false,
+                  label: Text('خدمات'),
+                  icon: Icon(Icons.medical_services_outlined),
+                ),
+                ButtonSegment(
+                  value: true,
+                  label: Text('الصيدلية'),
+                  icon: Icon(Icons.local_pharmacy_outlined),
+                ),
+              ],
+              selected: {pharmacy},
+              onSelectionChanged: (v) => selectType(
+                types.values.firstWhere((t) => t.pharmacy == v.single),
+              ),
+            ),
+      fields: [
+        TextField(
+          key: const Key('revenue-patient-name'),
+          controller: patient,
+          readOnly: !center,
+          textInputAction: TextInputAction.next,
+          decoration: const InputDecoration(
+            labelText: 'اسم المريض',
+            prefixIcon: Icon(Icons.person_outline_rounded),
+          ),
+          onChanged: (_) => _queueDraft(),
+        ),
+        DropdownButtonFormField<String>(
+          key: const Key('revenue-select-type'),
+          isExpanded: true,
+          menuMaxHeight: 280,
+          initialValue: types.containsKey(typeId) ? typeId : null,
+          decoration: InputDecoration(
+            labelText: pharmacy ? 'صنف الصيدلية' : 'نوع الإيراد',
+          ),
+          items: [
+            for (final t in items)
+              DropdownMenuItem(
+                value: t.id,
+                child: Text(t.name, overflow: TextOverflow.ellipsis),
+              ),
+          ],
+          onChanged: linked || (!center && patient.text.isNotEmpty)
+              ? null
+              : (v) {
+                  if (v != null) selectType(types[v]!);
+                },
+        ),
+        if (pharmacy)
+          TextField(
+            key: const Key('pharmacy-quantity'),
+            controller: quantity,
+            textAlign: TextAlign.center,
+            keyboardType: TextInputType.number,
+            decoration: const InputDecoration(labelText: 'الكمية'),
+            onChanged: (_) => setState(_queueDraft),
+          ),
+        TextField(
+          key: const Key('anal-reg-edit-price'),
+          controller: amount,
+          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          textAlign: TextAlign.center,
+          decoration: InputDecoration(
+            labelText: pharmacy ? 'سعر الوحدة' : 'المبلغ',
+            suffixText: ref.watch(currencyProvider),
+          ),
+          onChanged: (_) => pharmacy ? setState(_queueDraft) : _queueDraft(),
+        ),
+        EntryDate(
+          day: day,
+          onChanged: linked
+              ? null
+              : (v) => setState(() {
+                  day = v;
+                  _queueDraft();
+                }),
+        ),
+        EntryPayment(
+          key: const Key('anal-reg-edit-pay'),
+          payment: pay,
+          onChanged: (v) => setState(() {
+            pay = v;
+            _queueDraft();
+          }),
+        ),
+      ],
+      bottom: pharmacy
+          ? Text(
+              total == null
+                  ? 'راجع الكمية وسعر الوحدة'
+                  : 'الإجمالي  ${formatEditableAmount(total)} ${ref.watch(currencyProvider)}',
+              key: const Key('pharmacy-total'),
+              style: TextStyle(
+                color: Theme.of(context).colorScheme.primary,
+                fontWeight: FontWeight.w800,
+                fontSize: 18,
+              ),
+            )
+          : null,
+      note: TextField(
+        key: const Key('revenue-note'),
+        controller: note,
+        maxLength: 240,
+        maxLines: 2,
+        onChanged: (_) => _queueDraft(),
+        decoration: const InputDecoration(
+          labelText: 'معلومات إضافية (اختياري)',
+          alignLabelWithHint: true,
+        ),
+      ),
+    );
+    if (widget.onSaved != null) {
+      return MoneyEntryForm(
+        fields: fields,
+        save: valid ? save : null,
+        busy: busy,
+        error: message,
+        label: 'حفظ الإيراد',
+        saveKey: const Key('anal-reg-edit-save'),
+      );
+    }
     return AlertDialog(
       scrollable: true,
       insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
-      title: Text(
-        old == null ? 'إيراد إضافي جديد' : 'تعديل الإيراد',
-        style: const TextStyle(fontSize: 19, fontWeight: FontWeight.bold),
-      ),
+      title: Text(row == null ? 'إيراد إضافي جديد' : 'تعديل الإيراد'),
       content: SizedBox(
         width: 420,
         child: AbsorbPointer(
           absorbing: busy,
           child: Column(
             mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              if (named)
+              fields,
+              if (message != null)
                 Text(
-                  '${old['name'] ?? old['patient_name']}',
-                  style: const TextStyle(fontWeight: FontWeight.w700),
-                ),
-              const SizedBox(height: 12),
-              DropdownButtonFormField<String>(
-                key: const Key('revenue-select-type'),
-                isExpanded: true,
-                initialValue: types.containsKey(typeId) ? typeId : null,
-                decoration: const InputDecoration(labelText: 'نوع الإيراد'),
-                items: [
-                  for (final t in types.values)
-                    DropdownMenuItem(
-                      value: t.id,
-                      child: Text(t.name, overflow: TextOverflow.ellipsis),
-                    ),
-                ],
-                onChanged: linked || named
-                    ? null
-                    : (v) {
-                        if (v != null && typeId != v) {
-                          setState(() {
-                            typeId = v;
-                            _queueDraft();
-                            if (v == triRevenueId) patient = null;
-                            final price = types[v]!.price;
-                            if (old == null) {
-                              amount.text = price > 0
-                                  ? formatEditableAmount(price)
-                                  : '';
-                            }
-                          });
-                        }
-                      },
-              ),
-              const SizedBox(height: 14),
-              DropdownButtonFormField<String>(
-                key: const Key('revenue-select-clinic'),
-                isExpanded: true,
-                initialValue: clinics.contains(clinic) ? clinic : null,
-                decoration: const InputDecoration(labelText: 'العيادة'),
-                items: [
-                  for (final c in clinics)
-                    DropdownMenuItem(
-                      value: c,
-                      child: Text(c, overflow: TextOverflow.ellipsis),
-                    ),
-                ],
-                onChanged: linked || named
-                    ? null
-                    : (v) {
-                        if (v != null) {
-                          setState(() {
-                            clinic = v;
-                            patient = null;
-                            _queueDraft();
-                          });
-                        }
-                      },
-              ),
-              const SizedBox(height: 14),
-              TextField(
-                key: const Key('anal-reg-edit-price'),
-                controller: amount,
-                onChanged: (_) => _queueDraft(),
-                keyboardType: const TextInputType.numberWithOptions(
-                  decimal: true,
-                ),
-                decoration: InputDecoration(
-                  labelText: 'المبلغ',
-                  suffixText: currency,
-                ),
-              ),
-              const SizedBox(height: 14),
-              DropdownButtonFormField<String>(
-                key: const Key('anal-reg-edit-pay'),
-                initialValue: pay,
-                decoration: const InputDecoration(labelText: 'طريقة الدفع'),
-                items: [
-                  for (final p in ['كاش', 'تحويل'])
-                    DropdownMenuItem(value: p, child: Text(p)),
-                ],
-                onChanged: (v) {
-                  if (v != null) {
-                    setState(() {
-                      pay = v;
-                      _queueDraft();
-                    });
-                  }
-                },
-              ),
-              OutlinedButton.icon(
-                onPressed: linked ? null : selectDay,
-                icon: const Icon(Icons.calendar_today_outlined, size: 17),
-                label: Text(day),
-              ),
-              if (!named && !linked && typeId != triRevenueId)
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextButton.icon(
-                        onPressed: selectPatient,
-                        icon: const Icon(Icons.person_search_outlined),
-                        label: Text(patient?.name ?? 'ربط بملف مريض (اختياري)'),
-                      ),
-                    ),
-                    if (patient != null)
-                      IconButton(
-                        onPressed: () => setState(() {
-                          patient = null;
-                          _queueDraft();
-                        }),
-                        icon: const Icon(Icons.close),
-                      ),
-                  ],
-                ),
-              if (typeId == triRevenueId && !linked && !named)
-                const Text(
-                  'لربط التحليل بمريض أضفه من الزيارة للتحقق من التكرار.',
-                  style: TextStyle(fontSize: 12),
-                ),
-              const SizedBox(height: 8),
-              TextField(
-                key: const Key('revenue-note'),
-                controller: note,
-                onChanged: (_) => _queueDraft(),
-                maxLength: 240,
-                decoration: const InputDecoration(
-                  labelText: 'ملاحظة (اختيارية)',
-                ),
-              ),
-              if (error != null || !valid)
-                Text(
-                  error ?? 'راجع أنواع الإيرادات والعيادات المتاحة',
+                  message,
                   style: TextStyle(color: Theme.of(context).colorScheme.error),
                 ),
             ],

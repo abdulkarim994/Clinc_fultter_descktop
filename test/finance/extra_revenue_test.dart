@@ -16,7 +16,12 @@ import 'package:dental_clinic_flutter/features/finance/analyses_filter.dart';
 import 'package:dental_clinic_flutter/features/finance/profits_logic.dart';
 import 'package:dental_clinic_flutter/features/finance/treasury_logic.dart';
 import 'package:dental_clinic_flutter/features/records/home_logic.dart'
-    show buildAnalysisIndex;
+    show
+        buildAnalysisIndex,
+        incomeByClinicRange,
+        todayLedgerRows,
+        ledgerTotals,
+        filterLedgerRows;
 import 'package:dental_clinic_flutter/features/settings/revenue_settings.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -37,7 +42,6 @@ RevenueRow make({RevenueRow? old, num price = 120.35}) => revenueRecord(
   original: old,
   type: opg,
   day: '2026-06-05',
-  clinic: clinic,
   amount: price,
   payment: 'تحويل',
   note: 'طباعة إضافية',
@@ -52,42 +56,140 @@ class History extends FakeSyncServer implements RevenueHistoryTransport {
 }
 
 void main() {
-  test(
-    'statement uses income date once across month boundaries and filters',
-    () {
-      final d = Device('statement', FakeSyncServer());
-      addTearDown(d.dispose);
-      final receipt = {...make(), 'date': '2026-05-31'};
-      d.repos.records.upsertLocal(receipt, inferPatientId: false);
-      List<StatementGroup> read(String from, String to) {
-        final t = statementTables(
-          d.repos,
-          from: from,
-          to: to,
-          scopedDebts: true,
-          clinics: const {clinic},
-        );
-        return financialStatement(
-          t.records,
-          t.prosthetics,
-          t.debts,
-          from: from,
-          to: to,
-          categories: const {kStatementKindAnalysis},
-        );
-      }
+  const pharmacy = RevenueType('brush', 'فرشاة', 12.35, true, pharmacy: true);
 
-      final frozen = freezeClinicFinance(d.repos, {}, clinic);
-      expect(frozen.keys, ['2026-06']);
-      expect(frozen['2026-06']?['analXfer'], 120.35);
-      expect(read('2026-05-01', '2026-05-31'), isEmpty);
-      expect(
-        read('2026-06-01', '2026-06-30').single.patients.single.date,
-        '2026-06-05',
+  test(
+    'centre receipts do not create clinical identities, repeat income or affect doctor shares',
+    () {
+      final d = Device('pharmacy', FakeSyncServer());
+      addTearDown(d.dispose);
+      const day = '2026-06-06';
+      RevenueRow sale({int quantity = 3, num price = 12.35}) => revenueRecord(
+        day: day,
+        type: pharmacy,
+        amount: price,
+        quantity: quantity,
+        payment: 'كاش',
+        patientName: 'مرح',
+        note: '',
+        createdBy: 'staff',
       );
-      expect(read('2026-05-01', '2026-06-30').single.total, 120.35);
+      expect(() => sale(quantity: 0), throwsArgumentError);
+      expect(() => sale(price: 0.005), throwsArgumentError);
+      expect(() => sale(quantity: 9007199254740991), throwsArgumentError);
+      final r = sale();
+      expect(revenueClinic(r), isEmpty);
+      expect(r['amount'], 37.05);
+      expect(r['patient_id'], isNull);
+      expect(r['name'], isEmpty);
+      d.repos.records.upsertLocal(r, inferPatientId: false);
+      final read = statementTables(
+        d.repos,
+        from: day,
+        to: day,
+        scopedDebts: true,
+        nameQuery: 'مرح',
+      );
+      expect(read.records, hasLength(1));
+      expect(
+        filterAnalysesRows(read.records, query: 'مرح', mode: 'all'),
+        hasLength(1),
+      );
+      final pharmacyRows = filterAnalysesRows(
+        [r, make()],
+        query: '',
+        mode: 'all',
+        typeId: pharmacyGroup,
+      );
+      expect(pharmacyRows.single, r);
+      final posted = {...r, 'date': '2026-06-02'};
+      final range = incomeByClinicRange(
+        [posted, posted],
+        [],
+        from: day,
+        to: day,
+      );
+      expect(range.single.total, 37.05);
+      expect(range.single.clinic, 'المركز');
+      final ledger = todayLedgerRows([r, r, make()], [], [], day: day);
+      expect(ledger, hasLength(1));
+      expect(ledger.single.name, 'مرح');
+      expect(ledger.single.clinic, 'المركز');
+      expect(ledger.single.by, 'staff');
+      expect(ledger.single.service, contains('فرشاة'));
+      expect(filterLedgerRows(ledger, nameQuery: 'فرشاة'), hasLength(1));
+      expect(filterLedgerRows(ledger, clinics: {clinic}), isEmpty);
+      expect(filterLedgerRows(ledger, onlyRemaining: true), isEmpty);
+      expect(ledgerTotals(ledger).paidBy, {'كاش': 37.05});
+      expect(ledgerTotals(ledger).count, 0);
+      final report = yearReport(
+        '2026',
+        records: [r, r],
+        prosthetics: [],
+        debts: [],
+        doctorPct: 50,
+        expensesOf: (_) => 0,
+      );
+      expect(report.doctor, 0);
+      expect(report.net, 37.05);
+      expect(report.months[5].net, 37.05);
+      final edit = revenueRecord(
+        original: r,
+        type: pharmacy,
+        amount: 12.35,
+        quantity: 2,
+        day: day,
+        patientName: 'مرح',
+        note: '',
+        payment: 'تحويل',
+      );
+      expect(edit['amount'], 24.70);
+      expect(edit['id'], r['id']);
+      expect(ledgerTotals(todayLedgerRows([edit], [], [], day: day)).paidBy, {
+        'تحويل': 24.70,
+      });
     },
   );
+
+  test('statement uses income date once across month boundaries and filters', () {
+    final d = Device('statement', FakeSyncServer());
+    addTearDown(d.dispose);
+    // A historical receipt explicitly tied to a clinic before centre-only entry.
+    final receipt = {
+      ...make(),
+      'date': '2026-05-31',
+      'clinic': clinic,
+      'clinic_id': clinic,
+    }..remove('extraRevenueScope');
+    d.repos.records.upsertLocal(receipt, inferPatientId: false);
+    List<StatementGroup> read(String from, String to) {
+      final t = statementTables(
+        d.repos,
+        from: from,
+        to: to,
+        scopedDebts: true,
+        clinics: const {clinic},
+      );
+      return financialStatement(
+        t.records,
+        t.prosthetics,
+        t.debts,
+        from: from,
+        to: to,
+        categories: const {kStatementKindAnalysis},
+      );
+    }
+
+    final frozen = freezeClinicFinance(d.repos, {}, clinic);
+    expect(frozen.keys, ['2026-06']);
+    expect(frozen['2026-06']?['analXfer'], 120.35);
+    expect(read('2026-05-01', '2026-05-31'), isEmpty);
+    expect(
+      read('2026-06-01', '2026-06-30').single.patients.single.date,
+      '2026-06-05',
+    );
+    expect(read('2026-05-01', '2026-06-30').single.total, 120.35);
+  });
 
   test(
     'old cash and new transfer reconcile once across months, registry, doctor and year',
@@ -195,7 +297,6 @@ void main() {
         original: old,
         type: stopped,
         day: '2026-06-05',
-        clinic: clinic,
         amount: 100,
         payment: 'كاش',
         note: '',
@@ -259,6 +360,30 @@ void main() {
       await sync();
       expect(b.repos.records.getById(id), isNull);
       expect(analysesRevenue(b.repos.records.getAll(), period: '2026'), 0);
+      a.repos.settings.set(
+        'app.config',
+        withRevenueType(a.config, pharmacy),
+        configBase: a.config,
+      );
+      final sale = revenueRecord(
+        type: pharmacy,
+        day: '2026-06-05',
+        amount: 12.35,
+        quantity: 3,
+        patientName: 'مرح',
+        payment: 'كاش',
+        note: '',
+      );
+      a.repos.records.upsertLocal(sale, inferPatientId: false);
+      await sync();
+      expect(revenueTypes(b.config)['brush']!.pharmacy, isTrue);
+      final saved = b.repos.records.getById(sale['id'] as String)!;
+      expect(revenueClinic(saved), isEmpty);
+      expect(revenuePatient(saved), 'مرح');
+      expect(saved['amount'], 37.05);
+      expect(saved['extraRevenueQuantity'], 3);
+      expect(saved['extraRevenueUnitPrice'], 12.35);
+      expect(pharmacyReceipt(saved), isTrue);
     },
   );
 
@@ -365,7 +490,10 @@ void main() {
       await show(
         RevenueSettings(
           onSave: (type) {
-            repos.settings.set('app.config', withRevenueType(config, type));
+            repos.settings.set(
+              'app.config',
+              withRevenueType(c.read(appConfigProvider), type),
+            );
             c.read(configRevProvider.notifier).state++;
           },
         ),
@@ -377,6 +505,14 @@ void main() {
       final type = revenueTypes(c.read(appConfigProvider)).values.last;
       expect(type.name, opg.name);
       expect(type.price, 120.35);
+      await tap('add-pharmacy-item');
+      await t.enterText(key('revenue-type-name'), pharmacy.name);
+      await t.enterText(key('revenue-type-price'), '12.35');
+      await tap('save-revenue-type');
+      expect(
+        revenueTypes(c.read(appConfigProvider)).values.last.pharmacy,
+        isTrue,
+      );
       await show(AnalysesRegistryCard(dense: width < 500));
       await tap('revenue-add');
       await t.enterText(key('anal-reg-edit-price'), '123.456');

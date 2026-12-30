@@ -13,6 +13,7 @@ library;
 import 'dart:async' show Timer, unawaited;
 import 'dart:convert' show jsonEncode;
 import 'visit_draft.dart';
+import 'entry_workspace.dart';
 import 'visit_edit.dart';
 import '../staff/staff_session.dart' show currentStaffProvider;
 import '../../core/widgets/money_input.dart';
@@ -198,7 +199,13 @@ String? entryNextDay(String day) {
   }
   const w = 'date >= ? AND date < ?';
   return (
-    records: entryLiveRows(repos, 'records', w, [from, toExcl]),
+    records: entryLiveRows(
+      repos,
+      'records',
+      "$w OR (json_extract(data, '\$.incomeDate') >= ? AND "
+      "json_extract(data, '\$.incomeDate') < ? AND json_extract(data, '\$.isAnalysis') IS NOT NULL)",
+      [from, toExcl, from, toExcl],
+    ),
     prosthetics: entryLiveRows(repos, 'prosthetics', w, [from, toExcl]),
   );
 }
@@ -375,15 +382,23 @@ Future<void> openAddRecordSheet(
         child: Scaffold(
           backgroundColor: Colors.transparent,
           resizeToAvoidBottomInset: true,
-          body: AddRecordScreen(
-            compact: true,
-            initialPatient: initialPatient,
-            editEntry: editEntry,
-            editKind: editKind,
-            editDebt: editDebt,
-            initialDate: initialDate,
-            onSaved: () => Navigator.of(sheetCtx).pop(),
-          ),
+          body: Builder(builder: (_) {
+            final switchable = initialPatient == null && editEntry == null;
+            void close() => Navigator.of(sheetCtx).pop();
+            final visit = AddRecordScreen(
+              compact: true,
+              workspaceHeader: switchable,
+              initialPatient: initialPatient,
+              editEntry: editEntry,
+              editKind: editKind,
+              editDebt: editDebt,
+              initialDate: initialDate,
+              onSaved: close,
+            );
+            return switchable
+                ? EntryWorkspace(visit: visit, onClose: close, initialDate: initialDate)
+                : visit;
+          }),
         ),
       ),
     ),
@@ -396,6 +411,7 @@ class AddRecordScreen extends ConsumerStatefulWidget {
     this.onSaved,
     this.scrollController,
     this.compact = false,
+    this.workspaceHeader = false,
     this.horizontal = false,
     this.onExpandedContent,
     this.initialPatient,
@@ -422,6 +438,7 @@ class AddRecordScreen extends ConsumerStatefulWidget {
   /// الحقول على أعمدةٍ بـ Row من Expanded بدل القائمة العمودية — كل الحقول
   /// والمفاتيح والمنطق والحفظ تبقى حرفياً، فقط توزيع build يختلف. الهاتف
   /// (false الافتراضي) لا يتأثر إطلاقاً.
+  final bool workspaceHeader;
   final bool horizontal;
 
   /// إشعارٌ بصري بحت (اللوح المرسى فقط): يُبلّغ الغلاف بأن للمحتوى أقساماً
@@ -1485,6 +1502,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen>
     }
     final epoch = ref.read(accountEpochProvider);
     _flushDraft();
+    EntryWorkspace.savingVisit(context, true);
     setState(() => _saving = true);
     var committed = false;
     var warning = '';
@@ -1868,6 +1886,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen>
       }
     } finally {
       if (mounted) {
+        EntryWorkspace.savingVisit(context, false);
         setState(() => _saving = false);
       } else {
         _saving = false;
@@ -5090,7 +5109,7 @@ class _IncomeStatementSheetState extends State<_IncomeStatementSheet> {
 
     // خيارات الفلاتر: عيادات الإعدادات + «بدون عيادة»، وطرق الدفع +
     // «دين» (دفعات الديون تحمل هذه القيمة في صفوف السجلات).
-    final clinicOptions = [...widget.clinics, kNoClinic];
+    final clinicOptions = {...widget.clinics, 'المركز', kNoClinic}.toList();
     final paymentOptions = [
       ...widget.payments,
       if (!widget.payments.contains('دين')) 'دين',

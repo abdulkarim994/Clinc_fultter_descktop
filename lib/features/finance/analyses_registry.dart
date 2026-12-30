@@ -440,6 +440,7 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
 
   /// عيادة الصف للعرض (clinic ثم clinic_id احتياطاً — نفس اصطلاح الفلتر).
   static String _rowClinic(_JMap r) {
+    if (centerReceipt(r)) return 'المركز';
     final c = '${r['clinic'] ?? ''}'.trim();
     if (c.isNotEmpty && c != 'null') return c;
     return '${r['clinic_id'] ?? ''}'.trim();
@@ -455,9 +456,10 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
   /// م190 — وحين لا يبقى إلا القانوني (بلا صفر البدء) يُردُّ شكلُه الخام من
   /// أي صفٍّ يشاركه الهوية ([rawByCanon]) — فلا يرى المالك رقماً ناقص
   /// الصفر أبداً (بلاغه: «يعرض رقم الهاتف بدون 0 — اجعله بصفر»).
-  String _name(_JMap r) => '${r['name'] ?? r['patient_name'] ?? ''}'.trim();
+  String _name(_JMap r) => revenuePatient(r);
 
   String _rowPhoneText(_JMap r, AnalysesPhoneIndex ph) {
+    if (centerReceipt(r)) return '—';
     String raw(Object? v) => '${v ?? ''}'.replaceAll(RegExp(r'[^0-9]'), '');
     final own = raw(r['phone']);
     if (own.isNotEmpty) return own;
@@ -481,6 +483,7 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
   /// صفُّ التحليل قد يكون بلا هاتف، فتُحلّ هويته عن زيارته الأصل — وبها
   /// يفتح ملف صاحبه لا ملف سميّه. بلا عيادة لا ملف، فنكتفي بتنبيه.
   void _openPatient(_JMap r, PhoneResolver idx) {
+    if (centerReceipt(r)) return;
     final name = '${r['name'] ?? r['patient_name'] ?? ''}'.trim();
     final clinic = _rowClinic(r);
     if (name.isEmpty || clinic.isEmpty) {
@@ -528,6 +531,8 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
     final cfg = ref.watch(appConfigProvider);
     final types = revenueTypes(cfg);
     final labels = {
+      if (types.values.any((t) => t.pharmacy && t.enabled) || allRows.any(pharmacyReceipt))
+        pharmacyGroup: 'الصيدلية',
       for (final t in types.values)
         if (t.enabled) t.id: t.name,
     };
@@ -541,7 +546,7 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
         writable &&
         types.values.any((t) => t.enabled) &&
         staffAllowed('records.add') &&
-        ref.watch(writableClinicsProvider).isNotEmpty;
+        assigned.isEmpty;
     final visible = filterAnalysesRows(
       allRows,
       query: _query,
@@ -648,7 +653,8 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
                   ],
                 ),
               ),
-            _filterBar(clinics),
+            _filterBar(clinics, showClinics: _clinic.isNotEmpty ||
+                allRows.any((r) => revenueClinic(r).isNotEmpty)),
             const SizedBox(height: 8),
             // ── الجسم: جدول سطح المكتب أو قائمة الهاتف المكثفة ─────────────
             if (visible.isEmpty)
@@ -659,7 +665,7 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
                     allRows.isEmpty
                         ? (types.values.any((t) => t.enabled)
                               ? 'لا توجد إيرادات إضافية بعد'
-                              : 'أضف نوعًا من الإعدادات ← الإيرادات الإضافية للعيادة')
+                              : 'أضف نوعًا من الإعدادات ← الإيرادات الإضافية للمركز')
                         : 'لا نتائج مطابقة للفلاتر',
                     key: const Key('anal-reg-empty'),
                     style: TextStyle(
@@ -720,7 +726,7 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
 
   // ── شريط الفلترة ──────────────────────────────────────────────────────────
 
-  Widget _filterBar(List<String> clinics) {
+  Widget _filterBar(List<String> clinics, {required bool showClinics}) {
     final search = TextField(
       key: const Key('anal-reg-search'),
       controller: _searchCtl,
@@ -827,8 +833,7 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
         children: [
           search,
           const SizedBox(height: 6),
-          clinicDd,
-          const SizedBox(height: 6),
+          if (showClinics) ...[clinicDd, const SizedBox(height: 6)],
           Center(child: paySeg),
         ],
       );
@@ -838,8 +843,10 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
         Expanded(flex: 3, child: search),
         const SizedBox(width: 8),
         paySeg,
-        const SizedBox(width: 8),
-        Expanded(flex: 2, child: clinicDd),
+        if (showClinics) ...[
+          const SizedBox(width: 8),
+          Expanded(flex: 2, child: clinicDd),
+        ],
       ],
     );
   }
@@ -899,8 +906,9 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
     final triOn = triAnalysesEnabled(cfg);
     final writable = ref.watch(clinicMutationAllowedProvider);
     final clinics = ref.watch(writableClinicsProvider);
+    final centerAccess = staffClinicsOf(ref.watch(currentStaffProvider)).isEmpty;
     bool editable(_JMap r) =>
-        clinics.contains(revenueClinic(r)) &&
+        (centerReceipt(r) ? centerAccess : clinics.contains(revenueClinic(r))) &&
         (triOn || revenueId(r) != triRevenueId);
 
     final canEdit = writable && staffAllowed('records.edit');
@@ -969,7 +977,7 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    revenueLabel(row),
+                    receiptDescription(row),
                     style: TextStyle(
                       fontSize: 14,
                       fontWeight: FontWeight.w800,
@@ -979,7 +987,9 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
                   if (name.isNotEmpty)
                     InkWell(
                       key: Key('anal-reg-open-${row['id']}'),
-                      onTap: () => _openPatient(row, ph.resolver),
+                      onTap: centerReceipt(row)
+                          ? null
+                          : () => _openPatient(row, ph.resolver),
                       child: Text(
                         name,
                         style: const TextStyle(
@@ -1193,14 +1203,14 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
                     flex: _fName,
                     child: InkWell(
                       key: Key('anal-reg-open-${rows[i]['id']}'),
-                      onTap: _name(rows[i]).isEmpty
+                      onTap: centerReceipt(rows[i]) || _name(rows[i]).isEmpty
                           ? null
                           : () => _openPatient(rows[i], ph.resolver),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            revenueLabel(rows[i]),
+                            receiptDescription(rows[i]),
                             style: TextStyle(
                               fontSize: fs,
                               fontWeight: FontWeight.w800,
@@ -1212,7 +1222,7 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
                               _name(rows[i]),
                               style: TextStyle(
                                 fontSize: fs,
-                                decoration: TextDecoration.underline,
+                                decoration: centerReceipt(rows[i]) ? null : TextDecoration.underline,
                               ),
                             ),
                           if (!widget.showDate)
@@ -1422,7 +1432,7 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
       final saved = await showDialog<bool>(
         context: context,
         builder: (_) =>
-            RevenueEditor(original: r, typeId: _typeId, clinic: _clinic),
+            RevenueEditor(original: r, typeId: _typeId),
       );
       if (mounted && saved == true) {
         if (r == null) {
@@ -1493,7 +1503,9 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
           actor != staffCreatedBy() ||
           !ref.read(clinicMutationAllowedProvider) ||
           !gateStaff(context, 'records.delete') ||
-          !ref.read(writableClinicsProvider).contains(revenueClinic(r)) ||
+          (centerReceipt(r)
+              ? staffClinicsOf(ref.read(currentStaffProvider)).isNotEmpty
+              : !ref.read(writableClinicsProvider).contains(revenueClinic(r))) ||
           !revenueUnchanged(repos.records.getById('${r['id']}'), r)) {
         showAppToast(context, 'تغيّر السجل أو صلاحية الحذف. أعد فتحه');
         return;
@@ -1533,7 +1545,7 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
       sumC += toCents(amt);
       tableRows.add([
         revenueDay(r),
-        '${revenueLabel(r)} ${_name(r)}',
+        '${receiptDescription(r)} ${_name(r)}',
         // م189 — الهاتف في الطباعة أيضاً (توأم عمود الشاشة).
         _rowPhoneText(r, ph),
         _rowClinic(r),

@@ -770,14 +770,34 @@ class YearPnlTable extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             if (showTitle) ...[
-              Center(
-                child: Text('الأرباح والخسائر — سنة ${report.year}',
-                    style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w900,
-                        color: GlassColors.of(context).brandText)),
+              Row(
+                children: [
+                  if (!full)
+                    IconButton.filledTonal(
+                      key: const Key('prof-pnl-expand'),
+                      tooltip: 'عرض كل أعمدة الجدول',
+                      icon: const Icon(Icons.open_in_full_rounded, size: 18),
+                      style: IconButton.styleFrom(
+                        foregroundColor: GlassColors.of(context).brandIcon,
+                        backgroundColor: GlassColors.of(context).brandIcon.withValues(alpha: .09),
+                        minimumSize: const Size.square(36),
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                      onPressed: () => showYearPnlFullSheet(context,
+                          report: report, showDoctor: showDoctor),
+                    ),
+                  Expanded(
+                    child: Text('الأرباح والخسائر — سنة ${report.year}',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w900,
+                            color: GlassColors.of(context).brandText)),
+                  ),
+                  if (!full) const SizedBox(width: 36),
+                ],
               ),
-              const SizedBox(height: 10),
+              const SizedBox(height: 6),
             ],
             Container(
               decoration: BoxDecoration(

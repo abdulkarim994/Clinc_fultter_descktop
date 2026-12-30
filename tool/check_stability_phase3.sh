@@ -35,6 +35,8 @@ if [[ "$part" == all || "$part" == ledger ]]; then
 fi
 if [[ "$part" == all || "$part" == integration ]]; then
   flutter test --no-pub --no-track-widget-creation --reporter=expanded --concurrency=3 test/finance test/clinic_read_paths_test.dart \
+    test/desktop_add_record_dock_test.dart test/mobile_visit_form_test.dart \
+    test/m190_year_pnl_test.dart test/m151_home_desktop_test.dart test/analyses_test.dart \
     test/m10_records_section_test.dart test/m29_installment_reorder_test.dart \
     test/m66_debt_payment_no_loss_test.dart test/m85_money_test.dart \
     test/m178_profits_logic_test.dart test/m99_statement_test.dart \

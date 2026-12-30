@@ -206,7 +206,7 @@ class _TreasurySectionState extends ConsumerState<TreasurySection> {
             TreasuryMasterRow(
               key: const Key('tr2-row-anal'),
               icon: Icons.add_chart_rounded,
-              label: 'الإيرادات الإضافية للعيادة',
+              label: 'الإيرادات الإضافية للمركز',
               value: det ? '${n(cloud?.analyses ?? anal.total)} $cur' : '—',
               color: GlassColors.of(context).green,
               onTap: () => _openDetail(context, month, 'anal'),
@@ -343,7 +343,7 @@ class _TreasuryDetailScreenState
     final title = isClinic
         ? clinic
         : widget.sel == 'anal'
-            ? 'الإيرادات الإضافية للعيادة'
+            ? 'الإيرادات الإضافية للمركز'
             : 'المصروفات';
 
     final rows = isClinic

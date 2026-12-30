@@ -1,0 +1,163 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../app/providers.dart';
+import '../../core/money.dart';
+import '../../core/utils/js_compat.dart';
+import '../records/day_close_store.dart';
+import '../records/money_entry_form.dart';
+import '../staff/staff_gate.dart';
+import '../staff/staff_session.dart';
+import 'expense_list_section.dart';
+
+class QuickExpense extends ConsumerStatefulWidget {
+  const QuickExpense({
+    super.key,
+    this.initialDate,
+    required this.onSaved,
+    required this.onBusy,
+  });
+  final String? initialDate;
+  final ValueChanged<bool> onSaved, onBusy;
+  @override
+  ConsumerState<QuickExpense> createState() => _QuickExpenseState();
+}
+
+class _QuickExpenseState extends ConsumerState<QuickExpense> {
+  final title = TextEditingController();
+  final amount = TextEditingController();
+  final note = TextEditingController();
+  late final int epoch;
+  late final String? actor;
+  late final Object? staff;
+  late String day;
+  String category = 'other', pay = 'كاش';
+  String? error;
+  bool busy = false;
+  @override
+  void initState() {
+    super.initState();
+    day = widget.initialDate ?? getCurrentDate();
+    epoch = ref.read(accountEpochProvider);
+    actor = staffCreatedBy();
+    staff = ref.read(currentStaffProvider)?['id'];
+  }
+
+  @override
+  void dispose() {
+    title.dispose();
+    amount.dispose();
+    note.dispose();
+    super.dispose();
+  }
+
+  void fail(String message) {
+    if (!mounted) return;
+    widget.onBusy(false);
+    setState(() {
+      busy = false;
+      error = message;
+    });
+  }
+
+  Future<void> save(bool again) async {
+    if (busy || !gateStaff(context, 'expenses.add')) return;
+    if (title.text.trim().isEmpty) return fail('أدخل وصف المصروف');
+    if (!validMoneyInput(amount.text)) return fail(moneyInputError);
+    final value = jsNumOr0(amount.text);
+    if (value <= 0) return fail('أدخل مبلغًا أكبر من صفر');
+    final repos = ref.read(reposProvider);
+    bool current() =>
+        mounted &&
+        epoch == ref.read(accountEpochProvider) &&
+        identical(repos, ref.read(reposProvider)) &&
+        actor == staffCreatedBy() &&
+        staff == ref.read(currentStaffProvider)?['id'] &&
+        ref.read(clinicMutationAllowedProvider) &&
+        staffAllowed('expenses.add');
+    if (!current()) return fail('تغيّرت صلاحيات الحساب. أعد فتح النافذة');
+    widget.onBusy(true);
+    setState(() {
+      busy = true;
+      error = null;
+    });
+    try {
+      if (!await confirmClosedDayWrite(context, repos.settings, day)) {
+        return fail('لم يتم الحفظ في اليوم المغلق');
+      }
+      if (!current()) return fail('تغيّرت صلاحيات الحساب. أعد فتح النافذة');
+      saveExpenseItem(
+        repos,
+        category: category,
+        title: title.text,
+        amt: value,
+        date: day,
+        payment: pay,
+        note: note.text,
+      );
+    } catch (_) {
+      return fail('تعذّر حفظ المصروف. راجع البيانات والصلاحيات');
+    }
+    if (mounted) widget.onSaved(again);
+  }
+
+  @override
+  Widget build(BuildContext context) => MoneyEntryForm(
+    busy: busy,
+    error: error,
+    label: 'حفظ المصروف',
+    saveKey: const Key('entry-expense-save'),
+    save: save,
+    fields: EntryFields(
+      compactPair: true,
+      icon: Icons.receipt_long_outlined,
+      title: 'تفاصيل المصروف',
+      fields: [
+        TextField(
+          key: const Key('entry-expense-title'),
+          controller: title,
+          textInputAction: TextInputAction.next,
+          decoration: const InputDecoration(
+            labelText: 'وصف المصروف',
+            hintText: 'مثال، شراء مواد تعقيم',
+          ),
+        ),
+        DropdownButtonFormField<String>(
+          key: const Key('entry-expense-category'),
+          initialValue: category,
+          isExpanded: true,
+          decoration: const InputDecoration(labelText: 'الفئة'),
+          items: const [
+            DropdownMenuItem(value: 'cleaning', child: Text('التنظيف')),
+            DropdownMenuItem(value: 'dental', child: Text('المواد السنية')),
+            DropdownMenuItem(value: 'other', child: Text('أخرى')),
+          ],
+          onChanged: (v) {
+            if (v != null) setState(() => category = v);
+          },
+        ),
+        TextField(
+          key: const Key('entry-expense-amount'),
+          controller: amount,
+          textAlign: TextAlign.center,
+          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          decoration: InputDecoration(
+            labelText: 'المبلغ',
+            suffixText: ref.watch(currencyProvider),
+          ),
+        ),
+        EntryDate(day: day, onChanged: (v) => setState(() => day = v)),
+        EntryPayment(payment: pay, onChanged: (v) => setState(() => pay = v)),
+      ],
+      note: TextField(
+        controller: note,
+        maxLines: 2,
+        maxLength: 240,
+        decoration: const InputDecoration(
+          labelText: 'معلومات إضافية (اختياري)',
+          alignLabelWithHint: true,
+        ),
+      ),
+    ),
+  );
+}

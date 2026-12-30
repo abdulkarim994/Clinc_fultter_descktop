@@ -545,7 +545,7 @@ void main() {
           final pros = repos.prosthetics.getAll().cast<Map<String, Object?>>();
           final debts = repos.debts.getAll().cast<Map<String, Object?>>();
           final rows = todayLedgerRows(recs, pros, debts);
-          totalsWithAnalyses(ledgerTotals(rows), dayAnalysesTotals(recs));
+          ledgerTotals(rows);
         }));
 
         // (ط) أوّليّاتُ الوصول.

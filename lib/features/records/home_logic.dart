@@ -19,6 +19,7 @@ import '../../core/utils/js_compat.dart';
 import '../../data/db/local_db.dart' show LocalDb, parseRowDataInPlace;
 import '../../data/repositories/patients_repository.dart' show resolvePid;
 import '../../data/repositories/repositories.dart' show Repositories;
+import '../finance/extra_revenue.dart';
 import '../appointments/appointments_logic.dart' show fuzzyMatch;
 
 
@@ -206,9 +207,25 @@ List<ClinicIncomeRangeGroup> incomeByClinicRange(
       '${r['payment'] ?? ''}' == payment;
 
   final recs = <JMap>[];
+  final seenReceipts = <String>{};
   for (final r in records) {
-    // نظام «التحاليل» — معزولة عن كشف الدخل بالمدى (لا تُحسب دخلاً).
-    if (jsTruthy(r['isAnalysis'])) continue;
+    if (jsTruthy(r['isAnalysis'])) {
+      final day = revenueDay(r);
+      final id = '${r['id'] ?? ''}';
+      if (id.isEmpty || id == 'null' || !inRange(day) || !seenReceipts.add(id)) {
+        continue;
+      }
+      final receipt = <String, Object?>{
+        ...r,
+        'name': revenuePatient(r),
+        'service': receiptDescription(r),
+        'payment': isCashPayment(r['payment']) ? 'كاش' : 'تحويل',
+        'clinic': revenueClinic(r).isEmpty ? 'المركز' : revenueClinic(r),
+        'date': day,
+      };
+      if (clinicMatch(receipt) && payMatch(receipt)) recs.add(receipt);
+      continue;
+    }
     // م253 — توثيقٌ لا مال (قرارُ المالك). صريحٌ لا اتكالاً على حارس
     // «القيمة ≤ صفر» أدناه: لو أُدخلت قيمةٌ بخطأٍ يوماً بقي الاستثناءُ.
     if (isDocumentationOnly(r['service'])) continue;
@@ -929,6 +946,7 @@ class LedgerRow {
   /// e مصروف، و[phone] هاتف السجل إن وُجد (للزيارة السريعة).
   final String id;
   final String kind;
+  bool get isExtraRevenue => kind == 'revenue';
   final String phone;
   final String patientId;
 
@@ -1028,11 +1046,11 @@ LedgerTotals ledgerTotals(List<LedgerRow> rows) {
     } else {
       // م253 — سجلُّ التوثيق يظهر صفاً ولا يُحسب **حالةَ دخل**: القيمةُ
       // صفرٌ فلا تُغيّر جمعاً، لكنَّ العدّادَ لا ينظر إلى القيمة فيتضخّم.
-      if (isDocumentationOnly(x.service)) continue;
+      if (!x.isExtraRevenue && isDocumentationOnly(x.service)) continue;
       vC += toCents(x.value);
       pC += toCents(x.paid);
       rC += toCents(x.remaining);
-      c++;
+      if (!x.isExtraRevenue) c++;
       // المدفوع فقط يدخل التوزيع — صفر المدفوع لا يضيف شيئاً.
       // م-تكافؤ — الصف المختلط يوزَّع بأجزائه الحقيقية (كاش على كاش
       // وتحويل على تحويل) بدل نسبة المجموع كله لطريقة آخر دفعة.
@@ -1191,13 +1209,33 @@ List<LedgerRow> todayLedgerRows(
   }
 
   final rows = <LedgerRow>[];
+  final seenReceipts = <String>{};
 
-  // 1) علاجات السجلات (عدا دفعات الديون). الدين = صفٌّ واحد:
-  //    القيمة=الإجمالي، المدفوع=المسدَّد، المتبقي=المتبقي، وطريقة الدفع الحقيقية.
   for (final r in records) {
-    // نظام «التحاليل» — صفوف التحاليل معزولة عن جدول الدخل اليومي: لا صفَّ
-    // لها هنا فلا تُحسب دخلاً (قيمتها المخبرية خارج المالية العامة).
-    if (jsTruthy(r['isAnalysis'])) continue;
+    // Receipts are money movements, not visits. No patient or doctor lookup.
+    if (jsTruthy(r['isAnalysis'])) {
+      final id = '${r['id'] ?? ''}';
+      if (revenueDay(r) != today || id.isEmpty || id == 'null' ||
+          !seenReceipts.add(id)) {
+        continue;
+      }
+      final patient = revenuePatient(r);
+      final amount = jsNumOr0(r['amount']);
+      rows.add(LedgerRow(
+        id: id,
+        kind: 'revenue',
+        name: patient.isEmpty ? 'إيراد إضافي' : patient,
+        service: receiptDescription(r),
+        clinic: revenueClinic(r).isEmpty ? 'المركز' : revenueClinic(r),
+        payment: isCashPayment(r['payment']) ? 'كاش' : 'تحويل',
+        by: '${r['createdBy'] ?? ''}',
+        timeMs: timeOf(r),
+        value: amount,
+        paid: amount,
+        remaining: 0,
+      ));
+      continue;
+    }
     if (effDay(r) != today || jsTruthy(r['isDebtPayment'])) continue;
     final amt = jsNumOr0(r['amount']);
     final isDebtCase = r['payment'] == 'دين' || jsTruthy(r['isDebt']);
@@ -1498,7 +1536,7 @@ Map<String, List<AnalysisLink>> analysisRowMarks(
   // (byRecord/byPatDay) في الفهرس، فالمجموعة تميّز المرتبطَ عن اليتيم.
   final covered = <AnalysisLink>{};
   for (final r in rows) {
-    if (r.isExpense) continue;
+    if (r.isExpense || r.isExtraRevenue) continue;
     final links = index.byRecord[r.id];
     if (links != null && links.isNotEmpty) {
       marks[r.id] = List<AnalysisLink>.from(links);
@@ -1508,7 +1546,7 @@ Map<String, List<AnalysisLink>> analysisRowMarks(
   // القديم بلا ربطٍ مطابق: أول صف (الأقدم زمناً) لكل مريض.
   final firstRow = <String, LedgerRow>{};
   for (final r in rows) {
-    if (r.isExpense) continue;
+    if (r.isExpense || r.isExtraRevenue) continue;
     final cur = firstRow[r.name];
     if (cur == null || r.timeMs < cur.timeMs) firstRow[r.name] = r;
   }
@@ -1554,7 +1592,7 @@ Map<String, List<AnalysisLink>> analysisRowMarks(
     if (effDay != today) continue;
     // البحث بالاسم — نفس اصطلاح filterLedgerRows (احتواء خام).
     if (q.isNotEmpty &&
-        !'${r['name'] ?? r['patient_name'] ?? ''}'.contains(q)) {
+        !revenuePatient(r).contains(q) && !revenueLabel(r).contains(q)) {
       continue;
     }
     if (clinics.isNotEmpty && !clinics.contains('${r['clinic'] ?? ''}')) {
@@ -1579,10 +1617,8 @@ Map<String, List<AnalysisLink>> analysisRowMarks(
   return (cash: fromCents(cashC), transfer: fromCents(transferC));
 }
 
-/// وضع «الكل»: يضيف قيم التحاليل **مرةً واحدة** فوق إجماليات اليوم —
-/// كاش التحاليل على الكاش وتحويلها على التحويل، فيرتفع المدفوع والصافي
-/// بمقدارها. [ledgerTotals] النقية لا تُمسّ — هذه طبقة تركيبٍ فوقها
-/// تُستعمل في ملخص الشاشة وتقرير الوردية وتقفيل اليوم (قرار المالك).
+/// Legacy helper for totals that exclude receipts. [todayLedgerRows] already
+/// includes each receipt and must not be passed through this addition.
 LedgerTotals totalsWithAnalyses(
   LedgerTotals t,
   ({num cash, num transfer}) a,
@@ -1706,7 +1742,7 @@ List<LedgerRow> filterLedgerRows(
 
   return [
     for (final r in rows)
-      if ((q.isEmpty || r.name.contains(q)) &&
+      if ((q.isEmpty || r.name.contains(q) || (r.isExtraRevenue && r.service.contains(q))) &&
           (clinics.isEmpty || clinics.contains(r.clinic)) &&
           payMatch(r) &&
           (!onlyRemaining || r.remaining > 0) &&

@@ -32,7 +32,7 @@
 ///  ديون» كلتيهما. «دين» القديمة مرادفٌ لـ«دفعات ديون».
 library;
 
-import 'extra_revenue.dart' show revenueDay;
+import 'extra_revenue.dart' show revenueDay, revenuePatient, pharmacyReceipt, receiptDescription;
 
 import '../../core/finance/cash_payment.dart' show isCashPayment;
 import '../../core/locked_services.dart' show isDocumentationOnly;
@@ -193,10 +193,10 @@ List<StatementGroup> financialStatement(
           ? (an.isEmpty ? kStatementKindAnalysis : an)
           : (an.isEmpty || service.contains(an) ? service : '$service · $an');
       add(
-        {...r,'date':day},
+        {...r,'date':day,'name':revenuePatient(r)},
         kind: kStatementKindAnalysis,
         amount: jsNumOr0(r['amount']),
-        service: label,
+        service: pharmacyReceipt(r) ? receiptDescription(r) : label,
       );
       continue;
     }

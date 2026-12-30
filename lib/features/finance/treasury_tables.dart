@@ -286,7 +286,8 @@ class _TreasuryMovesTableState extends ConsumerState<TreasuryMovesTable> {
   String _moveName(_JMap r) {
     final name='${r['name'] ?? r['patient_name'] ?? r['title'] ?? ''}'.trim();
     if(!jsTruthy(r['isAnalysis']))return name;
-    return [revenueLabel(r),if(name.isNotEmpty)name].join(' · ');
+    final patient = revenuePatient(r);
+    return [receiptDescription(r),if(patient.isNotEmpty)patient].join(' · ');
   }
 
   String _payOf(_JMap r) =>
@@ -2043,7 +2044,7 @@ class TreasuryTotalsTable extends ConsumerWidget {
       r('إيراد العيادات', clinicsCash, clinicsXfer, _both(clinicsCash, clinicsXfer)),
       r('التركيبات (المدفوع)', prosCash, prosXfer, _both(prosCash, prosXfer)),
       if (showAnal)
-        r('الإيرادات الإضافية للعيادة', analCash, analXfer, _both(analCash, analXfer)),
+        r('الإيرادات الإضافية للمركز', analCash, analXfer, _both(analCash, analXfer)),
       r('المصروفات', expCash, expXfer, expTotal),
     ];
     final net = _movement;
@@ -2234,7 +2235,7 @@ class TreasuryTotalsTable extends ConsumerWidget {
             if (showAnal) ...[
               Divider(height: 1, color: BrandColors.tableLineBlue),
               row(
-                'الإيرادات الإضافية للعيادة',
+                'الإيرادات الإضافية للمركز',
                 analCash,
                 analXfer,
                 _both(analCash, analXfer),

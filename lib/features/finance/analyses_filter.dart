@@ -51,7 +51,8 @@ List<Map<String, Object?>> filterAnalysesRows(
       // ── فلتر العيادة (م149) ──────────────────────────────────────────────
       if (wantClinic.isEmpty || _clinicMatch(r, wantClinic))
         // ── فلتر طريقة الدفع ───────────────────────────────────────────────
-        if ((typeId.isEmpty || revenueId(r) == typeId) && _modeMatch(r, mode))
+        if ((typeId.isEmpty || revenueId(r) == typeId ||
+             (typeId == pharmacyGroup && pharmacyReceipt(r))) && _modeMatch(r, mode))
           // ── فلتر النص ────────────────────────────────────────────────────
           if (normQ.isEmpty || _textMatch(r, normQ)) r,
   ];
@@ -146,7 +147,10 @@ bool _modeMatch(Map<String, Object?> r, String mode) {
 /// يتحقق من تطابق الصف مع نص البحث المُطبَّع [normQ] على حقلَي الاسم والتحليل.
 bool _textMatch(Map<String, Object?> r, String normQ) {
   // اسم المريض — نفس الاصطلاحين المستعمَلين في filteredDetailItems
-  for (final value in [r['name'],r['patient_name'],revenueLabel(r),r['phone'],r['extraRevenueNote'],revenueClinic(r)]) {
+  for (final value in [
+    r['extraRevenuePatientName'], r['name'], r['patient_name'],
+    receiptDescription(r), r['phone'], r['extraRevenueNote'], revenueClinic(r),
+  ]) {
     if (value != null && typeNameKey('$value').contains(normQ)) return true;
   }
   return false;

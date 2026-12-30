@@ -25,6 +25,7 @@ import '../staff/staff_session.dart' show staffCreatedBy;
 import '../expenses/expenses_report.dart'
     show expenseCategoryLabel, expenseIsCash;
 import '../expenses/expenses_screen.dart' show expensesRefreshProvider;
+import '../finance/daily_receipt.dart';
 import '../finance/finance_screen.dart' show financeRevProvider;
 import '../patients/patient_profile_target.dart'
     show resolvePatientProfileTarget, patientProfileForTarget, PatientProfileRoute;
@@ -162,19 +163,7 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
     // م151 — قيم التحاليل تدخل ملخص اليوم مرةً واحدة (من صفوفها المالية
     // المستقلة حصراً بمنع تكرارٍ بالمعرّف)، بنفس فلاتر الشاشة — فيتطابق
     // الإجمالي مع الكمبيوتر (قرار المالك: الجهازان معاً).
-    final tot = totalsWithAnalyses(
-      ledgerTotals(rows),
-      dayAnalysesTotals(
-        // م230 — نفسُ القائمةِ المذكّرةِ أعلاه (كانت مسحاً رابعاً كاملاً).
-        src.records,
-        day: day,
-        nameQuery: _query,
-        clinics: _clinics,
-        payments: _payments,
-        period: _period,
-        cutoffHour: kPeriodCutoffHour,
-      ),
-    );
+    final tot = ledgerTotals(rows);
 
     // م433 — 🔴 السحب من أي مكانٍ في المحتوى (قرار المالك: «لا Slider في
     // المنتصف»): منطقةُ السحب تغلّف **البطاقةَ والجدولَ معاً** — منطقةَ
@@ -347,6 +336,7 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
   }
 
   Future<void> _openRowMenu(LedgerRow row) async {
+    if (row.isExtraRevenue) return showDailyReceipt(context, ref, row.id);
     final n = formatNumber;
     // نظام «التحاليل» — تحاليل هذا الصف (إن وُجدت). م151: بالتعليم الموحد
     // (كل تحليلٍ على صفٍّ واحد بالضبط) — فخيار الحذف يظهر على الصف الحامل
@@ -1255,19 +1245,7 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
         : rowsAll.where((r) => r.by.isEmpty).length;
     // م151 — قيم التحاليل تدخل إجماليات التقرير مرةً واحدة (من صفوفها
     // المستقلة، منسوبةً للموظف عند تقرير موظفٍ بعينه — قرار المالك).
-    final tot = totalsWithAnalyses(
-      ledgerTotals(rows),
-      dayAnalysesTotals(
-        // م230 — نفسُ القائمةِ المذكّرةِ أعلاه (كانت مسحاً رابعاً كاملاً).
-        // م470 — وسجلاتُ اليوم تكفيها: شرطُها `effDay == اليوم` (incomeDate
-        // وإلا date)، و`getForIncomeDay` يجلب `date = اليوم أو incomeDate =
-        // اليوم` — مجموعةٌ أعمّ، وبترتيب الجدول فمنعُ التكرار بالمعرّف هو هو.
-        // ولا تصلح `analysisRows`: تحليلٌ تاريخُه أمسِ وقبضُه اليومَ ليس منها.
-        tbRep.records,
-        day: _day, // م356
-        by: username,
-      ),
-    );
+    final tot = ledgerTotals(rows);
     final n = formatNumber;
     final cfg = ref.read(appConfigProvider);
     final now = DateTime.now();
@@ -1288,7 +1266,7 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
               [
                 '${++i}',
                 formatClock(r.timeMs),
-                r.name,
+                r.isExtraRevenue ? '${r.name} · ${r.service}' : r.name,
                 r.clinic,
                 r.kind == 'dp'
                     ? '${r.effectiveMethod.isEmpty ? r.payment : r.effectiveMethod} (${r.remaining <= 0 ? 'نهائية' : 'دفعة دين'})'
@@ -1462,18 +1440,7 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
     final rows = [...all, ..._todayExpenseRows(null, '').reversed];
     // م151 — قيم التحاليل تدخل إجماليات التقفيل ولقطته مرةً واحدة
     // (من صفوفها المستقلة حصراً — قرار المالك).
-    final tot = totalsWithAnalyses(
-      ledgerTotals(rows),
-      dayAnalysesTotals(
-        // م230 — نفسُ القائمةِ المذكّرةِ أعلاه (كانت مسحاً رابعاً كاملاً).
-        // م470 — وسجلاتُ اليوم تكفيها: شرطُها `effDay == اليوم` (incomeDate
-        // وإلا date)، و`getForIncomeDay` يجلب `date = اليوم أو incomeDate =
-        // اليوم` — مجموعةٌ أعمّ، وبترتيب الجدول فمنعُ التكرار بالمعرّف هو هو.
-        // ولا تصلح `analysisRows`: تحليلٌ تاريخُه أمسِ وقبضُه اليومَ ليس منها.
-        tbRep.records,
-        day: _day, // م356
-      ),
-    );
+    final tot = ledgerTotals(rows);
     final n = formatNumber;
     final cfg = ref.read(appConfigProvider);
     final cur = '${cfg['currency'] ?? 'د.ل'}';
@@ -2357,6 +2324,24 @@ class _LedgerRowTile extends StatelessWidget {
         return txt(formatClock(row.timeMs), column, tnum: true);
       }
       if (column == _LedgerColumn.name) {
+        if (row.isExtraRevenue) {
+          return Expanded(
+            flex: _ledgerFlex(column),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(row.name, maxLines: 1, overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800,
+                        color: GlassColors.of(context).brandText)),
+                Text(row.service, key: Key('daily-revenue-${row.id}'),
+                    textAlign: TextAlign.center, maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 10, height: 1.2,
+                        color: GlassColors.of(context).mut)),
+              ],
+            ),
+          );
+        }
         final shownName = compact ? _compactNamePreview(row.name) : row.name;
         return Expanded(
           flex: _ledgerFlex(column),
@@ -2451,6 +2436,7 @@ class _LedgerRowTile extends StatelessWidget {
     }
 
     return GestureDetector(
+      onTap: row.isExtraRevenue && onMenu != null ? () => onMenu!(row) : null,
       onLongPress: onMenu == null ? null : () => onMenu!(row),
       onSecondaryTapUp: onMenu == null ? null : (_) => onMenu!(row),
       behavior: HitTestBehavior.opaque,

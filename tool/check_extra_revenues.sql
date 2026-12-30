@@ -17,10 +17,11 @@ end $$;
 alter function public.treasury_detail_page(text,text,text,text,integer) set schema clinic_rpc_v5;
 alter function clinic_rpc_v5.treasury_detail_page(text,text,text,text,integer) rename to f5_treasury_detail_page;
 \ir ../supabase/migrations/20261229214256_clinic_extra_revenues.sql
+\ir ../supabase/migrations/20261230090743_center_receipt_details.sql
 
 insert into public.sync_rows(entity,id,payload) values
 ('records','tri','{"isAnalysis":1,"clinic":"A","date":"2023-04-01","amount":50.1,"payment":"كاش"}'),
-('records','opg','{"isAnalysis":1,"clinic":"A","date":"2023-03-31","incomeDate":"2023-04-01","amount":120.35,"payment":"تحويل","extraRevenueTypeId":"opg","analysisName":"OPG","extraRevenueNote":"private"}');
+('records','opg','{"isAnalysis":1,"clinic":"","clinic_id":"","extraRevenueScope":"center","extraRevenuePatientName":"Example","date":"2023-03-31","incomeDate":"2023-04-01","amount":120.35,"payment":"تحويل","extraRevenueTypeId":"opg","analysisName":"OPG","extraRevenueNote":"private"}');
 do $$
 declare a jsonb; f jsonb;
 begin
@@ -34,9 +35,27 @@ begin
   a:=clinic_rpc_v5.f5_treasury_detail_page('2023-04','anal');
   if (a#>>'{rows,0,data,extraRevenueTypeId}') is distinct from 'opg' or
       a#>'{rows,0,data}' ? 'extraRevenueNote' then raise exception 'incorrect projection %',a; end if;
+  if (a#>>'{rows,0,data,extraRevenuePatientName}') is distinct from 'Example' then
+    raise exception 'missing centre receipt'; end if;
   if has_function_privilege('anon','public.clinic_extra_revenues_v1(jsonb)','execute')
      then raise exception 'anonymous grant'; end if;
 end $$;
+
+savepoint pharmacy;
+insert into public.sync_rows(entity,id,payload) values
+('records','pharmacy','{"isAnalysis":1,"clinic":"","clinic_id":"","date":"2023-05-11","amount":37.05,"payment":"كاش","extraRevenueTypeId":"item","extraRevenueKind":"pharmacy","extraRevenueQuantity":3,"extraRevenueUnitPrice":12.35,"extraRevenueScope":"center","analysisName":"item"}');
+do $$
+declare a jsonb; f jsonb;
+begin
+  a:=public.treasury_month_summary('2023-05');
+  if (a->>'analCash')::bigint is distinct from 3705 then raise exception 'invalid pharmacy treasury %',a; end if;
+  select fields into strict f from public.read_profit_month('2023-05') where clinic_key='*';
+  if (f->>'yr/analyses')::bigint is distinct from 3705 or (f->>'report/doctorTotal')::bigint is distinct from 0
+    then raise exception 'invalid pharmacy profit %',f; end if;
+  a:=clinic_rpc_v5.f5_treasury_detail_page('2023-05','anal');
+  if (a#>>'{rows,0,data,extraRevenueQuantity}') is distinct from '3' then raise exception 'missing quantity'; end if;
+end $$;
+rollback to pharmacy;
 
 insert into public.sync_rows(user_id,entity,id,payload,_deleted,server_seq)
 select case when i=402 then gen_random_uuid() else auth.uid() end,

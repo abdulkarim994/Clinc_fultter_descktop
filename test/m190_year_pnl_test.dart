@@ -158,6 +158,18 @@ void main() {
   });
 
   group('م190 — الجدول المختصر (الهاتف)', () {
+    testWidgets('توسيع الجدول من أيقونة على يمين عنوانه', (t) async {
+      await pumpTable(t, rep: buildReport(), full: false, width: 360);
+      final button = find.byKey(const Key('prof-pnl-expand'));
+      final title = find.textContaining('الأرباح والخسائر');
+      expect(find.text('عرض كل أعمدة الجدول'), findsNothing);
+      expect(t.getCenter(button).dx, greaterThan(t.getCenter(title).dx));
+      expect(t.getCenter(button).dy, closeTo(t.getCenter(title).dy, 1));
+      await t.tap(button);
+      await t.pumpAndSettle();
+      expect(find.byKey(const Key('prof-pnl-full-sheet')), findsOneWidget);
+      expect(t.takeException(), isNull);
+    });
     testWidgets('الإيراد بعد المختبرات، ولا عمود مصروفات', (t) async {
       await pumpTable(t, rep: buildReport(), full: false, width: 400);
       expect(find.text('المصروفات'), findsNothing,
