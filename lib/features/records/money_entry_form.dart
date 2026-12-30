@@ -169,6 +169,7 @@ class EntryFields extends StatelessWidget {
       borderRadius: BorderRadius.circular(12),
       borderSide: BorderSide(color: colors.outlineVariant),
     );
+    final items = [...fields, ?bottom, note];
     bool joined(int i) => pair || (smallPair && compactPair && i == 2);
     return Theme(
       data: Theme.of(context).copyWith(
@@ -189,12 +190,12 @@ class EntryFields extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (top != null) ...[top!, const SizedBox(height: 16)],
+          if (!pair && top != null) ...[top!, const SizedBox(height: 16)],
           Row(
             children: [
               Icon(icon, size: 20, color: primary),
               const SizedBox(width: 8),
-              Flexible(
+              Expanded(
                 child: Text(
                   title,
                   style: TextStyle(
@@ -204,25 +205,34 @@ class EntryFields extends StatelessWidget {
                   ),
                 ),
               ),
+              if (pair && top != null) ...[
+                const SizedBox(width: 16),
+                Expanded(
+                  child: Align(
+                    alignment: AlignmentDirectional.centerEnd,
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 360),
+                      child: top!,
+                    ),
+                  ),
+                ),
+              ],
             ],
           ),
-          for (int i = 0; i < fields.length; i += joined(i) ? 2 : 1) ...[
+          for (int i = 0; i < items.length; i += joined(i) ? 2 : 1) ...[
             const SizedBox(height: 18),
-            if (joined(i) && i + 1 < fields.length)
+            if (joined(i) && i + 1 < items.length)
               Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Expanded(child: fields[i]),
+                  Expanded(child: items[i]),
                   const SizedBox(width: 16),
-                  Expanded(child: fields[i + 1]),
+                  Expanded(child: items[i + 1]),
                 ],
               )
             else
-              fields[i],
+              items[i],
           ],
-          const SizedBox(height: 18),
-          if (bottom != null) ...[bottom!, const SizedBox(height: 16)],
-          note,
         ],
       ),
     );

@@ -41,6 +41,10 @@ void main() {
     await auth.login('doc@clinic.ly', 'secret12', remember: true);
     c.read(reposProvider).settings.set('app.config', {
       'centerName': 'مركز الاختبار',
+      'extraRevenueTypes': {
+        'opg': {'name': 'صور OPG', 'price': 20, 'enabled': true},
+        'brush': {'name': 'فرشاة', 'price': 12.35, 'enabled': true, 'kind': 'pharmacy'},
+      },
       'clinics': ['ع1'],
       'services': ['حشو', 'قلع', 'تركيبات'],
       'payments': ['كاش', 'تحويل'],
@@ -94,6 +98,11 @@ void main() {
     await t.enterText(find.byKey(const Key('entry-expense-title')), 'كهرباء');
     await switchTo(LogicalKeyboardKey.digit3);
     expect(find.byKey(const Key('revenue-patient-name')), findsOneWidget);
+    await t.tap(find.text('الصيدلية'));
+    await t.pumpAndSettle();
+    final note = find.byKey(const Key('revenue-note'));
+    expect(t.getBottomRight(note).dy,
+        lessThan(t.getTopLeft(find.byKey(const Key('anal-reg-edit-save'))).dy));
     await switchTo(LogicalKeyboardKey.digit1);
     expect(t.widget<TextField>(find.byKey(const Key('rec-name'))).controller!.text, 'هند');
     expect(t.takeException(), isNull);

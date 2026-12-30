@@ -6,6 +6,16 @@
 
 لقطات من اختبار واجهة الهاتف ببيانات تجريبية وعرض ٣٦٠ نقطة.
 
+[الجدول السنوي على الهاتف](screenshots/extra-revenues/yearly.png) · [الجدول بعد التوسيع](screenshots/extra-revenues/yearly-full.png)
+
+### شاشة الكمبيوتر
+
+![البيع من الصيدلية على الكمبيوتر](screenshots/extra-revenues/desktop-sale.png)
+
+[تسجيل صورة OPG](screenshots/extra-revenues/desktop-opg.png) · [تسجيل مصروف](screenshots/extra-revenues/desktop-expense.png) · [ظهور الإيصال في دخل اليوم](screenshots/extra-revenues/desktop-ledger.png)
+
+بيانات الاختبار محلية على جهاز تجريبي، لذلك يظهر تنبيه الوضع المحلي في اللقطات.
+
 ## إعداد الأصناف
 
 من **الإعدادات ← الإيرادات الإضافية للمركز** اختر «صور OPG» أو «صور CBCT» أو أدخل اسم نوع آخر وسعره الافتراضي. في قسم «الصيدلية» أضف اسم كل صنف وسعر بيع الوحدة. إيقاف نوع يمنع استعماله في إيصال جديد ويحفظ اسم الصنف وسعره على الإيصالات القديمة.
