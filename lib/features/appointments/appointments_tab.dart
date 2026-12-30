@@ -30,6 +30,7 @@ import 'package:flutter_riverpod/legacy.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../app/providers.dart';
+import '../../core/utils/exclusive_action.dart';
 import '../notifications/owner_booking_alerts.dart';
 import '../../data/db/local_db.dart' show parseRowDataInPlace;
 import '../../data/repositories/base_repository.dart' show BaseRepository;
@@ -678,7 +679,10 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
     _snack('تم إنهاء الزيارة — انتقل الموعد لأرشيف اليوم');
   }
 
-  Future<void> _deleteAppt(JMap a) async {
+  Future<void> _deleteAppt(JMap a) =>
+      runExclusive(this,'_deleteAppt',()=>_deleteApptImpl(a));
+
+  Future<void> _deleteApptImpl(JMap a) async {
     // م191/ب-٢ — الحذف مفتاحٌ مستقل عن الإدارة (أشدّ من تغيير الحالة).
     if (!gateStaff(context, 'appointments.delete')) return;
     final ok = await confirmDelete(

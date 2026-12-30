@@ -19,6 +19,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../app/data_revision.dart' show bumpDataRevision;
 import '../../app/providers.dart';
+import '../../core/utils/exclusive_action.dart';
 import '../xrays/prepare_recycle.dart';
 import '../../data/cloud/supabase_transport.dart' show SupabaseTransport;
 import 'profile_pages.dart';
@@ -5097,7 +5098,10 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
   }
 
   /// تعديل بيانات المريض — نفس نافذة قائمة العيادة (اكتساح 4 جداول).
-  Future<void> _editPatientData({bool focusPhone = false}) async {
+  Future<void> _editPatientData({bool focusPhone = false}) =>
+      runExclusive(this,'_editPatientData',()=>_editPatientDataImpl(focusPhone: focusPhone));
+
+  Future<void> _editPatientDataImpl({bool focusPhone = false}) async {
     if (_blockSharedWrite()) return; // م-عزل: مريضُ عيادةٍ أخرى للعرض فقط
     // م127 — إعادة كتابة اسم/هاتف المريض عبر الجداول صلاحية تعديل.
     if (!gateStaff(context, 'records.edit')) return;
@@ -5286,7 +5290,10 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
   }
 
   /// حذف المريض — deletePatientData حرفياً بعدّاد حماية المرضى.
-  Future<void> _deletePatient() async {
+  Future<void> _deletePatient() =>
+      runExclusive(this,'_deletePatient',()=>_deletePatientImpl());
+
+  Future<void> _deletePatientImpl() async {
     if (_blockSharedWrite()) return; // م-عزل: مريضُ عيادةٍ أخرى للعرض فقط
     // م142 — البوابة كانت غائبة عن حذف المريض: نضيف صلاحية حذف السجلات.
     if (!gateStaff(context, 'records.delete')) return;
@@ -5962,7 +5969,10 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
   /// تعديل قيد — نافذة الأصل: تاريخ/نوع المعالجة (محروس عند وجود
   /// دفعات أو دين)/طريقة الدفع/القيمة/قيمة المعمل بمعاينة الحصص الحية
   /// من اللقطة المجمدة.
-  Future<void> _editEntryAmount(JMap e) async {
+  Future<void> _editEntryAmount(JMap e) =>
+      runExclusive(this,'_editEntryAmount',()=>_editEntryAmountImpl(e));
+
+  Future<void> _editEntryAmountImpl(JMap e) async {
     // م119 — تعديل السجلات صلاحية مستقلة.
     if (!gateStaff(context, 'records.edit')) return;
     final isP = e['_kind'] == 'p';
@@ -6237,7 +6247,10 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
   );
 
   /// حذف قيد — delRec بعدّاد dcConfirm نوع السجلات.
-  Future<void> _deleteEntry(JMap e) async {
+  Future<void> _deleteEntry(JMap e) =>
+      runExclusive(this,'_deleteEntry',()=>_deleteEntryImpl(e));
+
+  Future<void> _deleteEntryImpl(JMap e) async {
     // م119 — حذف السجلات صلاحية مستقلة.
     if (!gateStaff(context, 'records.delete')) return;
     final ok = await confirmDelete(

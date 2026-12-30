@@ -86,8 +86,40 @@ String currentAuditStaff = '';
 /// كي لا تستورد الطباعة طبقة الودجات.
 String currentAuditStaffDisplay = '';
 
-/// يكتب قيداً. **لا يرمي أبداً**: سجلُّ تدقيق يُسقط شاشة المريض أسوأ من
-/// سجلٍّ ناقص — والفشل هنا لا يمنع العمل السريري.
+// Retry only outside transactions. Within a transaction a missing audit
+// must roll back the change, never create an event for an aborted action.
+final _deferred = Expando<List<List<Object?>>>();
+const _insertEvent =
+    'INSERT INTO audit_events '
+    '(id, at, actor_uid, device_id, action, entity, entity_id, detail, pushed) '
+    'VALUES (?,?,?,?,?,?,?,?,0) ON CONFLICT(id) DO NOTHING';
+
+void _insert(LocalDb db, List<Object?> values) {
+  db.execute(_insertEvent, values);
+  if (db.db.updatedRows != 1 &&
+      db.queryFirst('select id from audit_events where id=?', [values.first]) ==
+          null) {
+    throw StateError('audit write rejected');
+  }
+}
+
+int retryAudit(LocalDb db) {
+  final queue = _deferred[db];
+  if (queue == null || queue.isEmpty) return 0;
+  final owner = db.getOwnerUid();
+  if (!db.isInTransaction) {
+    for (final event in queue.where((e) => e[2] == owner).toList()) {
+      try {
+        _insert(db, event);
+        queue.remove(event);
+      } catch (_) {
+        break;
+      }
+    }
+  }
+  return queue.where((e) => e[2] == owner).length;
+}
+
 void recordAudit(
   LocalDb db, {
   required String action,
@@ -96,45 +128,41 @@ void recordAudit(
   Map<String, Object?>? detail,
   int? at,
 }) {
+  final d = <String, Object?>{
+    ...?detail,
+    if (currentAuditStaff.isNotEmpty) 'by': currentAuditStaff,
+  };
+  final event = <Object?>[
+    genId(),
+    at ?? DateTime.now().millisecondsSinceEpoch,
+    db.getOwnerUid(),
+    db.deviceId,
+    action,
+    entity,
+    entityId,
+    d.isEmpty ? null : jsonEncode(_sanitize(d)),
+  ];
   try {
-    // م120 — ختم هوية الموظف (يتغلب على أي by ممرَّر يدوياً — الجلسة أصدق).
-    final d = <String, Object?>{
-      ...?detail,
-      if (currentAuditStaff.isNotEmpty) 'by': currentAuditStaff,
-    };
-    final actor = db.getOwnerUid();
-    db.execute(
-      'INSERT OR IGNORE INTO audit_events '
-      '(id, at, actor_uid, device_id, action, entity, entity_id, detail, pushed) '
-      'VALUES (?,?,?,?,?,?,?,?,0)',
-      [
-        genId(),
-        at ?? DateTime.now().millisecondsSinceEpoch,
-        actor,
-        db.deviceId,
-        action,
-        entity,
-        entityId,
-        d.isEmpty ? null : jsonEncode(_sanitize(d)),
-      ],
-    );
+    retryAudit(db);
+    _insert(db, event);
   } catch (_) {
-    // أفضل جهد — القرص ممتلئ أو الجدول غير موجود بعد على قاعدة قديمة.
+    if (db.isInTransaction) rethrow;
+    final queue = _deferred[db] ??= <List<Object?>>[];
+    if (queue.length >= 1024) queue.removeAt(0);
+    queue.add(event);
   }
 }
 
-/// يحجب أي قيمة قد تحمل بيانات مريض. المفاتيح تبقى (أسماء حقول تقنية)،
-/// والقيم النصّية تمرّ عبر الحاجب، والأعداد والمنطقيات تمرّ كما هي.
 Map<String, Object?> _sanitize(Map<String, Object?> d) => {
-      for (final e in d.entries)
-        e.key: switch (e.value) {
-          String s => redactPhi(s),
-          num n => n,
-          bool b => b,
-          null => null,
-          _ => redactPhi('${e.value}'),
-        },
-    };
+  for (final e in d.entries)
+    e.key: switch (e.value) {
+      String s => redactPhi(s),
+      num n => n,
+      bool b => b,
+      null => null,
+      _ => redactPhi('${e.value}'),
+    },
+};
 
 /// قراءة القيود لعرضها أو تصديرها — الأحدث أولاً.
 List<Row> readAudit(
@@ -163,7 +191,8 @@ List<Row> readAudit(
 }
 
 /// Filter before limiting, so an older payment cannot be hidden by a busy day.
-List<Row> auditPage(LocalDb db, {
+List<Row> auditPage(
+  LocalDb db, {
   required int since,
   required List<String> prefixes,
   required String staff,
@@ -173,22 +202,30 @@ List<Row> auditPage(LocalDb db, {
   final filters = [
     'actor_uid IS ?',
     'at >= ?',
-    if (prefixes.isNotEmpty) '(${prefixes.map((_) => 'instr(action, ?) = 1').join(' OR ')})',
+    if (prefixes.isNotEmpty)
+      '(${prefixes.map((_) => 'instr(action, ?) = 1').join(' OR ')})',
     if (staff.isNotEmpty)
       "CASE WHEN json_valid(detail) THEN json_extract(detail, '\$.by') END = ?",
   ];
   return db.query(
     "SELECT at, action, detail FROM audit_events WHERE ${filters.join(' AND ')} "
     "ORDER BY at DESC, rowid DESC LIMIT ? OFFSET ?",
-    [db.getOwnerUid(), since, ...prefixes, if (staff.isNotEmpty) staff, limit, offset],
+    [
+      db.getOwnerUid(),
+      since,
+      ...prefixes,
+      if (staff.isNotEmpty) staff,
+      limit,
+      offset,
+    ],
   );
 }
 
 /// القيود التي لم تُدفع بعد — يقرأها دافع السجلّ.
 List<Row> unpushedAudit(LocalDb db, {int limit = 500}) => db.query(
-      'SELECT * FROM audit_events WHERE pushed = 0 AND actor_uid IS ? ORDER BY at ASC LIMIT ?',
-      [db.getOwnerUid(), limit],
-    );
+  'SELECT * FROM audit_events WHERE pushed = 0 AND actor_uid IS ? ORDER BY at ASC LIMIT ?',
+  [db.getOwnerUid(), limit],
+);
 
 /// يعلّم القيود مدفوعةً بعد تأكيد الخادم.
 ///
@@ -201,6 +238,9 @@ void markAuditPushed(LocalDb db, List<String> ids) {
 }
 
 int unpushedAuditCount(LocalDb db) {
-  final r = db.queryFirst('SELECT COUNT(*) AS n FROM audit_events WHERE pushed = 0 AND actor_uid IS ?', [db.getOwnerUid()]);
+  final r = db.queryFirst(
+    'SELECT COUNT(*) AS n FROM audit_events WHERE pushed = 0 AND actor_uid IS ?',
+    [db.getOwnerUid()],
+  );
   return (r?['n'] as num? ?? 0).toInt();
 }

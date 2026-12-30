@@ -1,3 +1,4 @@
+import '../records/form_draft.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/providers.dart';
@@ -31,9 +32,11 @@ class RevenueSettings extends ConsumerWidget {
       bool pharmacy = false,
       String? suggestion,
     ]) async {
+      FormDraft? draft;
       final result = await showDialog<RevenueType>(
         context: context,
         builder: (_) => _RevenueTypeForm(
+          bind: (d) => draft = d,
           type: type,
           pharmacy: type?.pharmacy ?? pharmacy,
           suggestion: suggestion,
@@ -54,7 +57,10 @@ class RevenueSettings extends ConsumerWidget {
         );
         return;
       }
-      onSave(result);
+      ref.read(reposProvider).db.transaction(() {
+        draft?.consume();
+        onSave(result);
+      });
     }
 
     return Column(
@@ -143,7 +149,13 @@ class _RevenueTypeForm extends ConsumerStatefulWidget {
   final RevenueType? type;
   final bool pharmacy;
   final String? suggestion;
-  const _RevenueTypeForm({this.type, required this.pharmacy, this.suggestion});
+  final ValueChanged<FormDraft> bind;
+  const _RevenueTypeForm({
+    required this.bind,
+    this.type,
+    required this.pharmacy,
+    this.suggestion,
+  });
   @override
   ConsumerState<_RevenueTypeForm> createState() => _TypeFormState();
 }
@@ -158,8 +170,22 @@ class _TypeFormState extends ConsumerState<_RevenueTypeForm> {
   late final id = widget.type?.id ?? genId();
   String? error;
   bool done = false;
+  late final FormDraft draft;
+  @override
+  void initState() {
+    super.initState();
+    draft = FormDraft(
+      ref,
+      'type/${widget.pharmacy}/${widget.type?.id ?? widget.suggestion ?? "new"}',
+      {'name': name, 'price': price},
+      onError: () => setState(() => error = 'تعذّر حفظ المسودة تلقائيًا'),
+    )..attach();
+    widget.bind(draft);
+  }
+
   @override
   void dispose() {
+    draft.dispose();
     name.dispose();
     price.dispose();
     super.dispose();

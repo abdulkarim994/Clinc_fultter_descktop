@@ -46,6 +46,7 @@ import 'package:path_provider/path_provider.dart' show getTemporaryDirectory;
 import 'package:share_plus/share_plus.dart' show Share, XFile;
 
 import '../../app/providers.dart';
+import '../../core/utils/exclusive_action.dart';
 import '../xrays/prepare_recycle.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/phone_glass_theme.dart';
@@ -253,7 +254,10 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
     return ok == true;
   }
 
-  Future<void> _deleteItems(XrayPatientNode f, List<String> keys) async {
+  Future<void> _deleteItems(XrayPatientNode f, List<String> keys) =>
+      runExclusive(this,'_deleteItems',()=>_deleteItemsImpl(f,keys));
+
+  Future<void> _deleteItemsImpl(XrayPatientNode f, List<String> keys) async {
     if (keys.isEmpty) return;
     if (!gateStaff(context, 'records.delete')) return;
     final n = keys.length;
@@ -275,7 +279,10 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
     _toast(n == 1 ? 'حُذفت الصورة' : 'حُذفت $n صور');
   }
 
-  Future<void> _deleteFolder(XrayPatientNode f) async {
+  Future<void> _deleteFolder(XrayPatientNode f) =>
+      runExclusive(this,'_deleteFolder',()=>_deleteFolderImpl(f));
+
+  Future<void> _deleteFolderImpl(XrayPatientNode f) async {
     if (!gateStaff(context, 'records.delete')) return;
     if (!await _confirm(
       'حذف مجلد «${f.title}» كاملاً؟',

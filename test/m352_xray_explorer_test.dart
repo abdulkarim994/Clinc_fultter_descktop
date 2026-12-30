@@ -388,7 +388,7 @@ void main() {
       final shared = _live('lib/features/xrays/xray_delete.dart');
       // م355/ج — لا كتابةَ إعداداتٍ في الحذف (المعرضُ في الجدول).
       expect(shared.contains('removeXrayKeyFromConfig('), isFalse);
-      for (final s in ['store.deleteXray(', 'meter.removeKey(', 'markXrayDeleted(', 'enqueuePendingDelete(', 'meter.reportUp()', 'drainNow()']) {
+      for (final s in ['batch.captureImage(', 'batch.afterCommit(', 'store.deleteFile(', 'store.deleteThumbFile(', 'meter.removeKey(', 'markXrayDeleted(', 'enqueuePendingDelete(', 'meter.reportUp()', 'drainNow()']) {
         expect(shared, contains(s), reason: 'خطوةُ الحذف «$s» غائبةٌ من الدالة المشتركة');
       }
     });

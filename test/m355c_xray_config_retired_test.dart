@@ -17,6 +17,7 @@
 ///    `remapXrayKeyInConfig` في مسارات الكتابة.
 library;
 
+import 'dart:typed_data';
 import 'dart:io';
 
 import 'package:dental_clinic_flutter/app/providers.dart';
@@ -98,6 +99,7 @@ void main() {
       applyXrayRename(repos.xrays, {}, 'k1', 'جديد');
       expect(repos.xrays.getById('k1')!['name'], 'جديد');
       expect(settingsRows(c), before, reason: 'التسميةُ في الصف وحدَه');
+      c.read(xrayStoreProvider).writeFileBytes('k1', Uint8List.fromList([1,2,3]));
       applyXrayDeletes(
         repos: repos,
         store: c.read(xrayStoreProvider),

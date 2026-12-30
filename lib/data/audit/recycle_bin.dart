@@ -76,8 +76,9 @@ class DeletionBatch {
     Uint8List? thumb,
   ) {
     if (repo.getById(id) == null) return;
+    if (bytes == null || bytes.isEmpty)
+      throw StateError('original unavailable');
     capture(repo, id, () => repo.delete(id));
-    if (bytes == null || bytes.isEmpty) return;
     // Separate payload keeps the list/preview independent of image size.
     final key = 'local.trash.image.${genId()}';
     writeMetaValue(

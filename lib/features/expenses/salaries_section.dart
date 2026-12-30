@@ -19,6 +19,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/legacy.dart';
 
 import '../../app/providers.dart';
+import '../../core/utils/exclusive_action.dart';
 import '../../core/utils/js_compat.dart' show getCurrentDate, jsNumOr0;
 import '../../core/utils/uid.dart' show genId;
 import '../desktop/desktop_gate.dart' show isDesktopUi;
@@ -417,6 +418,10 @@ class SalariesSection extends ConsumerWidget {
 
   // ── إضافة/تعديل موظف ───────────────────────────────────────────────────
   Future<void> _employeeDialog(BuildContext context, WidgetRef ref,
+      {Map<String, Object?>? existing})=>
+    runExclusive(context,'payroll',()=>_employeeDialogImpl(context,ref,existing:existing));
+
+  Future<void> _employeeDialogImpl(BuildContext context, WidgetRef ref,
       {Map<String, Object?>? existing}) async {
     // م373 — وضعُ القراءة (اشتراكٌ منتهٍ) ⇒ إشعارٌ يشرح ويدلّ على التجديد،
     // بدل زرٍّ يُضغط فلا يحدث شيء.
@@ -431,6 +436,7 @@ class SalariesSection extends ConsumerWidget {
         text: existing == null ? '' : _numOf(existing['base_salary']).toString());
     final editing = existing != null;
 
+    final epoch=ref.read(accountEpochProvider);
     final ok = await showDialog<bool>(
       context: context,
       builder: (dctx) => AlertDialog(
@@ -467,13 +473,14 @@ class SalariesSection extends ConsumerWidget {
               key: const Key('emp-save'),
               onPressed: () {
                 if (!checkMoneyInput(dctx, [salaryC.text])) return;
+                if(ModalRoute.of(dctx)?.isCurrent!=true) return;
                 Navigator.pop(dctx, true);
               },
               child: const Text('حفظ')),
         ],
       ),
     );
-    if (ok != true) return;
+    if (ok != true || !context.mounted || epoch!=ref.read(accountEpochProvider)) return;
     final name = nameC.text.trim();
     if (name.isEmpty) return;
     final salary = jsNumOr0(salaryC.text.trim());
@@ -563,6 +570,10 @@ class SalariesSection extends ConsumerWidget {
   ///  الاختيارُ صريحٌ من قائمة الحسابات غيرِ المحجوزة، ولا يُكتب إلا حقلُ
   ///  الربط: لا صلاحيةَ تتغير ولا كلمةَ مرورٍ تُمَس ولا حسابَ يُوقَف.
   Future<void> _linkLoginDialog(BuildContext context, WidgetRef ref,
+      Map<String, Object?> emp)=>
+    runExclusive(context,'payroll',()=>_linkLoginDialogImpl(context,ref,emp));
+
+  Future<void> _linkLoginDialogImpl(BuildContext context, WidgetRef ref,
       Map<String, Object?> emp) async {
     // م373 — وضعُ القراءة (اشتراكٌ منتهٍ) ⇒ إشعارٌ يشرح ويدلّ على التجديد،
     // بدل زرٍّ يُضغط فلا يحدث شيء.
@@ -576,6 +587,7 @@ class SalariesSection extends ConsumerWidget {
     final current = link.staffForEmployee(id);
     var chosen = current == null ? null : '${current['id']}';
 
+    final epoch=ref.read(accountEpochProvider);
     final ok = await showDialog<bool>(
       context: context,
       builder: (dctx) => StatefulBuilder(
@@ -666,7 +678,7 @@ class SalariesSection extends ConsumerWidget {
         ),
       ),
     );
-    if (ok != true) return;
+    if (ok != true || !context.mounted || epoch!=ref.read(accountEpochProvider)) return;
 
     final before = current == null ? null : '${current['id']}';
     if (chosen == before) return;
@@ -703,6 +715,10 @@ class SalariesSection extends ConsumerWidget {
   ///  فالمطابقةُ بالاسم (مُطبَّعةً عربياً) تُعرض **اقتراحاً غيرَ مُعلَّم**
   ///  يُصرَّح بأنه تخمين — لا رابطاً خفياً ولا فعلاً صامتاً.
   Future<void> _suspendEmployee(BuildContext context, WidgetRef ref,
+      Map<String, Object?> emp, BuildContext sheetCtx)=>
+    runExclusive(context,'payroll',()=>_suspendEmployeeImpl(context,ref,emp,sheetCtx));
+
+  Future<void> _suspendEmployeeImpl(BuildContext context, WidgetRef ref,
       Map<String, Object?> emp, BuildContext sheetCtx) async {
     // م373 — وضعُ القراءة (اشتراكٌ منتهٍ) ⇒ إشعارٌ يشرح ويدلّ على التجديد،
     // بدل زرٍّ يُضغط فلا يحدث شيء.
@@ -718,6 +734,7 @@ class SalariesSection extends ConsumerWidget {
     final loginAcc = follower.account;
     var alsoLogin = loginAcc != null && follower.explicit;
 
+    final epoch=ref.read(accountEpochProvider);
     final ok = await showDialog<bool>(
       context: context,
       builder: (dctx) => StatefulBuilder(
@@ -782,7 +799,7 @@ class SalariesSection extends ConsumerWidget {
         ),
       ),
     );
-    if (ok != true) return;
+    if (ok != true || !context.mounted || epoch!=ref.read(accountEpochProvider)) return;
     repos.employees.setActive(id, false);
     if (alsoLogin && loginAcc != null) {
       store.setActive('${loginAcc['id']}', false);
@@ -804,6 +821,10 @@ class SalariesSection extends ConsumerWidget {
   ///
   ///  م209 — والحسابُ يُعرف بالربط الصريح أولاً كما في الإيقاف تماماً.
   Future<void> _reactivateEmployee(BuildContext context, WidgetRef ref,
+      Map<String, Object?> emp, BuildContext sheetCtx)=>
+    runExclusive(context,'payroll',()=>_reactivateEmployeeImpl(context,ref,emp,sheetCtx));
+
+  Future<void> _reactivateEmployeeImpl(BuildContext context, WidgetRef ref,
       Map<String, Object?> emp, BuildContext sheetCtx) async {
     // م373 — وضعُ القراءة (اشتراكٌ منتهٍ) ⇒ إشعارٌ يشرح ويدلّ على التجديد،
     // بدل زرٍّ يُضغط فلا يحدث شيء.
@@ -818,6 +839,7 @@ class SalariesSection extends ConsumerWidget {
         : (account: null, explicit: false);
     final loginAcc = follower.account;
     var alsoLogin = loginAcc != null && follower.explicit;
+    final epoch=ref.read(accountEpochProvider);
     final ok = await showDialog<bool>(
       context: context,
       builder: (dctx) => StatefulBuilder(
@@ -862,7 +884,7 @@ class SalariesSection extends ConsumerWidget {
         ),
       ),
     );
-    if (ok != true) return;
+    if (ok != true || !context.mounted || epoch!=ref.read(accountEpochProvider)) return;
     repos.employees.setActive(id, true);
     if (alsoLogin && loginAcc != null) {
       store.setActive('${loginAcc['id']}', true);
@@ -888,6 +910,10 @@ class SalariesSection extends ConsumerWidget {
   ///  فتُصفَّر حصةُ السحب الشهرية التي وُجد `validateWithdrawal` لفرضها.
   ///  الإيقافُ يحفظ المعرّف فلا تُصفَّر — ولذلك هو الخيار المفضَّل.
   Future<void> _deleteEmployee(BuildContext context, WidgetRef ref,
+      Map<String, Object?> emp, BuildContext sheetCtx)=>
+    runExclusive(context,'payroll',()=>_deleteEmployeeImpl(context,ref,emp,sheetCtx));
+
+  Future<void> _deleteEmployeeImpl(BuildContext context, WidgetRef ref,
       Map<String, Object?> emp, BuildContext sheetCtx) async {
     // م373 — وضعُ القراءة (اشتراكٌ منتهٍ) ⇒ إشعارٌ يشرح ويدلّ على التجديد،
     // بدل زرٍّ يُضغط فلا يحدث شيء.
@@ -961,6 +987,10 @@ class SalariesSection extends ConsumerWidget {
 
   // ── سحب من الراتب ──────────────────────────────────────────────────────
   Future<void> _withdrawDialog(BuildContext context, WidgetRef ref, Map<String, Object?> emp,
+      String month, double remaining)=>
+    runExclusive(context,'payroll',()=>_withdrawDialogImpl(context,ref,emp,month,remaining));
+
+  Future<void> _withdrawDialogImpl(BuildContext context, WidgetRef ref, Map<String, Object?> emp,
       String month, double remaining) async {
     // م373 — وضعُ القراءة (اشتراكٌ منتهٍ) ⇒ إشعارٌ يشرح ويدلّ على التجديد،
     // بدل زرٍّ يُضغط فلا يحدث شيء.
@@ -975,6 +1005,7 @@ class SalariesSection extends ConsumerWidget {
     String? error;
     var payment = 'كاش';
 
+    final epoch=ref.read(accountEpochProvider);
     final ok = await showDialog<bool>(
       context: context,
       builder: (dctx) => StatefulBuilder(
@@ -1062,6 +1093,7 @@ class SalariesSection extends ConsumerWidget {
                   setLocal(() => error = check.error);
                   return;
                 }
+                if(ModalRoute.of(dctx)?.isCurrent!=true) return;
                 Navigator.pop(dctx, true);
               },
               child: const Text('سحب'),
@@ -1070,7 +1102,7 @@ class SalariesSection extends ConsumerWidget {
         ),
       ),
     );
-    if (ok != true) return;
+    if (ok != true || !context.mounted || epoch!=ref.read(accountEpochProvider)) return;
     final amt = jsNumOr0(amountC.text.trim());
     final repos = ref.read(reposProvider);
     // م117 — سحبٌ بتاريخ يومٍ مقفول؟ تنبيه ومتابعة بالتأكيد فقط.
@@ -1099,6 +1131,10 @@ class SalariesSection extends ConsumerWidget {
   }
 
   Future<void> _deleteWithdrawal(
+      BuildContext context, WidgetRef ref, Map<String, Object?> w)=>
+    runExclusive(context,'payroll',()=>_deleteWithdrawalImpl(context,ref,w));
+
+  Future<void> _deleteWithdrawalImpl(
       BuildContext context, WidgetRef ref, Map<String, Object?> w) async {
     // م373 — القراءة: انظر `_employeeDialog`.
     if (blockedByReadOnly(context, ref)) return;
@@ -1108,6 +1144,7 @@ class SalariesSection extends ConsumerWidget {
     // نفسه كان ظاهراً لكل من يملك `expenses.delete`.
     if (!_adminOnly(context)) return;
     if (!gateStaff(context, 'expenses.delete')) return;
+    final epoch=ref.read(accountEpochProvider);
     final ok = await showDialog<bool>(
       context: context,
       builder: (dctx) => AlertDialog(
@@ -1124,7 +1161,7 @@ class SalariesSection extends ConsumerWidget {
         ],
       ),
     );
-    if (ok != true) return;
+    if (ok != true || !context.mounted || epoch!=ref.read(accountEpochProvider)) return;
     final repos = ref.read(reposProvider);
     // م117 — حذف سحبٍ بتاريخ يومٍ مقفول؟ تنبيه ومتابعة بالتأكيد فقط.
     if (context.mounted &&

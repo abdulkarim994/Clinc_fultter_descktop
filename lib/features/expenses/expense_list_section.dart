@@ -13,6 +13,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
+import '../../core/utils/exclusive_action.dart';
+import '../records/form_draft.dart';
 import '../../data/repositories/repositories.dart';
 import '../../core/utils/js_compat.dart' show getCurrentDate, jsNumOr0;
 import '../../core/utils/uid.dart' show genId;
@@ -98,7 +100,15 @@ class ExpenseListSection extends ConsumerWidget {
       );
 
   Future<void> _itemDialog(BuildContext context, WidgetRef ref,
-      {Map<String, Object?>? existing}) async {
+      {Map<String, Object?>? existing}) =>
+      runExclusive(context,'expense',()=>_itemImpl(context,ref,existing));
+
+  Future<void> _itemImpl(BuildContext context, WidgetRef ref, Map<String,Object?>? existing) async {
+    final epoch=ref.read(accountEpochProvider);
+    final actor=kCurrentStaff;
+    bool current()=>context.mounted && epoch==ref.read(accountEpochProvider) &&
+      identical(actor,kCurrentStaff) && staffAllowed('expenses.add') && !blockedByReadOnly(context,ref);
+
     // م373 — وضعُ القراءة (اشتراكٌ منتهٍ) ⇒ إشعارٌ يشرح ويدلّ على التجديد،
     // بدل زرٍّ يُضغط فلا يحدث شيء.
     if (blockedByReadOnly(context, ref)) return;
@@ -118,6 +128,10 @@ class ExpenseListSection extends ConsumerWidget {
     var payment = '${existing?['payment'] ?? ''}'.trim();
     if (payment.isEmpty) payment = 'كاش';
 
+    final draft=FormDraft(ref,'expense/$category/$month/${existing?['id']??"new"}/${existing?['_hlc']??""}',{
+      'title':titleC,'amount':amountC,'note':noteC,
+    },onError:()=>ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('تعذّر حفظ مسودة المصروف'))))..attach();
+    var submitted=false;
     final ok = await showDialog<bool>(
       context: context,
       builder: (dctx) => StatefulBuilder(
@@ -194,12 +208,13 @@ class ExpenseListSection extends ConsumerWidget {
             FilledButton(
               key: const Key('exp-save'),
               onPressed: () {
-                if (!checkMoneyInput(dctx, [amountC.text])) return;
+                if (submitted || !checkMoneyInput(dctx, [amountC.text])) return;
                 final amt = jsNumOr0(amountC.text.trim());
                 if (amt <= 0) {
                   setLocal(() => error = 'أدخل مبلغاً أكبر من صفر');
                   return;
                 }
+                submitted=true;
                 Navigator.pop(dctx, true);
               },
               child: const Text('حفظ'),
@@ -208,7 +223,8 @@ class ExpenseListSection extends ConsumerWidget {
         ),
       ),
     );
-    if (ok != true) return;
+    draft.dispose();
+    if (ok != true || !current()) return;
     final amt = jsNumOr0(amountC.text.trim());
     if (amt <= 0) return;
     final repos = ref.read(reposProvider);
@@ -217,13 +233,22 @@ class ExpenseListSection extends ConsumerWidget {
         !await confirmClosedDayWrite(context, repos.settings, date)) {
       return;
     }
+    if(!current() || !identical(repos,ref.read(reposProvider))) return;
+    if(existing!=null && repos.expenses.getById('${existing['id']}')?['_hlc']!=existing['_hlc']) return;
+    repos.db.transaction((){
+    draft.consume();
     saveExpenseItem(repos, category: category, title: titleC.text, amt: amt,
         date: date, payment: payment, note: noteC.text, existing: existing);
+    });
     ref.read(expensesRefreshProvider.notifier).state++;
   }
 
   Future<void> _delete(
-      BuildContext context, WidgetRef ref, Map<String, Object?> e) async {
+      BuildContext context, WidgetRef ref, Map<String, Object?> e) =>
+      runExclusive(context,'expense',()=>_deleteImpl(context,ref,e));
+
+  Future<void> _deleteImpl(BuildContext context,WidgetRef ref, Map<String,Object?> e) async {
+    final epoch=ref.read(accountEpochProvider);
     // م373 — وضعُ القراءة (اشتراكٌ منتهٍ) ⇒ إشعارٌ يشرح ويدلّ على التجديد،
     // بدل زرٍّ يُضغط فلا يحدث شيء.
     if (blockedByReadOnly(context, ref)) return;
@@ -267,13 +292,17 @@ class ExpenseListSection extends ConsumerWidget {
         repos.db,
         reason:
             'حذف بند مصروف بمبلغ ${_money(_numOf(e['amount']))} من $label');
-    if (signer == null) return;
+    if (signer == null || !context.mounted || epoch!=ref.read(accountEpochProvider) ||
+      !identical(cur,kCurrentStaff) || !identical(repos,ref.read(reposProvider)) ||
+      repos.expenses.getById('${e['id']}')?['_hlc']!=e['_hlc']) return;
+    repos.db.transaction((){
     recycleSingle(repos.expenses, '${e['id']}');
     recordAudit(repos.db,
         action: 'expense.delete',
         entity: 'expenses',
         entityId: '${e['id']}',
         detail: {'admin': signer});
+    });
     ref.read(expensesRefreshProvider.notifier).state++;
   }
 }

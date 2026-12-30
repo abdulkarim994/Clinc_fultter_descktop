@@ -1,3 +1,4 @@
+import '../records/form_draft.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -34,6 +35,12 @@ class _QuickExpenseState extends ConsumerState<QuickExpense> {
   String category = 'other', pay = 'كاش';
   String? error;
   bool busy = false;
+  late final FormDraft draft;
+  final meta = TextEditingController();
+  void remember() {
+    meta.text = '$day|$category|$pay';
+  }
+
   @override
   void initState() {
     super.initState();
@@ -41,10 +48,26 @@ class _QuickExpenseState extends ConsumerState<QuickExpense> {
     epoch = ref.read(accountEpochProvider);
     actor = staffCreatedBy();
     staff = ref.read(currentStaffProvider)?['id'];
+    remember();
+    draft = FormDraft(
+      ref,
+      'expense/$day',
+      {'title': title, 'amount': amount, 'note': note, 'options': meta},
+      onError: () => fail('تعذّر حفظ المسودة. احفظ المصروف قبل المغادرة.'),
+    )..attach();
+    final saved = meta.text.split('|');
+    if (saved.length == 3 &&
+        const {'other', 'cleaning', 'dental'}.contains(saved[1])) {
+      day = saved[0];
+      category = saved[1];
+      pay = saved[2];
+    }
   }
 
   @override
   void dispose() {
+    draft.dispose();
+    meta.dispose();
     title.dispose();
     amount.dispose();
     note.dispose();
@@ -86,15 +109,18 @@ class _QuickExpenseState extends ConsumerState<QuickExpense> {
         return fail('لم يتم الحفظ في اليوم المغلق');
       }
       if (!current()) return fail('تغيّرت صلاحيات الحساب. أعد فتح النافذة');
-      saveExpenseItem(
-        repos,
-        category: category,
-        title: title.text,
-        amt: value,
-        date: day,
-        payment: pay,
-        note: note.text,
-      );
+      repos.db.transaction(() {
+        draft.consume();
+        saveExpenseItem(
+          repos,
+          category: category,
+          title: title.text,
+          amt: value,
+          date: day,
+          payment: pay,
+          note: note.text,
+        );
+      });
     } catch (_) {
       return fail('تعذّر حفظ المصروف. راجع البيانات والصلاحيات');
     }
@@ -133,7 +159,11 @@ class _QuickExpenseState extends ConsumerState<QuickExpense> {
             DropdownMenuItem(value: 'other', child: Text('أخرى')),
           ],
           onChanged: (v) {
-            if (v != null) setState(() => category = v);
+            if (v != null)
+              setState(() {
+                category = v;
+                remember();
+              });
           },
         ),
         TextField(
@@ -146,8 +176,20 @@ class _QuickExpenseState extends ConsumerState<QuickExpense> {
             suffixText: ref.watch(currencyProvider),
           ),
         ),
-        EntryDate(day: day, onChanged: (v) => setState(() => day = v)),
-        EntryPayment(payment: pay, onChanged: (v) => setState(() => pay = v)),
+        EntryDate(
+          day: day,
+          onChanged: (v) => setState(() {
+            day = v;
+            remember();
+          }),
+        ),
+        EntryPayment(
+          payment: pay,
+          onChanged: (v) => setState(() {
+            pay = v;
+            remember();
+          }),
+        ),
       ],
       note: TextField(
         controller: note,

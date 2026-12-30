@@ -16,6 +16,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
+import '../../core/utils/exclusive_action.dart';
 import '../../core/widgets/app_toast.dart' show showAppToast;
 import '../../data/cloud/clinic_accounts_client.dart';
 import '../../data/cloud/clinic_permissions.dart';
@@ -114,12 +115,14 @@ class _ClinicAccountsSectionState extends ConsumerState<ClinicAccountsSection> {
     }
   }
 
-  Future<void> _create() async {
+  Future<void> _create()=>runExclusive(this,'clinicAccount',()=>_createImpl());
+  Future<void> _createImpl() async {
+    final epoch=ref.read(accountEpochProvider);
     final v = await showDialog<_NewAccount>(
       context: context,
       builder: (_) => _CreateAccountDialog(clinics: ref.read(clinicsProvider)),
     );
-    if (v == null) return;
+    if (v == null || !mounted || epoch!=ref.read(accountEpochProvider)) return;
     await _run((api) async {
       await api.create(
         email: v.email,
@@ -131,7 +134,9 @@ class _ClinicAccountsSectionState extends ConsumerState<ClinicAccountsSection> {
     }, 'تم إنشاء الحساب');
   }
 
-  Future<void> _editClinics(ClinicAccount a) async {
+  Future<void> _editClinics(ClinicAccount a)=>runExclusive(this,'clinicAccount',()=>_editClinicsImpl(a));
+  Future<void> _editClinicsImpl(ClinicAccount a) async {
+    final epoch=ref.read(accountEpochProvider);
     final v = await showDialog<List<String>>(
       context: context,
       builder: (_) => _ClinicsPickDialog(
@@ -140,32 +145,38 @@ class _ClinicAccountsSectionState extends ConsumerState<ClinicAccountsSection> {
         initial: a.clinics,
       ),
     );
-    if (v == null) return;
+    if (v == null || !mounted || epoch!=ref.read(accountEpochProvider)) return;
     await _run((api) => api.updateClinics(a.userId, v), 'تم تحديث العيادات');
   }
 
-  Future<void> _editPermissions(ClinicAccount a) async {
+  Future<void> _editPermissions(ClinicAccount a)=>runExclusive(this,'clinicAccount',()=>_editPermissionsImpl(a));
+  Future<void> _editPermissionsImpl(ClinicAccount a) async {
+    final epoch=ref.read(accountEpochProvider);
     final value = await showDialog<ClinicPermissions>(
       context: context,
       builder: (_) => _PermissionsDialog(initial: a.permissions),
     );
-    if (value == null) return;
+    if (value == null || !mounted || epoch!=ref.read(accountEpochProvider)) return;
     await _run(
       (api) => api.updatePermissions(a.userId, value),
       'تم تحديث صلاحيات الحساب',
     );
   }
 
-  Future<void> _resetPassword(ClinicAccount a) async {
+  Future<void> _resetPassword(ClinicAccount a)=>runExclusive(this,'clinicAccount',()=>_resetPasswordImpl(a));
+  Future<void> _resetPasswordImpl(ClinicAccount a) async {
+    final epoch=ref.read(accountEpochProvider);
     final v = await showDialog<String>(
       context: context,
       builder: (_) => const _PasswordDialog(),
     );
-    if (v == null) return;
+    if (v == null || !mounted || epoch!=ref.read(accountEpochProvider)) return;
     await _run((api) => api.resetPassword(a.userId, v), 'تم تغيير كلمة المرور');
   }
 
-  Future<void> _toggle(ClinicAccount a) async {
+  Future<void> _toggle(ClinicAccount a)=>runExclusive(this,'clinicAccount',()=>_toggleImpl(a));
+  Future<void> _toggleImpl(ClinicAccount a) async {
+    final epoch=ref.read(accountEpochProvider);
     final revoke = a.active;
     final ok = await showDialog<bool>(
       context: context,
@@ -189,7 +200,7 @@ class _ClinicAccountsSectionState extends ConsumerState<ClinicAccountsSection> {
         ],
       ),
     );
-    if (ok != true) return;
+    if (ok != true || !mounted || epoch!=ref.read(accountEpochProvider)) return;
     await _run(
       (api) => revoke ? api.revoke(a.userId) : api.reactivate(a.userId),
       revoke ? 'تم إيقاف الحساب' : 'تمت إعادة التفعيل',
@@ -471,6 +482,7 @@ class _CreateAccountDialogState extends State<_CreateAccountDialog> {
   }
 
   void _submit() {
+    if(ModalRoute.of(context)?.isCurrent!=true)return;
     final email = _email.text.trim();
     if (!email.contains('@') || !email.contains('.')) {
       setState(() => _err = clinicAccountsErrorAr('invalid_email'));

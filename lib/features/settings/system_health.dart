@@ -18,7 +18,7 @@ import '../../data/db/worker_db_isolate.dart';
 import '../../data/sync/db_sync.dart';
 import '../../data/sync/engine.dart';
 import '../auth/account_cleaner.dart';
-import '../../data/audit/audit_trail.dart' show recordAudit;
+import '../../data/audit/audit_trail.dart' show recordAudit,retryAudit;
 import '../staff/activity_log_screen.dart' show ActivityLogScreen;
 
 enum Integrity { unknown, ok, damaged }
@@ -85,6 +85,7 @@ class SystemHealthSection extends ConsumerStatefulWidget {
 
 class _HealthState extends ConsumerState<SystemHealthSection> {
   PendingCounts? queue;
+  int pendingAudit=0;
   int? bytes, last;
   int schema = 0;
   Integrity integrity = Integrity.unknown;
@@ -116,6 +117,7 @@ class _HealthState extends ConsumerState<SystemHealthSection> {
     last = null;
     bytes = null;
     try {
+      pendingAudit=retryAudit(db);
       queue = countAccountPending(db);
       final ts = int.tryParse('${getMetaValue(db, lastSyncKey)}');
       if (ts != null && ts > 0 && ts <= DateTime.now().millisecondsSinceEpoch)
@@ -531,6 +533,7 @@ class _HealthState extends ConsumerState<SystemHealthSection> {
               ),
           ]),
         card(Icons.analytics_outlined, 'سجل النشاط والتشخيص', [
+          if(pendingAudit>0) row('أحداث لم تُكتب على القرص، حرّر مساحة واضغط تحديث', '$pendingAudit'),
           OutlinedButton.icon(
             key: const Key('health-activity'),
             onPressed: busy ? null : () => Navigator.of(context).push(

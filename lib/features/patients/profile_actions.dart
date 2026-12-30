@@ -482,6 +482,7 @@ int deletePatientData(
   final nm = name.trim();
   if (nm.isEmpty) return 0;
   final batch=DeletionBatch(db);
+  if (syncCtx?.isStaleEpoch==true) return 0;
   final result=db.transaction((){
   final cl = clinic.trim();
   final exact = patientId.trim();

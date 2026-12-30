@@ -23,6 +23,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../app/data_revision.dart' show bumpDataRevision;
 import '../../app/providers.dart';
+import '../../core/utils/exclusive_action.dart';
 import '../../core/money.dart' show formatEditableAmount;
 import '../../core/utils/js_compat.dart';
 import '../../core/widgets/double_confirm.dart';
@@ -1099,7 +1100,10 @@ class _DebtsSectionState extends ConsumerState<DebtsSection> {
 
   /// v33 — النافذة استُخرجت إلى الوحدة المشتركة installment_dialog
   /// (يستدعيها ملف المريض أيضاً — طريقة واحدة حرفياً في المكانين).
-  Future<void> _openInstallmentDialog(JMap debt) async {
+  Future<void> _openInstallmentDialog(JMap debt) =>
+      runExclusive(this,'_openInstallmentDialog',()=>_openInstallmentDialogImpl(debt));
+
+  Future<void> _openInstallmentDialogImpl(JMap debt) async {
     // م191/ب-١ — الحراسة في منطق الفعل لا في إخفاء الزر (قرار المالك).
     if (!gateStaff(context, 'debts.pay')) return;
     final outcome = await showInstallmentDialog(context, ref, debt);
@@ -1110,7 +1114,10 @@ class _DebtsSectionState extends ConsumerState<DebtsSection> {
 
   // ─────────────────────── نافذة تعديل الدين ───────────────────────
 
-  Future<void> _openEditDialog(JMap d) async {
+  Future<void> _openEditDialog(JMap d) =>
+      runExclusive(this,'_openEditDialog',()=>_openEditDialogImpl(d));
+
+  Future<void> _openEditDialogImpl(JMap d) async {
     // م191/ب-١ — الحراسة في منطق الفعل لا في إخفاء الزر (قرار المالك).
     if (!gateStaff(context, 'debts.manage')) return;
     final cur = ref.read(currencyProvider);
@@ -1249,7 +1256,10 @@ class _DebtsSectionState extends ConsumerState<DebtsSection> {
   // ─────────────────────── المسامحة والحذف ───────────────────────
 
   /// forgiveDebt — تأكيد مزدوج ثم الإجمالي = المدفوع فعلياً.
-  Future<void> _forgive(JMap d) async {
+  Future<void> _forgive(JMap d) =>
+      runExclusive(this,'_forgive',()=>_forgiveImpl(d));
+
+  Future<void> _forgiveImpl(JMap d) async {
     // م191/ب-١ — الحراسة في منطق الفعل لا في إخفاء الزر (قرار المالك).
     if (!gateStaff(context, 'debts.manage')) return;
     final cfg = ref.read(appConfigProvider);
@@ -1280,7 +1290,10 @@ class _DebtsSectionState extends ConsumerState<DebtsSection> {
   }
 
   /// حذف بالتأكيد المزدوج ذي العداد — يحترم dcConfirm.debtOn/debtDur.
-  Future<void> _confirmDelete(JMap d) async {
+  Future<void> _confirmDelete(JMap d) =>
+      runExclusive(this,'_confirmDelete',()=>_confirmDeleteImpl(d));
+
+  Future<void> _confirmDeleteImpl(JMap d) async {
     // م191/ب-١ — الحراسة في منطق الفعل لا في إخفاء الزر (قرار المالك).
     if (!gateStaff(context, 'debts.manage')) return;
     final cfg = ref.read(appConfigProvider);

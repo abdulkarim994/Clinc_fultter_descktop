@@ -21,6 +21,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/legacy.dart';
 
 import '../../app/providers.dart';
+import '../../core/utils/exclusive_action.dart';
 import '../xrays/prepare_recycle.dart';
 import '../../widgets/app_skeleton.dart'
     show AppSkeleton, AppSkeletonGate, AppSkeletonVariant;
@@ -2162,7 +2163,10 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
   /// م421 — حذف ملف مريض (فردي أو جماعي) بنفس سلوك الحذف الكامل داخل الملف:
   /// deletePatientData بعزل العيادة/الهوية + حذف الصور من الجهاز وR2 (م420).
   /// يحترم صلاحية patients.delete وتحذير التأكيد المزدوج وتحرير الحصة.
-  Future<void> _deletePatients(List<ClinicPatientRow> pts) async {
+  Future<void> _deletePatients(List<ClinicPatientRow> pts) =>
+      runExclusive(this,'_deletePatients',()=>_deletePatientsImpl(pts));
+
+  Future<void> _deletePatientsImpl(List<ClinicPatientRow> pts) async {
     if (pts.isEmpty) return;
     if (!gateStaff(context, 'patients.delete')) return; // م191/ب-٢
     final repos = ref.read(reposProvider);

@@ -733,6 +733,9 @@ class BaseRepository {
       'patients' => 'patient',
       'xrays' => 'xray',
       'queue_patients' => 'queue',
+      // Technical row history also covers legacy writers and cascade deletes.
+      // It is separate from the single business receipt/payment event.
+      'records' || 'prosthetics' || 'debts' || 'expenses' || 'employees' => 'row.$tableName',
       _ => null,
     };
     if (kind != null) {

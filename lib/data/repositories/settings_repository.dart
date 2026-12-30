@@ -9,6 +9,7 @@
 library;
 
 import 'dart:convert';
+import '../audit/audit_trail.dart' show recordAudit;
 
 import '../settings/config_rows.dart';
 
@@ -321,6 +322,7 @@ class SettingsRepository {
       final before = configBase ?? assembledConfig();
       final after = Map<String, Object?>.from(value);
       final writes = diffConfigToRows(before, after);
+      db.transaction((){
       for (final w in writes) {
         if (w.delete) {
           softDelete(w.key);
@@ -329,6 +331,8 @@ class SettingsRepository {
         }
       }
       // الكتلة القديمة لا تُكتب مطلقاً بعد v30 (أرشيف قراءة فقط).
+      if(writes.isNotEmpty) recordAudit(db,action:'config.edit',entity:'settings',detail:{'count':writes.length});
+      });
       _bumpSettingsStamp(db);
       return true;
     }
@@ -347,6 +351,7 @@ class SettingsRepository {
         encoded, clinicId, jsNow(), hlc, origin, owner,
       ],
     );
+    if(key.startsWith('tp:')) recordAudit(db,action:'plan.edit',entity:'settings');
     _bumpSettingsStamp(db);
     return true;
   }
@@ -437,6 +442,7 @@ class SettingsRepository {
       'WHERE id = ?',
       [jsNow(), hlc, origin, key],
     );
+    if(key.startsWith('tp:')) recordAudit(db,action:'plan.delete',entity:'settings');
     _bumpSettingsStamp(db);
     return true;
   }

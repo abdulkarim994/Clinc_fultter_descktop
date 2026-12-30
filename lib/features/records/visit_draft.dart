@@ -21,6 +21,11 @@ class VisitDraft {
       key =
           'local.revenue.v1.${jsonEncode([db.getOwnerUid(), login, staff, receiptId])}';
 
+  VisitDraft.form(this.db, String login, String staff, String form)
+    : owner = db.getOwnerUid(),
+      key =
+          'local.form.v1.${jsonEncode([db.getOwnerUid(), login, staff, form])}';
+
   VisitDraft._(this.db, this.owner, this.key);
   VisitDraft fresh() => VisitDraft._(db, owner, key);
   final LocalDb db;

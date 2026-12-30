@@ -1,3 +1,5 @@
+import 'dart:async';
+import 'package:dental_clinic_flutter/core/utils/exclusive_action.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:dental_clinic_flutter/data/audit/recycle_bin.dart';
 import 'package:dental_clinic_flutter/data/audit/audit_trail.dart';
@@ -160,6 +162,63 @@ void main() {
       expect(r.records.getAll(), hasLength(1));
       expect(patient('a').load(), isNull);
       expect(patient('b').load()?['amount'], '1.25');
+    },
+  );
+
+  test(
+    'same action stays locked across awaits and is released after errors',
+    () async {
+      final wait = Completer<void>();
+      var calls = 0;
+      Future<void> action() async {
+        calls++;
+        await wait.future;
+      }
+
+      final first = runExclusive(r, 'visit', action);
+      await runExclusive(r, 'visit', action);
+      expect(calls, 1);
+      wait.complete();
+      await first;
+      await expectLater(
+        runExclusive(r, 'visit', () async => throw StateError('disk')),
+        throwsStateError,
+      );
+      await runExclusive(r, 'visit', action);
+      expect(calls, 2);
+    },
+  );
+
+  test(
+    'audit write failure rolls back mutations and retries read events once',
+    () {
+      db.execute(
+        "create trigger reject_event before insert on audit_events begin select raise(abort,'full'); end",
+      );
+      recordAudit(db, action: 'view.patient');
+      expect(retryAudit(db), 1);
+      expect(
+        () => db.transaction(
+          () => r.appointments.upsertLocal({
+            'id': 'a',
+            'date': '2026-12-01',
+            'name': 'A',
+          }),
+        ),
+        throwsA(anything),
+      );
+      expect(r.appointments.getById('a'), isNull);
+      db.execute('drop trigger reject_event');
+      expect(retryAudit(db), 0);
+      expect(retryAudit(db), 0);
+      expect(
+        readAudit(db).where((e) => e['action'] == 'view.patient'),
+        hasLength(1),
+      );
+      expect(
+        readAudit(db).where((e) => e['action'] == 'appointment.add'),
+        isEmpty,
+      );
     },
   );
 

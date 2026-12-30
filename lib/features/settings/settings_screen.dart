@@ -21,6 +21,8 @@ import 'package:flutter_riverpod/legacy.dart'
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../app/providers.dart';
+import '../records/form_draft.dart';
+import '../../core/utils/exclusive_action.dart';
 import '../../core/error_log.dart' show recordError;
 import '../desktop/desktop_gate.dart' show isDesktopUi;
 import '../desktop/security/factory_reset.dart' show runFactoryReset;
@@ -286,6 +288,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   /// م162 — المختبر الذي تُحرَّر أنواعه حالياً (لكل مختبر أنواعه وأسعاره).
   String labTypesEditLab = '';
   bool _seeded = false;
+  FormDraft? _draft;
+
   // م87 — تفضيلات القفل محليّة (sync_meta) لا من app.config المُزامَن.
   bool _lockOnStart = true;
   bool _biometric = false;
@@ -320,6 +324,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
   @override
   void dispose() {
+    _draft?.dispose();
     // م55 — لا حفظ داخل dispose: مغادرة الشاشة (رجوع مباشر) تُفقد حقلَ
     // السعر تركيزه ضمن تفكيك المسار، فيمرّ مستمع فقد التركيز على
     // _commitSvcPrice ويكتب للقاعدة قبل فحص mounted (الكتابة تسبقه).
@@ -417,6 +422,17 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             ),
           ),
     ];
+
+    _draft=FormDraft(ref,'settings',{
+      'centerName':centerCtl,'currency':currencyCtl,'queueMorningStart':qMorningCtl,
+      'queueEveningStart':qEveningCtl,'queueSlotMin':qSlotCtl,
+      'queueWaTemplate':qWaCtl,'workdayStart':workdayStartCtl,'workdayEnd':workdayEndCtl,
+      'syncMin':syncMinCtl,'newClinic':newClinicCtl,'newService':newServiceCtl,
+      'newPayment':newPaymentCtl,'newLab':newLabCtl,'newLabType':newLabTypeNameCtl,
+      'newLabPrice':newLabTypePriceCtl,'newCondition':medCondAddCtl,
+      for(final (i,t) in waTpls.indexed)...{'tpl-label-$i':t['lbl']!,'tpl-text-$i':t['msg']!},
+      for(final (i,c) in labCtls.indexed)'lab-$i':c,
+    },onError:()=>_snack('تعذّر حفظ مسودة الإعدادات. احفظ التغييرات قبل المغادرة.'))..attach();
   }
 
   /// م162 — تحميل أنواع المختبر المحدد إلى المحرر (بالتراجع للقائمة
@@ -500,6 +516,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     ref.read(reposProvider).settings.set('app.config', next, configBase: cfg);
     // التفضيل المرئي وقت/أرقام يُطبّق فور تبديله، حتى لو كانت شاشة
     // الحجوزات ب route أعلى من الصدفة ولم تُعد الصدفة بناء نفسها بعد.
+    _draft?.saved([
+      for(final k in next.keys) if(next[k]!=cfg[k]) k,
+      if(next['waTemplates']!=cfg['waTemplates']) for(final (i,_) in waTpls.indexed)...['tpl-label-$i','tpl-text-$i'],
+      if(next['labs']!=cfg['labs']) for(final (i,_) in labCtls.indexed)'lab-$i',
+    ]);
     applyDisplayPrefs(next);
     ref.read(configRevProvider.notifier).state++;
     setState(() {});
@@ -538,7 +559,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   /// م377 — استرجاعُ الأرشيف البارد. **استُخرج من `onPressed`** لسببٍ واحد:
   /// زرُّ «إعادة المحاولة» في الإشعار يحتاج أن ينادي المسارَ نفسَه — ونسخُه
   /// في موضعَين يجعل النسختين تتباعدان (درسُ م205/م212 في هذا المشروع).
-  Future<void> _restoreArchive() async {
+  Future<void> _restoreArchive() => runExclusive(this,'_restoreArchive',()=>_restoreArchiveImpl());
+  Future<void> _restoreArchiveImpl() async {
     final arch = ref.read(coldArchiveProvider);
     if (arch == null) return;
     _snack('جاري الاسترجاع من الأرشيف…');
@@ -3051,7 +3073,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     return debtHit != null;
   }
 
-  Future<void> _saveCurrencyWithGuard() async {
+  Future<void> _saveCurrencyWithGuard() => runExclusive(this,'_saveCurrencyWithGuard',()=>_saveCurrencyWithGuardImpl());
+  Future<void> _saveCurrencyWithGuardImpl() async {
     final nextCur = currencyCtl.text.trim();
     final cfg = ref.read(appConfigProvider);
     final oldCur = '${cfg['currency'] ?? ''}'.trim();
@@ -3428,7 +3451,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     return changed;
   }
 
-  Future<void> _toggleRates(bool enabled) async {
+  Future<void> _toggleRates(bool enabled) => runExclusive(this,'_toggleRates',()=>_toggleRatesImpl(enabled));
+  Future<void> _toggleRatesImpl(bool enabled) async {
     if (!enabled) {
       if (blockedByReadOnly(context, ref)) return;
       _update((c) => {...c, 'ratesEnabled': false});
@@ -3584,7 +3608,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   }
 
   /// اللوحة السفلية — نسبة لكل معالجة غير تركيبية + صف تركيبات مستقل.
-  Future<void> _openClinicRatesSheet(String clinic) async {
+  Future<void> _openClinicRatesSheet(String clinic) => runExclusive(this,'_openClinicRatesSheet',()=>_openClinicRatesSheetImpl(clinic));
+  Future<void> _openClinicRatesSheetImpl(String clinic) async {
     final cfg = ref.read(appConfigProvider);
     final services = [
       for (final s in _list(cfg, 'services'))
@@ -4506,7 +4531,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     return saved;
   }
 
-  Future<void> _setLockOnStartGated(bool enable) async {
+  Future<void> _setLockOnStartGated(bool enable) => runExclusive(this,'_setLockOnStartGated',()=>_setLockOnStartGatedImpl(enable));
+  Future<void> _setLockOnStartGatedImpl(bool enable) async {
     final db = ref.read(localDbProvider);
     if (!enable) {
       setState(() {
@@ -4526,7 +4552,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     });
   }
 
-  Future<void> _setBiometricGated(bool enable) async {
+  Future<void> _setBiometricGated(bool enable) => runExclusive(this,'_setBiometricGated',()=>_setBiometricGatedImpl(enable));
+  Future<void> _setBiometricGatedImpl(bool enable) async {
     final db = ref.read(localDbProvider);
     if (!enable) {
       setState(() {
@@ -6139,7 +6166,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
   bool _loggingOut = false;
 
-  Future<void> _confirmLogout() async {
+  Future<void> _confirmLogout() => runExclusive(this,'_confirmLogout',()=>_confirmLogoutImpl());
+  Future<void> _confirmLogoutImpl() async {
     if (_loggingOut) return;
     _loggingOut = true;
     try {

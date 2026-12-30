@@ -11,6 +11,10 @@ on:
     branches: [main, feat/speed-scale]
   workflow_dispatch:
     inputs:
+      publish_beta:
+        description: 'نشر التحديث الموقّع على قناة GitHub Releases التجريبية بعد اختبار الترقية'
+        type: boolean
+        default: false
       verify_only:
         description: 'اختبار الحزمة والتحديث على العامل فقط، دون رفع أي مخرجات'
         type: boolean
@@ -23,6 +27,8 @@ jobs:
     name: بناء ويندوز release موصول بالسحابة
     runs-on: windows-latest
     timeout-minutes: 45
+    outputs:
+      build: ${{ steps.build_id.outputs.build }}
     steps:
       - uses: actions/checkout@v4
 
@@ -117,6 +123,10 @@ jobs:
       #
       #  🔴 و`--split-debug-info` **ليس اختيارياً معه**: بدونه لا تُكتب
       #  خريطةُ العكس إطلاقاً، فتصل أخطاءُ م331 من الويندوز طلاسمَ للأبد.
+      - id: build_id
+        shell: bash
+        run: echo "build=$BUILD_NUM" >> "$GITHUB_OUTPUT"
+
       - name: بناء ويندوز release (موصول بالسحابة · مُعمّىً)
         shell: bash
         run: |
@@ -148,7 +158,7 @@ jobs:
           echo "✓ رموزٌ حاضرة: $(ls build/symbols | tr '\n' ' ')"
 
       - name: رفع أرشيف الرموز
-        if: inputs.verify_only != true
+        if: inputs.verify_only != true && inputs.publish_beta != true
         uses: actions/upload-artifact@v4
         with:
           name: dental-windows-symbols-${{ env.BUILD_NUM }}
@@ -230,7 +240,7 @@ jobs:
         env:
           HAS_CERT: ${{ steps.cert.outputs.signed }}
           CERT_PASS: ${{ secrets.WINDOWS_CERT_PASSWORD }}
-          UPDATE_BASE: ${{ inputs.verify_only && 'https://update-test.invalid/clinic' || vars.WINDOWS_UPDATE_BASE_URL }}
+          UPDATE_BASE: ${{ inputs.verify_only && 'https://update-test.invalid/clinic' || inputs.publish_beta && format('https://github.com/{0}/releases/download/windows-beta', github.repository) || vars.WINDOWS_UPDATE_BASE_URL }}
         run: |
           # msix:create must preserve the release build and its cloud defines.
           dart pub global activate msix 3.18.0
@@ -238,7 +248,7 @@ jobs:
           ./tool/package_windows.ps1
 
       - name: بناء الإصدار السابق من مرجع ثابت لاختبار الترقية
-        if: inputs.verify_only
+        if: inputs.verify_only || inputs.publish_beta
         shell: bash
         run: |
           base=4ea259c3c2e9d2ec76064f7aa6a7085742058155
@@ -267,7 +277,7 @@ jobs:
       #  والاسمُ يحمل رقمَ البناء: كلُّ بناءٍ خريطتُه، ولا تلتبسان.
 
       - name: توقيع الإصدار السابق
-        if: inputs.verify_only
+        if: inputs.verify_only || inputs.publish_beta
         shell: pwsh
         env:
           HAS_CERT: ${{ steps.cert.outputs.signed }}
@@ -278,21 +288,25 @@ jobs:
           & "$env:GITHUB_WORKSPACE/tool/package_windows.ps1"
 
       - name: اختبار الترقية وحفظ بيانات المستخدم على جهاز معزول
-        if: inputs.verify_only
+        if: inputs.verify_only || inputs.publish_beta
         shell: powershell
         run: ./tool/test_windows_upgrade.ps1
 
       - name: التحقق من بوابة التحديث في تجربة التوقيع
-        if: inputs.verify_only
+        if: inputs.verify_only || inputs.publish_beta
         shell: pwsh
         run: |
           if ('${{ steps.msix.outputs.signed }}' -ne 'true' -or '${{ steps.msix.outputs.feed }}' -ne 'true') {
             throw 'Signed update not produced'
           }
+          $expectedBase = 'https://update-test.invalid/clinic'
+          if ('${{ inputs.publish_beta }}' -eq 'true' -and '${{ inputs.verify_only }}' -ne 'true') {
+            $expectedBase = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/windows-beta"
+          }
           [xml]$xml = Get-Content -Raw build/signed-update/DentShine.appinstaller
           $package = $xml.DocumentElement.FirstChild
           if ($package.GetAttribute('Version') -ne "1.0.$env:BUILD_NUM.0" -or
-              $package.GetAttribute('Uri') -ne "https://update-test.invalid/clinic/DentShine-1.0.$env:BUILD_NUM.0.msix" -or
+              $package.GetAttribute('Uri') -ne "$expectedBase/DentShine-1.0.$env:BUILD_NUM.0.msix" -or
               $xml.AppInstaller.UpdateSettings.OnLaunch.UpdateBlocksActivation -ne 'false') {
             throw 'Wrong update feed'
           }
@@ -303,7 +317,7 @@ jobs:
         run: rm -f "$RUNNER_TEMP/dental_signing.pfx" || true
 
       - name: رفع حزمة MSIX
-        if: inputs.verify_only != true
+        if: inputs.verify_only != true && inputs.publish_beta != true
         uses: actions/upload-artifact@v4
         with:
           name: >-
@@ -323,7 +337,7 @@ jobs:
           retention-days: 14
 
       - name: رفع نسخة التشغيل
-        if: inputs.verify_only != true
+        if: inputs.verify_only != true && inputs.publish_beta != true
         uses: actions/upload-artifact@v4
         with:
           name: dental-windows-release
@@ -333,3 +347,46 @@ jobs:
           # 30 يوماً × دمجٍ يوميٍّ = تراكمٌ لا يتوقّف. و7 تكفي: مَن أراد
           # نسخةً أقدمَ يُعيد تشغيلَ البناء من الالتزام نفسِه.
           retention-days: 7
+
+
+  beta:
+    needs: build-windows
+    if: github.event_name == 'workflow_dispatch' && inputs.publish_beta && !inputs.verify_only && github.ref == 'refs/heads/fix/clinic-dec22-performance'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency: windows-beta-feed
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: signed-update-${{ needs.build-windows.outputs.build }}
+          path: package
+      - name: نشر الحزمة الموقّعة أولاً ثم تحديث رابط القناة
+        working-directory: package
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          BUILD: ${{ needs.build-windows.outputs.build }}
+        run: |
+          set -euo pipefail
+          [[ "$BUILD" =~ ^[1-9][0-9]*$ ]]
+          file="DentShine-1.0.$BUILD.0.msix"
+          feed=DentShine.appinstaller
+          test -s "$file" && test -s "$feed"
+          sha256sum "$file" > "$file.sha256"
+          if gh release view windows-beta --json isPrerelease,assets > /tmp/channel.json; then
+            jq -e '.isPrerelease' /tmp/channel.json
+            latest=$(jq -r '.assets[].name' /tmp/channel.json | sed -nE 's/^DentShine-1\.0\.([0-9]+)\.0\.msix$/\1/p' | sort -n | tail -1)
+            (( BUILD > ${latest:-0} ))
+            gh release upload windows-beta "$file" "$file.sha256"
+            gh release upload windows-beta "$feed" --clobber
+          else
+            gh release create windows-beta "$file" "$file.sha256" "$feed" --target "$GITHUB_SHA" \
+              --prerelease --title 'DentShine • Windows Beta' \
+              --notes 'قناة تجريبية لويندوز x64. استخدم DentShine.appinstaller لتلقّي التحديثات. يتطلب التثبيت ثقة Windows بناشر الحزمة. لا تتجاوز تحذيرات الأمان.'
+          fi
+          mkdir verify
+          gh release download windows-beta --pattern "$file" --pattern "$feed" -D verify
+          cmp "$file" "verify/$file"
+          cmp "$feed" "verify/$feed"
