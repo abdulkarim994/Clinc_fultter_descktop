@@ -210,8 +210,13 @@ void main() {
     });
 
     test('التحاليلُ تُحسب مرةً لكلِّ بناء لا في أربعة مواضع (درسُ م234)', () {
-      expect(prof.contains('final anal = _analysesTotal;'), isTrue,
-          reason: 'خاصّةٌ تُنادى أربعَ مراتٍ = أربعةُ مرورٍ على الصفوف');
+      // The compact/server header already includes the receipts. Only
+      // the legacy header reads them, once per identity cache.
+      final normalized = prof.replaceAll(RegExp(r'\s+'), ' ');
+      expect(normalized, contains('final anal = opening || compact || cents != null '
+          '? 0 : (cache.analyses ??= _analysesTotal);'));
+      expect(RegExp(r'\b_analysesTotal\b').allMatches(prof).length, 2,
+          reason: 'تعريف واحد وقراءة واحدة من الذاكرة المؤقتة');
       final g = prof.substring(prof.indexOf('num get _analysesTotal'));
       final body = g.substring(0, g.indexOf('\n  }'));
       expect(body.contains("jsTruthy(r['isAnalysis'])"), isTrue);

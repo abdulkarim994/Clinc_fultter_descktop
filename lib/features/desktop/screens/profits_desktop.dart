@@ -323,11 +323,12 @@ class _DesktopProfitsScreenState
         ),
       ...frozen,
     ];
-    var fRevC = 0, fDocC = 0, fClinC = 0;
+    var fRevC = 0, fDocC = 0, fClinC = 0, fExtraC = 0;
     for (final f in frozen) {
       fRevC += toCents(f.revenue);
       fDocC += toCents(f.doctor);
       fClinC += toCents(f.clinicShare);
+      fExtraC += toCents(f.frozenExtras);
     }
     final m = snap.main;
     final expTotal = m.containsKey('exp/total')
@@ -340,7 +341,7 @@ class _DesktopProfitsScreenState
       clinic: fromCents((m['report/clinicTotal'] ?? 0) + fClinC),
       expenses: expTotal,
       lab: fromCents(m['report/prosLabCost'] ?? 0),
-      analyses: fromCents(m['yr/analyses'] ?? 0),
+      analyses: fromCents((m['yr/analyses'] ?? 0) + fExtraC),
       ratesOn: ratesOn,
     );
   }
@@ -371,11 +372,12 @@ class _DesktopProfitsScreenState
     ];
     final grand =
         getMonthlyReport(records, prosthetics, debts, month, doctorPct);
-    var fRevC = 0, fDocC = 0, fClinC = 0;
+    var fRevC = 0, fDocC = 0, fClinC = 0, fExtraC = 0;
     for (final f in frozen) {
       fRevC += toCents(f.revenue);
       fDocC += toCents(f.doctor);
       fClinC += toCents(f.clinicShare);
+      fExtraC += toCents(f.frozenExtras);
     }
     final ex = repos.expenses.monthExpenseTotals(month);
 
@@ -386,7 +388,7 @@ class _DesktopProfitsScreenState
       clinic: fromCents(toCents(grand.clinicTotal) + fClinC),
       expenses: ex.total,
       lab: grand.prosLabCost,
-      analyses: analysesRevenue(records, period: month),
+      analyses: fromCents(toCents(analysesRevenue(records, period: month)) + fExtraC),
       ratesOn: ratesOn,
     );
   }
@@ -569,10 +571,10 @@ class _DesktopProfitsScreenState
         YearKpiCards(wide: true, items: [
           // م180 — الميزة مطفأة: الصافي = الإيراد − المصروفات (كله
           // للعيادة) وتغيب بطاقتا الطبيب/العيادة كلياً.
-          YearKpi('إجمالي الإيراد', '${n(rep.revenue)} $cur',
+          YearKpi('إجمالي الإيراد', '${n(rep.totalReceipts)} $cur',
               BrandColors.goldDark,
               keyId: 'prof-year-grand',
-              yoy: prev == null ? null : yoyPct(rep.revenue, prev.revenue)),
+              yoy: prev == null ? null : yoyPct(rep.totalReceipts, prev.totalReceipts)),
           YearKpi(
               ratesOn ? 'صافي ربح العيادة' : 'صافي العيادة',
               '${n(ratesOn ? rep.net : rep.netOff)} $cur',
@@ -607,7 +609,7 @@ class _DesktopProfitsScreenState
               keyId: 'prof-year-exp'),
           YearKpi(
               'هامش الصافي',
-              '${(ratesOn ? rep.marginPct : (rep.revenue == 0 ? 0 : rep.netOff / rep.revenue * 100)).toStringAsFixed(1)}٪',
+              '${(ratesOn ? rep.marginPct : rep.marginOffPct).toStringAsFixed(1)}٪',
               BrandColors.goldDark,
               keyId: 'prof-year-margin'),
         ]),

@@ -182,7 +182,9 @@ MonthlyReport getMonthlyReport(
 
 class ClinicProfitRow {
   const ClinicProfitRow(this.name, this.revenue, this.doctor, this.clinicShare,
-      [this.lab = 0]);
+      [this.lab = 0, this.frozenExtras = 0]);
+
+  final num frozenExtras;
 
   final String name;
   final num revenue;
@@ -518,7 +520,9 @@ class YearReport {
   );
 
   /// هامش الصافي % من الإيراد (0 عند غياب الإيراد).
-  num get marginPct => revenue == 0 ? 0 : net / revenue * 100;
+  num get totalReceipts => fromCents(toCents(revenue) + toCents(analyses));
+  num get marginPct => totalReceipts == 0 ? 0 : net / totalReceipts * 100;
+  num get marginOffPct => totalReceipts == 0 ? 0 : netOff / totalReceipts * 100;
 }
 
 /// م178 — التقرير السنوي: 12 استدعاءً لـ getMonthlyReport (تطابقاً حرفياً
@@ -587,15 +591,17 @@ YearReport yearReport(
     // م187 — مختبرات الشهر (اللقطات المجمّدة بلا قيمة معمل فلا تزيدها).
     final mLabC = toCents(rep.prosLabCost);
     // م170 — لقطات العيادات المحذوفة تدخل شهرها التاريخي كما في الشهري.
+    var frozenExtrasC = 0;
     for (final f in frozenRowsOf?.call(m) ?? const <ClinicProfitRow>[]) {
       mRevC += toCents(f.revenue);
       mDocC += toCents(f.doctor);
       mClinC += toCents(f.clinicShare);
+      frozenExtrasC += toCents(f.frozenExtras);
     }
     final mExpC = toCents(expensesOf?.call(m) ?? 0);
     // م188 — تحاليل الشهر تُحسب هنا من الصفوف الخام نفسها (لا معامل من
     // المنادي) فيستحيل أن يختلف السنوي عن الشهري.
-    final mAnaC = toCents(analysesRevenue(records, period: m));
+    final mAnaC = toCents(analysesRevenue(records, period: m)) + frozenExtrasC;
     months.add(MonthProfitRow(
       month: m,
       idx: i,
@@ -676,3 +682,10 @@ List<ClinicProfitRow> yearlyClinicRows(
 /// (السنة السابقة صفر أو سالبة فلا معنى للنسبة).
 num? yoyPct(num current, num previous) =>
     previous <= 0 ? null : (current - previous) / previous * 100;
+
+
+/// One integer-minor-unit formula shared by the summary and table.
+num clinicProfitNet({required num clinic,required num revenue, required num lab,
+  required num expenses, required num extras,required bool ratesOn}) =>
+  fromCents((ratesOn ? toCents(clinic) : toCents(revenue)-toCents(lab)) -
+    toCents(expenses)+toCents(extras));

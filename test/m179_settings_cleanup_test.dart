@@ -206,7 +206,7 @@ void main() {
         }, configBase: cfg);
       });
       await openSettings(tester);
-      await openGroup(tester, 'clinic');
+      await openGroup(tester, 'extraRevenue');
       await tester.scrollUntilVisible(
         find.byKey(const Key('tri-anal-price')),
         250,
@@ -224,7 +224,7 @@ void main() {
       // الخروج من الإعدادات ثم العودة — الحقل يجب أن يبقى مملوءاً.
       await leaveSettings(tester);
       await openSettings(tester);
-      await openGroup(tester, 'clinic');
+      await openGroup(tester, 'extraRevenue');
       await tester.scrollUntilVisible(
         find.byKey(const Key('tri-anal-price')),
         250,
@@ -302,7 +302,7 @@ void main() {
         (tester) async {
       await boot(tester);
       await openSettings(tester);
-      await openGroup(tester, 'clinic');
+      await openGroup(tester, 'extraRevenue');
       await tester.scrollUntilVisible(
         find.byKey(const Key('tri-anal-price')),
         250,
@@ -326,7 +326,7 @@ void main() {
       await tester.tap(find.byKey(const Key('settings-section-back')),
           warnIfMissed: false);
       await settle(tester);
-      await openGroup(tester, 'clinic');
+      await openGroup(tester, 'extraRevenue');
       await tester.scrollUntilVisible(
         find.byKey(const Key('tri-anal-price')),
         250,
@@ -346,7 +346,7 @@ void main() {
         (tester) async {
       await boot(tester);
       await openSettings(tester);
-      await openGroup(tester, 'clinic');
+      await openGroup(tester, 'extraRevenue');
       await tester.scrollUntilVisible(
         find.byKey(const Key('tri-anal-price')),
         250,
@@ -364,7 +364,7 @@ void main() {
           reason: 'الخروج المباشر يجب أن يلتزم بالقيمة المكتوبة');
 
       await openSettings(tester);
-      await openGroup(tester, 'clinic');
+      await openGroup(tester, 'extraRevenue');
       await tester.scrollUntilVisible(
         find.byKey(const Key('tri-anal-price')),
         250,

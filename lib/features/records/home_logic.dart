@@ -1452,6 +1452,9 @@ AnalysisIndex buildAnalysisIndex(List<JMap> records) {
   final byPatDay = <String, List<AnalysisLink>>{};
   for (final r in records) {
     if (!jsTruthy(r['isAnalysis'])) continue;
+    // Standalone receipts must never be attached to a same-name visit.
+    if (jsTruthy(r['extraRevenueTypeId']) && !jsTruthy(r['analysisOf'])) continue;
+
     // معرّف سجل التحليل — يُمرَّر في الرابط لإتاحة الحذف المباشر.
     final link = AnalysisLink(
       name: jsTruthy(r['analysisName']) ? '${r['analysisName']}' : 'تحليل',

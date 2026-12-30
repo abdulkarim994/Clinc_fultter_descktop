@@ -244,7 +244,7 @@ void main() {
           t.getCenter(find.byKey(const Key('prof-grand-analyses'))).dx;
       expect((xClinic - xAna).abs(), lessThan(1.0));
       // ولا حصة للطبيب في هذا الصفّ: خليته شرطة.
-      expect(find.text('إيراد التحاليل (+)'), findsOneWidget);
+      expect(find.text('إيرادات إضافية (+)'), findsOneWidget);
     });
 
     testWidgets('صفرٌ ⇒ لا صفّ إطلاقاً (الجدول كما كان)', (t) async {

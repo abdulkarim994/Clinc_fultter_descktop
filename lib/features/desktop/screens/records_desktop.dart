@@ -61,8 +61,7 @@ import '../../patients/patients_tab.dart'
         homeJumpProvider,
         kClinicPageSize, PendingPatientList,
         patientsRevProvider,
-        patientRenameSource,
-        triHistoryCandidates;
+        patientRenameSource;
 import '../../patients/patient_scope_rows.dart' show patientScopedRows;
 import '../../patients/scoped_list_rows.dart' show useScopedClinicQuery;
 import '../../../data/search/patient_search_session.dart'
@@ -76,10 +75,9 @@ import '../../staff/staff_clinics.dart' show staffClinicsOf;
 import '../../appointments/appointments_tab.dart' show apptBookDraftProvider;
 import '../../appointments/appt_lifecycle.dart' show kNoClinic;
 import '../../patients/quick_visit_sheet.dart' show showQuickVisitSheet;
-import '../../finance/analyses_registry.dart' show AnalysesRegistryCard;
+import '../../finance/analyses_registry.dart' show AnalysesRegistryCard, revenueAccessProvider;
 import '../../print/treatment_tables.dart' show formatNumber;
 // م168 — مدخل السجل يظهر بالتفعيل أو بوجود تاريخٍ ظاهر (قبل الإيقاف).
-import '../../settings/analyses3.dart' show triHasVisibleHistory;
 // م170 — بطاقات العيادات المؤرشفة (عرض تاريخي).
 import '../../staff/staff_gate.dart' show gateStaff, staffAllowed;
 import '../desktop_prefs.dart' show desktopPrefsProvider, saveDesktopPref;
@@ -1127,18 +1125,7 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
                 .watch(archivedClinicsShownProvider)
                 .map((e) => e.trim())
                 .toSet(),
-            // م155 — مدخل التحاليل الثلاثية الثابت (خلف علم الميزة).
-            // م168 — أو بوجود تاريخٍ ظاهر قبل الإيقاف (عرضٌ تاريخي فقط).
-            // م470 — صفوفٌ كسولةٌ مقصورة (توأمُ الهاتف) لا الجدولُ كلُّه.
-            showAnalysesEntry:
-                !canonicalSearch &&
-                triHasVisibleHistory(
-                  ref.watch(appConfigProvider),
-                  triHistoryCandidates(
-                    ref.watch(reposProvider),
-                    ref.watch(appConfigProvider),
-                  ),
-                ),
+            showAnalysesEntry: !canonicalSearch && ref.watch(revenueAccessProvider),
             analysesSelected: _analysesOpen,
             onOpenAnalyses: _openAnalyses,
             clinicStripExpanded: clinicStripExpanded,
@@ -1608,14 +1595,14 @@ class _MasterPanel extends StatelessWidget {
                     child: Row(
                       children: [
                         Icon(
-                          Icons.biotech_rounded,
+                          Icons.add_chart_rounded,
                           size: 17,
                           color: BrandColors.green,
                         ),
                         const SizedBox(width: 8),
                         Expanded(
                           child: Text(
-                            'إيراد التحاليل الثلاثية',
+                            'الإيرادات الإضافية للعيادة',
                             style: TextStyle(
                               fontSize: 12.5,
                               fontWeight: FontWeight.w800,

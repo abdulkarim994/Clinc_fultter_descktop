@@ -102,9 +102,9 @@ class FinanceSectionScreen extends ConsumerWidget {
       child: Scaffold(
         backgroundColor: GlassColors.of(context).paper,
         appBar: AppBar(
-          title: Text(item.title),
+          title: Text(item.title,style:const TextStyle(fontWeight:FontWeight.w800,fontSize:18)),
           backgroundColor: GlassColors.of(context).brand,
-          foregroundColor: GlassColors.of(context).goldLight,
+          foregroundColor: Colors.white,
         ),
         // م-مرحلة5 — الخزينة والأرباح والكشف فوقها لافتةُ تغطية البيانات:
         // مدىً لم يكتمل محلياً يُجلب من السحابة («جارٍ جلب البيانات…»)،

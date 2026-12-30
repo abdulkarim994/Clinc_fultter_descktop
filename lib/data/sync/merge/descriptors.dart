@@ -170,6 +170,7 @@ final MergeStrategy configStrategy = MergeStrategy(
     // خطة مريض كاملة، بطاقة طبية كاملة) ورقةً تُحسم بالساعة الأحدث ⇒
     // جهاز يمسح عمل الآخر. الآن: كل مستوى يُدمج مفتاحاً بمفتاح، ومراحل
     // خطة العلاج تُدمج بمعرّفاتها عنصراً بعنصر (تنجو إضافات الجهازين).
+    'extraRevenueTypes': deepStrategy(),
     'clinicRates': deepStrategy(),
     'servicePrices': deepStrategy(),
     'treatmentPlans': deepStrategy(),

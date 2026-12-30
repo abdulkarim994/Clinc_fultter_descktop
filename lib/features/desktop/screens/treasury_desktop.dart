@@ -27,8 +27,6 @@ import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/js_compat.dart';
 import '../../expenses/expenses_report.dart'
     show expenseCategoryLabel, expenseIsCash;
-import '../../finance/analyses_filter.dart'
-    show monthAnalysesRows, monthAnalysesTotals;
 // م-مرحلة5 — لافتةُ تغطية البيانات («جارٍ الجلب…»/«غير مكتملة»).
 import '../../finance/money_tables.dart'
     show MoneyTables;
@@ -118,11 +116,11 @@ class _DesktopTreasuryScreenState
     late final tb = local!;
     late final s = TreasurySlice(
       month,
+      byIncomeDate: true,
       records: tb.records,
       prosthetics: tb.prosthetics,
       debts: tb.debts,
     );
-    late final records = tb.records;
     // المصاريفُ جدولٌ خارجَ جداول المال الثلاثة، وقراءتُه مفهرسةٌ بالشهر
     // (`monthExpenseTotals`) لا مسحاً كاملاً — فتبقى كما هي.
     final repos = ref.watch(reposProvider);
@@ -130,14 +128,13 @@ class _DesktopTreasuryScreenState
     final clinics = ref.watch(clinicsProvider);
     final n = formatNumber;
     final det = staffAllowed('treasury.details');
-    late final anal = monthAnalysesTotals(records, month: month);
+    late final anal = analysesTotals(s);
     late final ex = repos.expenses.monthExpenseTotals(month);
     late final t = treasuryTotals(s);
     // م168 — رؤية التحاليل لهذا الشهر: الأشهر التاريخية (حتى شهر
     // الإيقاف) تبقى ببندها وقيمها، والتالية تختفي كلياً بلا فراغ —
     // ولو كان بند التحاليل محدداً في شهرٍ مخفي يُعامل كلا تحديد.
     final cfg170 = ref.watch(appConfigProvider);
-    final triSee = triVisibleInMonth(cfg170, month);
     // م170 — المؤرشفة ذات النشاط + لقطات المحذوفة المجمدة (عرضٌ فقط).
     final archivedActive = [
       for (final a in archivedClinicsOf(cfg170))
@@ -147,6 +144,9 @@ class _DesktopTreasuryScreenState
     ];
     final frozenRows = frozenRowsForMonth(cfg170, month);
     final frozenTot = frozenTotalsForMonth(cfg170, month);
+    final triSee = triVisibleInMonth(cfg170, month) ||
+       cfg170['extraRevenueTypes'] is Map || (cloud?.analyses ?? anal.total) != 0 ||
+       frozenTot.analCash != 0 || frozenTot.analXfer != 0;
     final effSel = (_sel == 'anal' && !triSee) ? null : _sel;
 
     final saved = ref.watch(desktopPrefsProvider)[_kViewKey];
@@ -278,9 +278,9 @@ class _DesktopTreasuryScreenState
                 padding: const EdgeInsets.only(bottom: 8),
                 child: TreasuryMasterRow(
                   key: const Key('tr2-row-anal'),
-                  icon: Icons.biotech_rounded,
-                  label: 'إيراد التحاليل الثلاثية',
-                  value: det ? '${n(cloud?.analyses ?? (anal.cash + anal.transfer))} $cur' : '—',
+                  icon: Icons.add_chart_rounded,
+                  label: 'الإيرادات الإضافية للعيادة',
+                  value: det ? '${n(cloud?.analyses ?? anal.total)} $cur' : '—',
                   color: BrandColors.green,
                   selected: effSel == 'anal',
                   onTap: () => setState(() => _sel = 'anal'),
@@ -313,7 +313,7 @@ class _DesktopTreasuryScreenState
         } else {
           final remote = request.requireValue;
           final data = remote.tables;
-          final slice = TreasurySlice(month, records: data.records,
+          final slice = TreasurySlice(month, byIncomeDate: true, records: data.records,
               prosthetics: data.prosthetics, debts: data.debts);
           detail = _detail(slice, data, cur, effSel, remote: remote);
         }
@@ -323,7 +323,7 @@ class _DesktopTreasuryScreenState
       id: 'treasury',
       emptyIcon: Icons.account_balance_rounded,
       emptyTitle: 'اختر بنداً لعرض جدوله',
-      emptyHint: 'اضغط عيادةً أو التحاليل أو المصروفات من القائمة',
+      emptyHint: 'اختر عيادة أو الإيرادات الإضافية أو المصروفات',
       masterWidth: 380,
       minMasterWidth: 320,
       maxMasterWidth: 520,
@@ -352,7 +352,7 @@ class _DesktopTreasuryScreenState
           '• إيراد كاش: ${n(v('cash'))} $cur\n'
           '• إيراد تحويل: ${n(v('xfer'))} $cur\n'
           '• تركيبات (كاش/تحويل): ${n(v('prosCash'))} / ${n(v('prosXfer'))} $cur\n'
-          '• تحاليل ثلاثية (كاش/تحويل): ${n(v('analCash'))} / ${n(v('analXfer'))} $cur\n'
+          '• إيرادات إضافية (كاش/تحويل): ${n(v('analCash'))} / ${n(v('analXfer'))} $cur\n'
           '• أرباح: الإيراد ${n(v('revenue'))} — الطبيب ${n(v('doctor'))} — '
           'العيادة ${n(v('clinicShare'))} $cur',
           style: const TextStyle(fontSize: 12.5),
@@ -370,19 +370,18 @@ class _DesktopTreasuryScreenState
 
   // م168 — البند المعروض يُمرَّر صراحةً (effSel) بدل قراءة _sel مباشرة.
   Widget _detail(TreasurySlice s, MoneyTables tb, String cur, String sel, {TreasuryDetail? remote}) {
-    final records = tb.records;
     final isClinic = sel.startsWith('c:');
     final clinic = isClinic ? sel.substring(2) : '';
     final title = isClinic
         ? clinic
         : sel == 'anal'
-            ? 'إيراد التحاليل الثلاثية'
+            ? 'الإيرادات الإضافية للعيادة'
             : 'المصروفات';
 
     final rows = isClinic
         ? clinicMonthMoves(s, clinic)
         : sel == 'anal'
-            ? monthAnalysesRows(records, month: s.month)
+            ? s.analyses
             : <_JMap>[
                 for (final e
                     in remote?.expenses ?? ref.watch(reposProvider).expenses.getByMonth(s.month))

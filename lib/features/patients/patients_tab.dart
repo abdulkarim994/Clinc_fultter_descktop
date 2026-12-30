@@ -46,9 +46,9 @@ import 'orphan_groups.dart' show dropOrphanPatientGroups;
 import 'patient_scope_rows.dart' show patientScopedRows;
 import 'scoped_list_rows.dart';
 import '../finance/analyses_registry.dart'
-    show AnalysesRegistryEntry, AnalysesRegistryScreen;
+    show AnalysesRegistryEntry, AnalysesRegistryScreen, revenueAccessProvider;
 // م168 — مدخل السجل يظهر بالتفعيل أو بوجود تاريخٍ ظاهر (قبل الإيقاف).
-import '../settings/analyses3.dart' show triDisabledOn, triHasVisibleHistory;
+import '../settings/analyses3.dart' show triDisabledOn;
 // م170 — بطاقات العيادات المؤرشفة (عرض تاريخي).
 import '../appointments/appointments_tab.dart'
     show apptBookDraftProvider, apptRevProvider;
@@ -730,7 +730,7 @@ final clinicCardsProvider = Provider.family<List<ClinicCard>, ClinicCardsKey>((
   );
 });
 
-/// م470 — صفوفُ «التحاليل» التي قد يحتاجها [triHasVisibleHistory]، **كسولةً**.
+/// م470 — صفوفُ «التحاليل» التي قد يحتاجها `triHasVisibleHistory`، **كسولةً**.
 ///
 /// الدالّةُ لا تمرّ على الصفوف أصلاً في الحالتين الغالبتين (الميزةُ مفعّلة،
 /// أو لم تُوقَف قطّ) — فالاستعلامُ لا يجري إلا إن بدأ التكرار. والمجموعةُ
@@ -1142,19 +1142,8 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
           ),
         ],
         const SizedBox(height: 12),
-        // م154 — مدخل «إيراد التحاليل الثلاثية»: السجل الدائم انتقل من
-        // الخزينة إلى السجلات (قرار المالك) — يظهر حين الميزة مفعّلة.
-        // م168 — أو حين يوجد تاريخُ تحاليلَ سابقٌ لتاريخ الإيقاف (عرضٌ
-        // تاريخي فقط — البيانات القديمة تبقى وصولة ولا مدخل بلا تاريخ).
-        // م470 — صفوفٌ كسولةٌ مقصورة لا الجدولُ كلُّه (انظر المولّد).
-        if (!searching &&
-            triHasVisibleHistory(
-              ref.watch(appConfigProvider),
-              triHistoryCandidates(
-                ref.watch(reposProvider),
-                ref.watch(appConfigProvider),
-              ),
-            )) ...[
+        // The unified registry also works when triple analysis is disabled.
+        if (!searching && ref.watch(revenueAccessProvider)) ...[
           AnalysesRegistryEntry(
             onTap: () => Navigator.of(context).push(
               MaterialPageRoute(builder: (_) => const AnalysesRegistryScreen()),

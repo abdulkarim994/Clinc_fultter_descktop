@@ -210,6 +210,7 @@ bool addAnalysisToVisit(
     'isPros': 0,
     'isDebtPayment': 0,
     'analysisName': kTriAnalysesName,
+    'extraRevenueTypeId':'tri',
     'analysisOf': analysisOf,
     // م187 — أثرُ التجاوز على الصف (عددٌ لا منطقيّ) للتتبّع لاحقاً.
     if (overrideWarn) 'triOverride': 1,
@@ -859,6 +860,7 @@ SaveRecordResult saveNewRecord(
           'isPros': 0,
           'isDebtPayment': 0,
           'analysisName': an.name,
+          if (an.name == kTriAnalysesName) 'extraRevenueTypeId':'tri',
           'analysisOf': entryId,
           // م187 — تجاوزُ تحذيرٍ (هوية غير مؤكَّدة) يُوسم للتتبّع.
           if (aGate.isWarning) 'triOverride': 1,

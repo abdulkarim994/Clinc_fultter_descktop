@@ -388,10 +388,19 @@ List<Map<String, Object?>> _closedRangeRows(
         ')');
     extraParams.addAll([...clinics, ...clinics]);
   }
+  // Keep the common range indexed. Only receipts may be collected in
+  // a different month. Testing rowid also handles a receipt matching both.
+  final carry = repo.tableName == 'records';
+  final carried = carry ? r'''
+      OR rowid IN (
+        SELECT rowid FROM records WHERE _deleted=0
+        AND CASE WHEN json_valid(data) THEN json_extract(data, '$.isAnalysis') END IS NOT NULL
+        AND CASE WHEN json_valid(data) THEN json_extract(data, '$.incomeDate') END BETWEEN ? AND ?
+      )''' : '';
   final rows = db.query(
     'SELECT * FROM ${repo.tableName} WHERE _deleted = 0 '
-    'AND ((date >= ? AND date <= ?)$nullDay)$extra${oc.sql} ORDER BY rowid',
-    [from, to, ...extraParams, ...oc.params],
+    'AND ((date >= ? AND date <= ?)$nullDay$carried)$extra${oc.sql} ORDER BY rowid',
+    [from, to, if (carry) ...[from,to], ...extraParams, ...oc.params],
   );
   return [for (final r in rows) parseRowDataInPlace(r)];
 }

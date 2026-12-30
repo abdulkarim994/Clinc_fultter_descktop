@@ -48,6 +48,8 @@ import '../../core/theme/phone_glass_theme.dart';
 import '../../core/display_prefs.dart' show applyDisplayPrefs;
 import '../labs/lab_logo.dart';
 import 'system_health.dart';
+import 'revenue_settings.dart';
+import '../finance/extra_revenue.dart';
 import 'recycle_section.dart';
 import 'app_update_card.dart' show AppUpdateCard;
 import 'data_export_card.dart' show DataExportCard;
@@ -631,7 +633,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     // Keep the outer scroll view, account controls and renewal accessible.
     final viewOnly = ref.watch(subscriptionReadOnlyProvider) && const {
       'center', 'clinic', 'medical', 'rates', 'booking', 'booking-alerts',
-      'camera-scan', 'notif', 'expenses', 'theme', 'wa', 'labs',
+      'camera-scan', 'notif', 'extraRevenue', 'expenses', 'theme', 'wa', 'labs',
     }.contains(section?.id);
     // م163 — النمط أ «الصندوق الناعم» (قرار المالك): سمة حقول مركزية
     // تعيد تصميم كل حقول الإعدادات وقوائمها دفعةً واحدة — خلفية ناعمة
@@ -684,6 +686,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               Container(
                 key: const Key('settings-header'),
                 decoration: BoxDecoration(
+                  borderRadius:const BorderRadius.vertical(bottom:Radius.circular(22)),
                   gradient: GlassColors.of(context).brandGradient,
                 ),
                 padding: EdgeInsets.only(
@@ -768,7 +771,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                               _glass(child: const StaffAccountCard()),
                               const SizedBox(height: 6),
                             ],
-                            for (final s in _sections) _hubRow(s),
+                            ..._groupedSettings(),
                             // م64 — مجموعة «السحابة والترحيل» أُزيلت: الاتصال السحابي
                             // يُبنى وقت البناء (dart-define) ومحرك المزامنة يعمل تلقائياً
                             // بلا حاجة لمحرر داخل التطبيق أو أداة ترحيل.
@@ -830,6 +833,33 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   /// نسخة التطبيق وحالة المزامنة (v28) + التواصل مع المطور — كانتا
   /// بطاقتين أسفل القائمة الرئيسية وانتقلتا قسماً مستقلاً بطلب المالك.
   // ignore: unused_element_parameter
+  Iterable<Widget> _groupedSettings() sync* {
+    const groups = {
+      'المركز والعمل اليومي': ['center','clinic','extraRevenue','expenses','rates','medical','labs','booking','booking-alerts','filecodes'],
+      'الحساب والصلاحيات': ['account','subscription','clinic-accounts','staff','protect'],
+      'البيانات والصيانة': ['health','storage','recycle'],
+      'التفضيلات والدعم': ['theme','notif','wa','printer','camera-scan','about'],
+    };
+    final sections = {for (final s in _sections) s.id:s};
+    for(final group in groups.entries){
+      final ids = group.value.where(sections.containsKey);
+      if (ids.isEmpty) continue;
+      yield Padding(padding: const EdgeInsets.fromLTRB(12,18,12,6), child:Text(group.key,
+        style: TextStyle(color:GlassColors.of(context).brandText,fontSize:14,fontWeight:FontWeight.w900)));
+      yield Material(
+        borderRadius: BorderRadius.circular(20),
+        color:GlassColors.of(context).surface,
+        child:Column(children:[
+          for(final id in ids)...[
+            if(id!=ids.first)Divider(indent:58,endIndent:12,height:1,color:GlassColors.of(context).line),
+            _hubRow(sections[id]!),
+          ],
+        ]));
+      sections.removeWhere((id,_)=>group.value.contains(id));
+    }
+    for(final s in sections.values) { yield _hubRow(s); }
+  }
+
   Widget _aboutBody(JMap cfg) {
     // م179 — بطاقة «حالة التطبيق والمزامنة» أُلغيت (قرار المالك): زالت
     // أسطر آخر مزامنة والتغييرات غير المدفوعة. ويبقى **سطر نسخة التطبيق**
@@ -840,7 +870,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         // ── تنبيه الصفوف المحجورة (م77) — عند وجودها فقط ──
-        _quarantineGlass(),
         // ── نسخة التطبيق ──
         _glass(
           child: Row(
@@ -1139,7 +1168,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       icon: Icons.restore_from_trash_outlined,
       iconColor: null,
       title: 'سلة المحذوفات',
-      sub: 'استعادة الزيارات والمواعيد والمصروفات والديون المحذوفة على هذا الجهاز',
+      sub: 'استعادة الزيارات والإيرادات والمصروفات والديون والمواعيد المحذوفة',
       body: (_) => RecycleSection(key: ValueKey(ref.watch(accountEpochProvider))),
     ),
     // المرحلة د — «الاشتراك والترخيص»: للحسابات السحابية وحدها (بلا اتصال
@@ -1245,6 +1274,21 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       body: _notifBody,
     ),
     (
+      id: 'extraRevenue',
+      icon: Icons.add_chart_rounded,
+      iconColor: null,
+      title: revenueTitle,
+      sub: 'أنواع الإيرادات وأسعارها وإعدادات التحليل الثلاثي',
+      body: (cfg) {
+        final staff = ref.watch(currentStaffProvider);
+        if (staff != null && !staffIsAdmin(staff)) return const Text('متاح للإدارة فقط');
+        return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children:[
+          _glass(child: RevenueSettings(onSave:(type)=>_update((c)=>withRevenueType(c,type)))),
+          _analysesCard(cfg),
+        ]);
+      },
+    ),
+    (
       id: 'expenses',
       icon: Icons.account_balance_wallet_rounded,
       iconColor: null,
@@ -1274,8 +1318,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       id: 'storage',
       icon: Icons.cloud_rounded,
       iconColor: null,
-      title: 'التخزين والنسخ الاحتياطي',
-      sub: 'الأرشفة الباردة، المزامنة، النسخ الاحتياطي',
+      title: 'التخزين والمزامنة',
+      sub: 'مساحة الصور، الأرشفة والمزامنة التلقائية',
       body: _storageBody,
     ),
     (
@@ -1326,7 +1370,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       icon: Icons.info_outline_rounded,
       iconColor: null,
       title: 'حول التطبيق',
-      sub: 'نسخة التطبيق، حالة المزامنة، التواصل مع المطور',
+      sub: 'الإصدار والتحديثات والتواصل مع المطور',
       body: _aboutBody,
     ),
   ];
@@ -2156,7 +2200,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         // ── نظام «التحاليل» (دخل مخبري خاص بالعيادة، معزول مالياً) ──
         // بطاقةٌ بنمط المعالجات: اسم + سعر + مفتاح تفعيل + حذف لكل تحليل،
         // وحقل إضافة. كل عنصرٍ خريطةٌ بمعرّفٍ ثابت (لا قبور عند التعديل).
-        _analysesCard(cfg),
+
 
         // م34 — المعالجة الافتراضية المختارة في الواجهة الرئيسية (توأم
         // SettingsGeneral.saveDefaultTreatment): الفارغ = الأولى في القائمة.
@@ -2899,7 +2943,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 Text(
                   'سيُحذف نهائياً من هذا الجهاز والسحابة وكل الأجهزة:\n'
                   '• ${inv.records} سجل مريض'
-                  '${inv.analyses > 0 ? ' (+ ${inv.analyses} تحليلاً ثلاثياً)' : ''}\n'
+                  '${inv.analyses > 0 ? ' (+ ${inv.analyses} إيرادًا إضافيًا)' : ''}\n'
                   '• ${inv.pros} تركيبة\n'
                   '• ${inv.debts} دين\n'
                   '• ${inv.appts} موعد حجز\n'
@@ -5399,6 +5443,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   Widget _storageBody(JMap cfg) {
     return Column(
       children: [
+        _quarantineGlass(),
         // م134 — بطاقة حصة تخزين صور الأشعة (المرحلة ٣): شريط الاستهلاك
         // وتحذيرات 80/90/100٪. تُعرض في الوضع السحابي فقط (الحصة تُدار سحابياً).
         // م352 — وتختفي كلياً حين تُوقَف الأشعةُ للحساب (من الخطة أو اللوحة):

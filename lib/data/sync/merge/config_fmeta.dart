@@ -23,6 +23,7 @@ const String kConfigFMetaKey = '_fmeta';
 const List<String> kStampedConfigKeys = [
   'treatmentPlans',
   'patientMedical',
+  'extraRevenueTypes',
   'clinicRates',
   'servicePrices',
 ];

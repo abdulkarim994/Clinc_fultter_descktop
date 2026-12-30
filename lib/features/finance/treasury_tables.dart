@@ -34,6 +34,7 @@ import 'scoped_money_reads.dart'
     show prosCaseDetailTablesFor, prosCaseDetailTablesProvider, prosCaseKeyOf;
 import '../../core/money.dart' show fromCents, toCents;
 import 'treasury_balance.dart';
+import 'extra_revenue.dart';
 import 'treasury_logic.dart'
     show
         ProsCaseRow,
@@ -159,7 +160,7 @@ class TreasuryMasterRow extends StatelessWidget {
               Expanded(
                 child: Text(
                   label,
-                  maxLines: 1,
+                  maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
                     fontSize: 12.5,
@@ -279,6 +280,15 @@ class _TreasuryMovesTableState extends ConsumerState<TreasuryMovesTable> {
   }
 
   // م-مرحلة5 — المصنِّف الموحّد: «نقد»/«نقدي» تُعرض وتُفلتر كاشاً.
+  String _moveDay(_JMap row) => jsTruthy(row['isAnalysis'])
+      ? revenueDay(row) : '${row['date'] ?? ''}';
+
+  String _moveName(_JMap r) {
+    final name='${r['name'] ?? r['patient_name'] ?? r['title'] ?? ''}'.trim();
+    if(!jsTruthy(r['isAnalysis']))return name;
+    return [revenueLabel(r),if(name.isNotEmpty)name].join(' · ');
+  }
+
   String _payOf(_JMap r) =>
       isCashPayment(r['_pay'] ?? r['payment']) ? 'كاش' : 'تحويل';
 
@@ -289,7 +299,7 @@ class _TreasuryMovesTableState extends ConsumerState<TreasuryMovesTable> {
         if ((_pay == 'all' ||
                 (_pay == 'cash' ? _payOf(r) == 'كاش' : _payOf(r) != 'كاش')) &&
             (q.isEmpty ||
-                '${r['name'] ?? r['patient_name'] ?? r['title'] ?? ''}'
+                _moveName(r)
                     .contains(q)))
           r,
     ]..sort(
@@ -297,16 +307,16 @@ class _TreasuryMovesTableState extends ConsumerState<TreasuryMovesTable> {
           ? '${a['name'] ?? a['patient_name'] ?? ''}'.compareTo(
               '${b['name'] ?? b['patient_name'] ?? ''}',
             )
-          : '${b['date'] ?? ''}'.compareTo('${a['date'] ?? ''}'),
+          : _moveDay(b).compareTo(_moveDay(a)),
     );
   }
 
   num get _visibleTotal {
-    num s = 0;
+    var s = 0;
     for (final r in _visible) {
-      s += jsNumOr0(r['amount']);
+      s += toCents(r['amount']);
     }
-    return s;
+    return fromCents(s);
   }
 
   Future<void> _print() async {
@@ -358,8 +368,8 @@ class _TreasuryMovesTableState extends ConsumerState<TreasuryMovesTable> {
       rows: [
         for (final r in rows)
           [
-            '${r['date'] ?? ''}',
-            '${r['name'] ?? r['patient_name'] ?? r['title'] ?? ''}',
+            _moveDay(r),
+            _moveName(r),
             _payOf(r),
             '${n(jsNumOr0(r['amount']))} $cur',
           ],
@@ -592,7 +602,7 @@ class _TreasuryMovesTableState extends ConsumerState<TreasuryMovesTable> {
                     SizedBox(
                       width: widget.dense ? 74 : _wDate,
                       child: Text(
-                        '${r['date'] ?? ''}',
+                        _moveDay(r),
                         style: TextStyle(
                           fontSize: fs - 1,
                           fontWeight: FontWeight.w700,
@@ -608,7 +618,7 @@ class _TreasuryMovesTableState extends ConsumerState<TreasuryMovesTable> {
                       // إشعار داكن صغير لا توسيع صف. (بطاقة الحالة لا تُلفّ —
                       // صفّها InkWell يفتح التفاصيل: م173).
                       child: Text(
-                        '${r['name'] ?? r['patient_name'] ?? r['title'] ?? ''}',
+                        _moveName(r),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
@@ -617,7 +627,7 @@ class _TreasuryMovesTableState extends ConsumerState<TreasuryMovesTable> {
                         ),
                       ).withFullTextOnTap(
                         context,
-                        '${r['name'] ?? r['patient_name'] ?? r['title'] ?? ''}',
+                        _moveName(r),
                       ),
                     ),
                     if (widget.showService)
@@ -2033,7 +2043,7 @@ class TreasuryTotalsTable extends ConsumerWidget {
       r('إيراد العيادات', clinicsCash, clinicsXfer, _both(clinicsCash, clinicsXfer)),
       r('التركيبات (المدفوع)', prosCash, prosXfer, _both(prosCash, prosXfer)),
       if (showAnal)
-        r('إيراد التحاليل الثلاثية', analCash, analXfer, _both(analCash, analXfer)),
+        r('الإيرادات الإضافية للعيادة', analCash, analXfer, _both(analCash, analXfer)),
       r('المصروفات', expCash, expXfer, expTotal),
     ];
     final net = _movement;
@@ -2224,7 +2234,7 @@ class TreasuryTotalsTable extends ConsumerWidget {
             if (showAnal) ...[
               Divider(height: 1, color: BrandColors.tableLineBlue),
               row(
-                'إيراد التحاليل الثلاثية',
+                'الإيرادات الإضافية للعيادة',
                 analCash,
                 analXfer,
                 _both(analCash, analXfer),

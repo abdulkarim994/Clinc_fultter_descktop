@@ -28,7 +28,6 @@ import '../../core/utils/js_compat.dart';
 import '../expenses/expenses_report.dart' show expenseCategoryLabel;
 import '../print/treatment_tables.dart' show formatNumber;
 import '../staff/staff_gate.dart' show staffAllowed;
-import 'analyses_filter.dart' show monthAnalysesRows, monthAnalysesTotals;
 // م168 — رؤية الشهر المركزية للتحاليل (اختفاء شامل بعد تاريخ الإيقاف).
 import '../settings/analyses3.dart' show triVisibleInMonth;
 // م170 — العيادات المؤرشفة (عرض تاريخي) واللقطات المجمدة للمحذوفة.
@@ -59,11 +58,12 @@ class _TreasurySectionState extends ConsumerState<TreasurySection> {
     //
     // م280/ي-1 — والمصدرُ صار **مقصوراً على الشهر المعروض** خلف مفتاحٍ
     // مطفأ. وهذه الشاشةُ مؤهَّلةٌ لأن **كلَّ** ما تعرضه محسوبٌ على شهرٍ
-    // واحدٍ بالضبط: الشريحةُ نفسُها، و`monthAnalysesTotals(month:)`،
+    // واحدٍ بالضبط: الشريحةُ نفسُها، وإيرادات يوم القبض،
     // و`monthExpenseTotals` (مفهرسةٌ بالشهر أصلاً). والمفتاحُ مطفأٌ ⇒
     // يُعاد الكائنُ الكاملُ حرفياً فلا يتغيّر شيء.
     return TreasurySlice(
       _month,
+      byIncomeDate: true,
       records: _tables.records,
       prosthetics: _tables.prosthetics,
       debts: _tables.debts,
@@ -83,19 +83,16 @@ class _TreasurySectionState extends ConsumerState<TreasurySection> {
     final cloud = overview?.value;
     late final s = _slice();
     final repos = ref.watch(reposProvider);
-    // نفسُ المصدر المقصور — و`monthAnalysesTotals` تُصفّي بالشهر نفسِه.
-    late final records = _tables.records;
     final cur = ref.watch(currencyProvider);
     final clinics = ref.watch(clinicsProvider);
     final n = formatNumber;
     final det = staffAllowed('treasury.details');
-    late final anal = monthAnalysesTotals(records, month: month);
+    late final anal = analysesTotals(s);
     late final ex = repos.expenses.monthExpenseTotals(month);
     late final t = treasuryTotals(s);
     // م168 — رؤية التحاليل لهذا الشهر: الأشهر التاريخية (حتى شهر
     // الإيقاف) تبقى ببطاقتها وقيمها، والتالية تختفي كلياً بلا فراغ.
     final cfg170 = ref.watch(appConfigProvider);
-    final triSee = triVisibleInMonth(cfg170, month);
     // م170 — العيادات المؤرشفة ذات نشاطٍ بالشهر (صفوفها التاريخية باقية)
     // + صفوف العيادات المحذوفة من لقطاتها المجمدة (عرضٌ فقط).
     final archivedActive = [
@@ -106,6 +103,9 @@ class _TreasurySectionState extends ConsumerState<TreasurySection> {
     ];
     final frozenRows = frozenRowsForMonth(cfg170, month);
     final frozenTot = frozenTotalsForMonth(cfg170, month);
+    final triSee = triVisibleInMonth(cfg170, month) ||
+       cfg170['extraRevenueTypes'] is Map || (cloud?.analyses ?? anal.total) != 0 ||
+       frozenTot.analCash != 0 || frozenTot.analXfer != 0;
 
     return ListView(
       key: const Key('treasury-main'),
@@ -205,9 +205,9 @@ class _TreasurySectionState extends ConsumerState<TreasurySection> {
           if (triSee) ...[
             TreasuryMasterRow(
               key: const Key('tr2-row-anal'),
-              icon: Icons.biotech_rounded,
-              label: 'إيراد التحاليل الثلاثية',
-              value: det ? '${n(cloud?.analyses ?? (anal.cash + anal.transfer))} $cur' : '—',
+              icon: Icons.add_chart_rounded,
+              label: 'الإيرادات الإضافية للعيادة',
+              value: det ? '${n(cloud?.analyses ?? anal.total)} $cur' : '—',
               color: GlassColors.of(context).green,
               onTap: () => _openDetail(context, month, 'anal'),
             ),
@@ -240,7 +240,7 @@ class _TreasurySectionState extends ConsumerState<TreasurySection> {
           '• إيراد كاش: ${n(v('cash'))} $cur\n'
           '• إيراد تحويل: ${n(v('xfer'))} $cur\n'
           '• تركيبات (كاش/تحويل): ${n(v('prosCash'))} / ${n(v('prosXfer'))} $cur\n'
-          '• تحاليل ثلاثية (كاش/تحويل): ${n(v('analCash'))} / ${n(v('analXfer'))} $cur\n'
+          '• إيرادات إضافية (كاش/تحويل): ${n(v('analCash'))} / ${n(v('analXfer'))} $cur\n'
           '• أرباح: الإيراد ${n(v('revenue'))} — الطبيب ${n(v('doctor'))} — '
           'العيادة ${n(v('clinicShare'))} $cur',
           style: const TextStyle(fontSize: 12.5),
@@ -333,23 +333,23 @@ class _TreasuryDetailScreenState
     final repos = ref.watch(reposProvider);
     final s = TreasurySlice(
       widget.month,
+      byIncomeDate: true,
       records: tb.records,
       prosthetics: tb.prosthetics,
       debts: tb.debts,
     );
-    final records = tb.records;
     final isClinic = widget.sel.startsWith('c:');
     final clinic = isClinic ? widget.sel.substring(2) : '';
     final title = isClinic
         ? clinic
         : widget.sel == 'anal'
-            ? 'إيراد التحاليل الثلاثية'
+            ? 'الإيرادات الإضافية للعيادة'
             : 'المصروفات';
 
     final rows = isClinic
         ? clinicMonthMoves(s, clinic)
         : widget.sel == 'anal'
-            ? monthAnalysesRows(records, month: widget.month)
+            ? s.analyses
             : <_JMap>[
                 for (final e in remote?.expenses ?? repos.expenses.getByMonth(widget.month))
                   {

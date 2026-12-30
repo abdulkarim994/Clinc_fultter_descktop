@@ -134,7 +134,7 @@ void main() {
       expect(navRect.top, lessThan(patientsRect.bottom));
       final panel = tester.widget<Container>(find.byKey(_glassPanel));
       final decoration = panel.decoration! as BoxDecoration;
-      expect((decoration.color!).a, closeTo(.18, .001));
+      expect((decoration.color!).a, closeTo(.36, .001));
       final before = tester.widget<AnimatedPositionedDirectional>(
         find.byKey(_pill),
       );

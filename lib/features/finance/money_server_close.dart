@@ -132,13 +132,14 @@ Map<String, String> moneyParityDiff(MonthMoney server, MonthMoney local) =>
     final cl = f['report/clinicTotal'] ?? 0;
     final lb = f['report/prosLabCost'] ?? 0;
     final ex = f['exp/total'] ?? 0;
-    final an = f['yr/analyses'] ?? 0;
+    var an = f['yr/analyses'] ?? 0;
     var rv = r, dv = d, cv = cl;
     // عياداتٌ محذوفةٌ مجمّدة (م170): كما في buildHybridYearView تماماً.
     for (final fz in frozenRowsOf?.call(m) ?? const <ClinicProfitRow>[]) {
       rv += toCents(fz.revenue);
       dv += toCents(fz.doctor);
       cv += toCents(fz.clinicShare);
+      an += toCents(fz.frozenExtras);
       final a = acc.putIfAbsent(fz.name, () => [0, 0, 0, 0]);
       a[0] += toCents(fz.revenue);
       a[1] += toCents(fz.doctor);

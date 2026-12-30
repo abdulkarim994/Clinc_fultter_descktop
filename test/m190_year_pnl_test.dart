@@ -107,7 +107,7 @@ void main() {
         'الطبيب',
         'العيادة',
         'المصروفات',
-        'التحاليل',
+        'إضافية',
         'صافي العيادة',
       ]) {
         expect(find.text(h), findsOneWidget, reason: 'العمود «$h» غائب');
@@ -117,7 +117,7 @@ void main() {
       final xLab = t.getCenter(find.text('المختبرات')).dx;
       final xAfter = t.getCenter(find.text('بعد المختبرات')).dx;
       final xExp = t.getCenter(find.text('المصروفات')).dx;
-      final xAnal = t.getCenter(find.text('التحاليل')).dx;
+      final xAnal = t.getCenter(find.text('إضافية')).dx;
       final xNet = t.getCenter(find.text('صافي العيادة')).dx;
       expect(xRev, greaterThan(xLab));
       expect(xLab, greaterThan(xAfter));
@@ -129,7 +129,7 @@ void main() {
       await pumpTable(t, rep: buildReport());
       expect(find.text('قيمة المختبرات (−)'), findsNothing);
       expect(find.text('صافي بعد المختبرات'), findsNothing);
-      expect(find.text('إيراد التحاليل (+) — للعيادة'), findsNothing);
+      expect(find.text('إيرادات إضافية (+) — للعيادة'), findsNothing);
     });
 
     testWidgets('عمودا المختبرات والتحاليل يغيبان حين لا قيمة لهما',
@@ -138,7 +138,7 @@ void main() {
           t, rep: buildReport(withLab: false, withAnal: false));
       expect(find.text('المختبرات'), findsNothing);
       expect(find.text('بعد المختبرات'), findsNothing);
-      expect(find.text('التحاليل'), findsNothing);
+      expect(find.text('إضافية'), findsNothing);
       // وتبقى بقية الأعمدة كما هي.
       expect(find.text('المصروفات'), findsOneWidget);
       expect(find.text('صافي العيادة'), findsOneWidget);
@@ -176,7 +176,7 @@ void main() {
       await t.pumpAndSettle();
       expect(find.byKey(const Key('prof-pnl-net-help')), findsOneWidget);
       expect(find.text('− قيمة المختبرات'), findsOneWidget);
-      expect(find.text('+ إيراد التحاليل (للعيادة)'), findsOneWidget);
+      expect(find.text('+ إيرادات إضافية (للعيادة)'), findsOneWidget);
       expect(find.text('صافي إيراد العيادة'), findsOneWidget);
       await t.tap(find.byKey(const Key('prof-pnl-net-help-ok')));
       await t.pumpAndSettle();

@@ -632,3 +632,10 @@ class ProfileSlice {
   final Map<String, dynamic>? next;
   final int? count;
 }
+
+
+/// Owner-only, on-demand history. Does not advance the main sync watermark.
+typedef RevenuePage = ({List<PullRow> rows, JsonMap? next});
+abstract interface class RevenueHistoryTransport {
+  Future<RevenuePage> revenuePage(String owner, JsonMap? after);
+}

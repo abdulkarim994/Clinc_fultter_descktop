@@ -8,6 +8,8 @@ on:
       - 'lib/core/widgets/money_input.dart'
       - 'lib/data/cloud/money_close_transport.dart'
       - 'tool/check_close_zones.sql'
+      - 'tool/check_extra_revenues.sql'
+      - 'supabase/migrations/*_clinic_extra_revenues.sql'
       - 'supabase/migrations/*_clinic_close_zones.sql'
       - 'lib/app/providers.dart'
       - 'lib/core/utils/js_compat.dart'

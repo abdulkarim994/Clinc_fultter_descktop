@@ -6,9 +6,10 @@
 ///  للهمزات والتاء المربوطة (نفس اصطلاح البحث العام في المشروع).
 library;
 
+import 'extra_revenue.dart';
+
 import '../../core/finance/cash_payment.dart' show isCashPayment;
 import '../../core/money.dart' show fromCents, toCents;
-import '../../core/utils/ar_normalize.dart' show arNorm;
 import '../../core/utils/js_compat.dart' show jsNumOr0;
 
 /// فلتر بنود التحاليل بالوضع والاستعلام النصي.
@@ -39,9 +40,10 @@ List<Map<String, Object?>> filterAnalysesRows(
   required String query,
   required String mode,
   String clinic = '',
+  String typeId = '',
 }) {
   // تطبيع نص البحث مرة واحدة لتجنب التكرار داخل الحلقة
-  final normQ = arNorm(query.trim());
+  final normQ = typeNameKey(query);
   final wantClinic = clinic.trim();
 
   return [
@@ -49,7 +51,7 @@ List<Map<String, Object?>> filterAnalysesRows(
       // ── فلتر العيادة (م149) ──────────────────────────────────────────────
       if (wantClinic.isEmpty || _clinicMatch(r, wantClinic))
         // ── فلتر طريقة الدفع ───────────────────────────────────────────────
-        if (_modeMatch(r, mode))
+        if ((typeId.isEmpty || revenueId(r) == typeId) && _modeMatch(r, mode))
           // ── فلتر النص ────────────────────────────────────────────────────
           if (normQ.isEmpty || _textMatch(r, normQ)) r,
   ];
@@ -73,7 +75,7 @@ List<Map<String, Object?>> currentMonthRows(
   final prefix = today.length >= 7 ? today.substring(0, 7) : today;
   return [
     for (final r in rows)
-      if ('${r['date'] ?? ''}'.startsWith(prefix)) r,
+      if (revenueDay(r).startsWith(prefix)) r,
   ];
 }
 
@@ -104,14 +106,10 @@ List<Map<String, Object?>> monthAnalysesRows(
     if (!isAnal) continue;
     final id = '${r['id'] ?? ''}';
     if (id.isEmpty || id == 'null' || !seen.add(id)) continue;
-    final effDay = ('${r['incomeDate'] ?? ''}'.trim().isNotEmpty &&
-            '${r['incomeDate']}' != 'null')
-        ? '${r['incomeDate']}'
-        : '${r['date'] ?? ''}';
-    if (!effDay.startsWith(month)) continue;
+    if (!revenueDay(r).startsWith(month)) continue;
     out.add(r);
   }
-  out.sort((a, b) => '${b['date'] ?? ''}'.compareTo('${a['date'] ?? ''}'));
+  out.sort((a,b) => revenueDay(b).compareTo(revenueDay(a)));
   return out;
 }
 
@@ -148,11 +146,8 @@ bool _modeMatch(Map<String, Object?> r, String mode) {
 /// يتحقق من تطابق الصف مع نص البحث المُطبَّع [normQ] على حقلَي الاسم والتحليل.
 bool _textMatch(Map<String, Object?> r, String normQ) {
   // اسم المريض — نفس الاصطلاحين المستعمَلين في filteredDetailItems
-  final name = arNorm('${r['name'] ?? r['patient_name'] ?? ''}');
-  if (name.contains(normQ)) return true;
-
-  // اسم التحليل — الحقلان المستعمَلان في _analDetailTile
-  final analysis =
-      arNorm('${r['analysisName'] ?? r['service'] ?? ''}');
-  return analysis.contains(normQ);
+  for (final value in [r['name'],r['patient_name'],revenueLabel(r),r['phone'],r['extraRevenueNote'],revenueClinic(r)]) {
+    if (value != null && typeNameKey('$value').contains(normQ)) return true;
+  }
+  return false;
 }

@@ -32,6 +32,8 @@
 ///  ديون» كلتيهما. «دين» القديمة مرادفٌ لـ«دفعات ديون».
 library;
 
+import 'extra_revenue.dart' show revenueDay;
+
 import '../../core/finance/cash_payment.dart' show isCashPayment;
 import '../../core/locked_services.dart' show isDocumentationOnly;
 import '../../core/money.dart' show fromCents, toCents;
@@ -45,7 +47,7 @@ typedef JMap = Map<String, Object?>;
 const kStatementKindVisit = 'علاجات';
 const kStatementKindPros = 'تركيبات';
 const kStatementKindDebtPay = 'دفعات ديون';
-const kStatementKindAnalysis = 'تحاليل';
+const kStatementKindAnalysis = 'إيرادات إضافية';
 
 /// ترتيبُ رقائق «النوع» في الفلاتر.
 const kStatementKinds = [
@@ -176,17 +178,22 @@ List<StatementGroup> financialStatement(
     ));
   }
 
+  final receipts = <String>{};
   for (final r in records) {
-    if (!inRange(r['date'])) continue;
+    final analysis = jsTruthy(r['isAnalysis']);
+    final day = analysis ? revenueDay(r) : r['date'];
+    if (!inRange(day)) continue;
     final service = '${r['service'] ?? ''}'.trim();
     // تحاليل — نوعٌ مستقلٌّ (TreasurySlice.analyses).
-    if (jsTruthy(r['isAnalysis'])) {
+    if (analysis) {
+      final id = '${r['id'] ?? ''}';
+      if (id.isNotEmpty && !receipts.add(id)) continue;
       final an = '${r['analysisName'] ?? ''}'.trim();
       final label = service.isEmpty
           ? (an.isEmpty ? kStatementKindAnalysis : an)
           : (an.isEmpty || service.contains(an) ? service : '$service · $an');
       add(
-        r,
+        {...r,'date':day},
         kind: kStatementKindAnalysis,
         amount: jsNumOr0(r['amount']),
         service: label,

@@ -63,6 +63,7 @@ class SupabaseTransport
         NotificationsTransport,
         AccountProbeTransport,
         FileCodeSearchTransport,
+        RevenueHistoryTransport,
         MonthFetchTransport,
         TailFetchTransport,
         ColdPatientReadTransport,
@@ -336,6 +337,24 @@ class SupabaseTransport
   /// م472/P0/P2 — جلبُ شهرٍ للجلب عند الطلب بعد إخلاءٍ محليّ.
   /// فارغةٌ عند نجاح الجلب بلا صفوف فقط. يلتقط المنادي أخطاء النقل كي لا
   /// يعتمد شهراً لم يكتمل جلبه، مع إبقاء مسارات الاسترجاع والتمهيد آمنة.
+  @override
+  Future<RevenuePage> revenuePage(String owner, Map<String,Object?>? after) async {
+    final data = await _rpc('clinic_extra_revenues_v1',{'p_after':after});
+    if (data is! Map || data['version'] != 1 || data['tenant'] != owner ||
+        data['rows'] is! List || (data['rows'] as List).length>200) {
+      throw const FormatException('Invalid revenue scope');
+    }
+    final raw = data['rows'] as List;
+    final next = data['next'];
+    if(raw.any((r)=>r is! Map || r['id'] is! String || r['txid'] is! int ||
+      r['server_seq'] is! int || r['_deleted'] != false || r['payload'] is! Map) ||
+      (next!=null && (next is! Map || raw.length!=200 || !next.containsKey('day') ||
+       next['id'] != raw.last['id'] || next['day'] != raw.last['payload']['incomeDate']?.toString()))) {
+      throw const FormatException('Invalid revenue cursor');
+    }
+    return (rows:_toPullRows(raw),next:next==null?null:Map<String,Object?>.from(next as Map));
+  }
+
   @override
   Future<List<PullRow>> fetchEntityMonth(
     String entity,

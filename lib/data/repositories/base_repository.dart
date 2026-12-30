@@ -254,7 +254,7 @@ class BaseRepository {
     final oc = db.ownerClause();
     final rows = db.query(
       'SELECT * FROM $tableName '
-      "WHERE _deleted = 0 AND json_extract(data, '\$.$jsonFlag') IS NOT NULL"
+      "WHERE _deleted = 0 AND CASE WHEN json_valid(data) THEN json_extract(data, '\$.$jsonFlag') END IS NOT NULL"
       '${oc.sql}',
       oc.params,
     );

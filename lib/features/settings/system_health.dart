@@ -20,7 +20,6 @@ import '../../data/sync/engine.dart';
 import '../auth/account_cleaner.dart';
 import '../../data/audit/audit_trail.dart' show recordAudit;
 import '../staff/activity_log_screen.dart' show ActivityLogScreen;
-import 'app_update_card.dart';
 
 enum Integrity { unknown, ok, damaged }
 
@@ -513,8 +512,7 @@ class _HealthState extends ConsumerState<SystemHealthSection> {
                 enabled: !loading && !stale && net == NetPhase.online,
               ),
           ]),
-        card(Icons.info_outline, 'الإصدار والدعم', [
-          row('إصدار التطبيق', appVersion),
+        card(Icons.analytics_outlined, 'سجل النشاط والتشخيص', [
           OutlinedButton.icon(
             key: const Key('health-activity'),
             onPressed: busy ? null : () => Navigator.of(context).push(
@@ -523,16 +521,6 @@ class _HealthState extends ConsumerState<SystemHealthSection> {
             icon: const Icon(Icons.history),
             label: const Text('سجل النشاط على هذا الجهاز'),
           ),
-          if (cloud) ...[
-            row('التحديث', switch (release) {
-              ReleaseState.unknown => 'غير معروف',
-              ReleaseState.available => 'متاح',
-              ReleaseState.current => 'محدّث',
-              ReleaseState.ahead => 'أحدث من المنشور',
-              ReleaseState.unpublished => 'لا إصدار منشور',
-            }),
-            const AppUpdateCard(),
-          ],
           action(
             'report',
             Platform.isAndroid || Platform.isIOS

@@ -385,7 +385,7 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
         if (_nameQuery.trim().isNotEmpty) 'بحث: ${_nameQuery.trim()}',
       ];
       final breakdown = 'كاش ${n(tot.cash)} • تحويل ${n(tot.xfer)}'
-          '${tot.analyses != 0 ? ' • منها تحاليل ${n(tot.analyses)}' : ''}';
+          '${tot.analyses != 0 ? ' • منها إيرادات إضافية ${n(tot.analyses)}' : ''}';
       final bytes = await simpleTablePdf(
         fonts,
         title: 'كشف مالي من $_from إلى $_to',
@@ -652,7 +652,7 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
                   if (groups.isNotEmpty)
                     Text(
                       'كاش ${n(tot.cash)} • تحويل ${n(tot.xfer)}'
-                      '${tot.analyses != 0 ? ' • منها تحاليل ${n(tot.analyses)}' : ''}',
+                      '${tot.analyses != 0 ? ' • منها إيرادات إضافية ${n(tot.analyses)}' : ''}',
                       key: const Key('st-breakdown'),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,

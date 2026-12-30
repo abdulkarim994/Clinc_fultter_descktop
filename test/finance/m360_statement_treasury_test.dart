@@ -35,6 +35,7 @@ void main() {
           from: '$m-01', to: '$m-31', categories: cats);
 
   TreasurySlice slice(String m) => TreasurySlice(m,
+      byIncomeDate: true,
       records: fx.records, prosthetics: fx.prosthetics, debts: fx.debts);
 
   int wantCents(TreasurySlice s) =>

@@ -17,6 +17,7 @@ library;
 import '../../core/utils/js_compat.dart';
 import '../../data/db/local_db.dart';
 import '../../data/repositories/repositories.dart';
+import '../finance/extra_revenue.dart' show revenueDay;
 import '../finance/analyses_filter.dart' show monthAnalysesTotals;
 import '../finance/profits_logic.dart' show getMonthlyReport;
 import '../finance/treasury_logic.dart'
@@ -480,7 +481,7 @@ Map<String, JMap> freezeClinicFinance(
     ...records.where(inClinic),
     ...prosthetics.where(inClinic),
   ]) {
-    final d = '${r['date'] ?? ''}';
+    final d = jsTruthy(r['isAnalysis']) ? revenueDay(r) : '${r['date'] ?? ''}';
     if (d.length >= 7) months.add(d.substring(0, 7));
   }
 

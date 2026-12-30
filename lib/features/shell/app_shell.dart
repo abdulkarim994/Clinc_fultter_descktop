@@ -653,14 +653,17 @@ class _AppShellScreenState extends ConsumerState<AppShellScreen> {
                   )
                 else
                   Container(
+                    clipBehavior:Clip.antiAlias,
                     decoration: const BoxDecoration(
-                      gradient: BrandColors.brandGradient,
+                      borderRadius: BorderRadius.vertical(bottom:Radius.circular(24)),
+                      gradient: LinearGradient(begin:Alignment.topRight,end:Alignment.bottomLeft,
+                        colors:[Color(0xFF0D594C),Color(0xFF073B36)]),
                     ),
                     child: CustomPaint(
                       painter: const _HeaderPatternPainter(),
                       child: Padding(
                         padding: EdgeInsets.only(
-                          top: MediaQuery.of(context).padding.top + 16,
+                          top: MediaQuery.of(context).padding.top + 10,
                           bottom: 14,
                           left: 16,
                           right: 16,
@@ -698,9 +701,9 @@ class _AppShellScreenState extends ConsumerState<AppShellScreen> {
                                     child: SyncNameSwap(
                                       name: centerName,
                                       style: const TextStyle(
-                                        color: BrandColors.goldLight,
+                                        color: Colors.white,
                                         fontWeight: FontWeight.w800,
-                                        fontSize: 14,
+                                        fontSize: 16,
                                       ),
                                     ),
                                   ),
@@ -1156,9 +1159,9 @@ class _GlassTabBarState extends State<_GlassTabBar> {
     final panel = DecoratedBox(
       decoration: BoxDecoration(
         // Only the root nav is more translucent; other GlassPanels stay intact.
-        color: opaque ? colors.surface : colors.surface.withValues(alpha: .62),
+        color: opaque ? colors.surface : colors.surface.withValues(alpha: .74),
         borderRadius: radius,
-        border: Border.all(color: colors.mut.withValues(alpha: .24)),
+        border: Border.all(color: colors.mut.withValues(alpha: .17)),
       ),
       child: Padding(
         padding: const EdgeInsets.all(6),
@@ -1441,7 +1444,7 @@ class _ClassicSpringTabBar extends StatelessWidget {
     final index = selectedIndex < 0 ? 0 : selectedIndex;
     final highContrast = MediaQuery.highContrastOf(context);
     final opaqueFallback = highContrast || reduceMotion;
-    final radius = BorderRadius.circular(24);
+    final radius = BorderRadius.circular(30);
     final panel = Container(
       key: _glassPanelKey,
       decoration: BoxDecoration(
@@ -1449,7 +1452,7 @@ class _ClassicSpringTabBar extends StatelessWidget {
         // opaque fallback is reserved for explicit accessibility requests.
         color: opaqueFallback
             ? Colors.white
-            : Colors.white.withValues(alpha: .18),
+            : Colors.white.withValues(alpha: .36),
         borderRadius: radius,
         border: Border.all(
           color: Colors.white.withValues(alpha: opaqueFallback ? .9 : .4),
@@ -1490,10 +1493,11 @@ class _ClassicSpringTabBar extends StatelessWidget {
                     padding: const EdgeInsets.symmetric(horizontal: 4),
                     child: DecoratedBox(
                       decoration: BoxDecoration(
-                        color: const Color(0xFFE4F2E9),
-                        borderRadius: BorderRadius.circular(19),
+                        gradient: const LinearGradient(begin:Alignment.topCenter,end:Alignment.bottomCenter,
+                          colors:[Color(0xFFE1F6ED),Color(0xFFCAE9DF)]),
+                        borderRadius: BorderRadius.circular(25),
                         border: Border.all(
-                          color: const Color.fromRGBO(201, 162, 75, .72),
+                          color: const Color(0x22127361),
                         ),
                       ),
                     ),
@@ -1510,7 +1514,7 @@ class _ClassicSpringTabBar extends StatelessWidget {
                           child: InkWell(
                             key: Key('classic-spring-tab-${tab.id}'),
                             onTap: () => onSelect(tab),
-                            borderRadius: BorderRadius.circular(19),
+                            borderRadius: BorderRadius.circular(25),
                             child: _ClassicSpringTabItem(
                               tab: tab,
                               active: active == tab.id,

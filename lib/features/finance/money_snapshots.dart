@@ -905,7 +905,7 @@ class MoneySnapshotService {
         mClinC += toCents(fr.clinicShare);
       }
       final mExpC = f['exp/total'] ?? 0;
-      final mAnaC = f['yr/analyses'] ?? 0;
+      final mAnaC = (f['yr/analyses'] ?? 0) + frozen.fold<int>(0,(sum,fr)=>sum+toCents(fr.frozenExtras));
       months.add(
         MonthProfitRow(
           month: m,

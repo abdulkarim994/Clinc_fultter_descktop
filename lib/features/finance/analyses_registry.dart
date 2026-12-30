@@ -1,21 +1,15 @@
-/// م149 — بطاقة «سجلات التحاليل الثلاثية» المستقلة في الخزينة.
-///
-/// بطاقة قائمة بذاتها (لا تجاور كاش/تحويل أي عيادة) بنموذجين من ودجة
-/// واحدة: جدول كامل لسطح المكتب (dense: false) وقائمة مكثفة للهاتف
-/// (dense: true). المصدر: صفوف isAnalysis **للشهر الميلادي الجاري فقط**
-/// بتاريخ اليوم — «التصفير التلقائي» أول كل شهرٍ يتحقق بطبيعة الاستعلام
-/// (نطاق الشهر بالتاريخ الجاري، لا حالة مخزنة تحتاج تصفيراً) — مستقلةٌ
-/// عن مبدّل شهر الخزينة عمداً.
-///
-/// الفلاتر تتركب معاً: بحثٌ بالاسم (بالتطبيع العربي عبر filterAnalysesRows)
-/// + طريقة الدفع (الكل/كاش/تحويل) + العيادة (قائمة عيادات المركز). قدرات
-/// م145 منقولةٌ إلى هنا: تعديل البند (القيمة/الطريقة) وحذفه والطباعة.
-/// التعديل عبر records.updateLocal والحذف عبر records.delete (متزامنان)،
-/// خلف صلاحيتَي records.edit/records.delete؛ وإجمالي التذييل خلف
-/// treasury.details كبقية المجاميع (م121/م125).
+/// السجل الموحّد للإيرادات الإضافية. يستخدم القيد المالي القديم نفسه
+/// ويحفظ نوع الإيراد واسمه وقت التحصيل. تشمل الفلاتر كل التاريخ المتاح.
+/// يُحسب إجمالي الشهر الحالي باستقلال عن إجمالي النتائج المطبوعة.
 library;
 
-import '../../core/widgets/money_input.dart';
+import 'extra_revenue.dart';
+import 'revenue_editor.dart';
+import 'revenue_history.dart';
+import '../../data/audit/recycle_bin.dart' show DeletionBatch;
+import '../records/day_close_store.dart';
+import '../staff/staff_session.dart' show staffCreatedBy, currentStaffProvider;
+import '../staff/staff_clinics.dart' show staffClinicsOf;
 import '../../core/theme/phone_glass_theme.dart';
 import '../../core/widgets/full_text_toast.dart';
 import 'dart:async' show Timer;
@@ -30,7 +24,7 @@ import '../print/print_service.dart' show loadPdfBrand, printOrSharePdf;
 import '../print/reports.dart' show simpleTablePdf;
 import '../print/treatment_tables.dart' show formatNumber;
 // م168 — بعد الإيقاف يصير السجل عرضاً تاريخياً فقط (بلا تعديل/حذف).
-import '../settings/analyses3.dart' show kTriAnalysesName, triAnalysesEnabled;
+import '../settings/analyses3.dart' show triAnalysesEnabled;
 import '../../core/utils/ar_normalize.dart' show normPhone;
 import '../patients/patient_profile_target.dart'
     show resolvePatientProfileTarget, patientProfileForTarget;
@@ -42,6 +36,8 @@ import 'analyses_filter.dart' show currentMonthTotal, filterAnalysesRows;
 import 'finance_screen.dart' show financeRevProvider;
 import 'money_tables.dart' show moneyTablesProvider;
 import '../../core/widgets/app_toast.dart' show showAppToast;
+
+export 'revenue_history.dart' show revenueAccessProvider;
 
 typedef _JMap = Map<String, Object?>;
 
@@ -65,7 +61,10 @@ List<Map<String, Object?>> analysesRegistryRows(
           seen.add('${r['id']}'))
         r,
   ];
-  out.sort((a, b) => '${b['date'] ?? ''}'.compareTo('${a['date'] ?? ''}'));
+  out.sort((a, b) {
+    final day = revenueDay(b).compareTo(revenueDay(a));
+    return day != 0 ? day : '${b['id']}'.compareTo('${a['id']}');
+  });
   return out;
 }
 
@@ -264,7 +263,7 @@ class AnalysesRegistryScreen extends StatelessWidget {
     return Scaffold(
       appBar: AppBar(
         title: const Text(
-          'إيراد التحاليل الثلاثية',
+          revenueTitle,
           style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
         ),
         centerTitle: true,
@@ -307,7 +306,7 @@ class AnalysesRegistryEntry extends StatelessWidget {
           child: Row(
             children: [
               Icon(
-                Icons.biotech_rounded,
+                Icons.add_chart_rounded,
                 size: 18,
                 color: (GlassColors.active(context)
                     ? GlassColors.of(context).brandIcon
@@ -316,7 +315,7 @@ class AnalysesRegistryEntry extends StatelessWidget {
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  'إيراد التحاليل الثلاثية',
+                  revenueTitle,
                   style: TextStyle(
                     fontSize: 12.5,
                     fontWeight: FontWeight.w800,
@@ -390,6 +389,8 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
   /// ثمنَ كلِّ حرفٍ مرّتين (بناءٌ ثم بناءٌ يُلغيه). ٢٨٠ مث هي القيمةُ
   /// المعتمَدة في م263 لبحث المرضى — فالسلوكُ واحدٌ في الشاشتين.
   String _query = '';
+  String _typeId = '';
+  bool _acting = false;
   Timer? _searchDebounce;
 
   /// وضع فلتر الطريقة: 'all' | 'cash' | 'transfer'.
@@ -454,6 +455,8 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
   /// م190 — وحين لا يبقى إلا القانوني (بلا صفر البدء) يُردُّ شكلُه الخام من
   /// أي صفٍّ يشاركه الهوية ([rawByCanon]) — فلا يرى المالك رقماً ناقص
   /// الصفر أبداً (بلاغه: «يعرض رقم الهاتف بدون 0 — اجعله بصفر»).
+  String _name(_JMap r) => '${r['name'] ?? r['patient_name'] ?? ''}'.trim();
+
   String _rowPhoneText(_JMap r, AnalysesPhoneIndex ph) {
     String raw(Object? v) => '${v ?? ''}'.replaceAll(RegExp(r'[^0-9]'), '');
     final own = raw(r['phone']);
@@ -467,6 +470,7 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
         if (p.isNotEmpty) return p;
       }
     }
+    if (_name(r).isEmpty) return '—';
     final canon = ph.resolver.phoneOf(r);
     // 🔴 الخريطةُ لا تُبنى إلا هنا — وهذا السطرُ لا يُنفَّذ لأكثرِ الصفوف.
     if (canon.isEmpty) return '—';
@@ -496,15 +500,14 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
       showAppToast(context, 'تعذّر تحديد ملف المريض بدقة');
       return;
     }
-    Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) => patientProfileForTarget(target),
-      ),
-    );
+    Navigator.of(
+      context,
+    ).push(MaterialPageRoute(builder: (_) => patientProfileForTarget(target)));
   }
 
   @override
   Widget build(BuildContext context) {
+    if (!ref.watch(revenueAccessProvider)) return const SizedBox.shrink();
     ref.watch(financeRevProvider);
     final cur = ref.watch(currencyProvider);
     final clinics = ref.watch(clinicsProvider);
@@ -513,10 +516,36 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
     final month = today.length >= 7 ? today.substring(0, 7) : today;
 
     // م276/ح — من المصدر المذكَّر: لا `getAll()` ولا فرزَ في كلِّ إطار.
-    final allRows = ref.watch(analysesRegistryRowsProvider);
+    final history = ref.watch(revenueHistoryProvider);
+    final available = ref.watch(analysesRegistryRowsProvider);
+    final assigned = staffClinicsOf(ref.watch(currentStaffProvider));
+    final allRows = assigned.isEmpty
+        ? available
+        : [
+            for (final r in available)
+              if (assigned.contains(revenueClinic(r))) r,
+          ];
+    final cfg = ref.watch(appConfigProvider);
+    final types = revenueTypes(cfg);
+    final labels = {
+      for (final t in types.values)
+        if (t.enabled) t.id: t.name,
+    };
+    for (final row in allRows) {
+      final id = revenueId(row);
+      labels.putIfAbsent(id, () => types[id]?.name ?? revenueLabel(row));
+    }
+    final selected = labels.containsKey(_typeId) ? _typeId : '';
+    final writable = ref.watch(clinicMutationAllowedProvider);
+    final canAdd =
+        writable &&
+        types.values.any((t) => t.enabled) &&
+        staffAllowed('records.add') &&
+        ref.watch(writableClinicsProvider).isNotEmpty;
     final visible = filterAnalysesRows(
       allRows,
       query: _query,
+      typeId: selected,
       mode: _mode,
       clinic: _clinic,
     );
@@ -543,7 +572,7 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
             Row(
               children: [
                 Icon(
-                  Icons.biotech_rounded,
+                  Icons.add_chart_rounded,
                   size: 18,
                   color: (GlassColors.active(context)
                       ? GlassColors.of(context).brandIcon
@@ -552,7 +581,7 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
                 const SizedBox(width: 7),
                 Expanded(
                   child: Text(
-                    'سجلات $kTriAnalysesName',
+                    'سجل الإيرادات',
                     style: TextStyle(
                       fontSize: 13,
                       fontWeight: FontWeight.w900,
@@ -560,6 +589,17 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
                     ),
                   ),
                 ),
+                if (canAdd)
+                  FilledButton.icon(
+                    key: const Key('revenue-add'),
+                    onPressed: () => _edit(null),
+                    style: FilledButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                      visualDensity: VisualDensity.compact,
+                    ),
+                    icon: const Icon(Icons.add_rounded, size: 18),
+                    label: const Text('إضافة'),
+                  ),
                 IconButton(
                   key: const Key('anal-reg-print'),
                   visualDensity: VisualDensity.compact,
@@ -569,7 +609,7 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
                     size: 17,
                     color: GlassColors.of(context).brandIcon,
                   ),
-                  onPressed: visible.isEmpty
+                  onPressed: visible.isEmpty || !det
                       ? null
                       : () => _print(visible, cur),
                 ),
@@ -577,6 +617,37 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
             ),
             const SizedBox(height: 8),
             // ── شريط الفلترة: بحث + طريقة الدفع + العيادة (تتركب معاً) ─────
+            if (history.isLoading) const LinearProgressIndicator(minHeight: 2),
+            if (history.hasError)
+              TextButton.icon(
+                onPressed: () => ref.invalidate(revenueHistoryProvider),
+                icon: const Icon(Icons.refresh, size: 17),
+                label: const Text('السجل المحفوظ على الجهاز · تحديث'),
+              ),
+            if (labels.isNotEmpty)
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
+                    for (final e in {'': 'الكل', ...labels}.entries)
+                      Padding(
+                        padding: const EdgeInsetsDirectional.only(
+                          end: 6,
+                          bottom: 8,
+                        ),
+                        child: ChoiceChip(
+                          key: ValueKey('revenue-filter-${e.key}'),
+                          label: Text(e.value),
+                          selected: selected == e.key,
+                          onSelected: (_) => setState(() {
+                            _typeId = e.key;
+                            _drawLimit = widget.drawStep ?? kAnalysesDrawStep;
+                          }),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
             _filterBar(clinics),
             const SizedBox(height: 8),
             // ── الجسم: جدول سطح المكتب أو قائمة الهاتف المكثفة ─────────────
@@ -586,7 +657,9 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
                 child: Center(
                   child: Text(
                     allRows.isEmpty
-                        ? 'لا تحاليل مسجلة بعد'
+                        ? (types.values.any((t) => t.enabled)
+                              ? 'لا توجد إيرادات إضافية بعد'
+                              : 'أضف نوعًا من الإعدادات ← الإيرادات الإضافية للعيادة')
                         : 'لا نتائج مطابقة للفلاتر',
                     key: const Key('anal-reg-empty'),
                     style: TextStyle(
@@ -654,7 +727,7 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
       style: const TextStyle(fontSize: 12.5),
       decoration: InputDecoration(
         isDense: true,
-        hintText: 'بحث بالاسم…',
+        hintText: 'بحث بالنوع أو الاسم أو الهاتف أو الملاحظة',
         prefixIcon: const Icon(Icons.search_rounded, size: 16),
         prefixIconConstraints: const BoxConstraints(
           minWidth: 30,
@@ -822,9 +895,16 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
           );
     }
     // م168 — التعديل/الحذف بالتفعيل وحده: بعد الإيقاف عرضٌ تاريخي فقط.
-    final triOn = triAnalysesEnabled(ref.read(appConfigProvider));
-    final canEdit = triOn && staffAllowed('records.edit');
-    final canDel = triOn && staffAllowed('records.delete');
+    final cfg = ref.watch(appConfigProvider);
+    final triOn = triAnalysesEnabled(cfg);
+    final writable = ref.watch(clinicMutationAllowedProvider);
+    final clinics = ref.watch(writableClinicsProvider);
+    bool editable(_JMap r) =>
+        clinics.contains(revenueClinic(r)) &&
+        (triOn || revenueId(r) != triRevenueId);
+
+    final canEdit = writable && staffAllowed('records.edit');
+    final canDel = writable && staffAllowed('records.delete');
     final det = staffAllowed('treasury.details');
     final fs = widget.dense ? 11.5 : 12.5;
     final gap = widget.dense ? 8.0 : 10.0;
@@ -834,248 +914,388 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
     final ph = ref.watch(analysesPhoneIndexProvider);
     // 🔴 م316 — والمجموعُ والعدُّ يُحسبان على **كلِّ** الصفوف لا المرسومةِ
     // منها: الطيُّ عرضٌ لا ترشيح، فلا قرشَ يتغيّر (قاعدةُ المالك ٩).
-    num visibleSum = 0;
+    int visibleSum = 0;
     for (final r in rows) {
-      visibleSum += jsNumOr0(r['amount']);
+      visibleSum += toCents(r['amount']);
+    }
+
+    Widget? actions(_JMap row) => !editable(row)
+        ? null
+        : PopupMenuButton<String>(
+            key: Key('anal-reg-menu-${row['id']}'),
+            tooltip: 'خيارات',
+            padding: EdgeInsets.zero,
+            itemBuilder: (_) => [
+              if (canEdit)
+                PopupMenuItem(
+                  key: Key('anal-reg-edit-${row['id']}'),
+                  value: 'edit',
+                  child: const Text('تعديل', style: TextStyle(fontSize: 12.5)),
+                ),
+              if (canDel)
+                PopupMenuItem(
+                  key: Key('anal-reg-del-${row['id']}'),
+                  value: 'del',
+                  child: Text(
+                    'حذف',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      color: GlassColors.of(context).red,
+                    ),
+                  ),
+                ),
+            ],
+            onSelected: (v) => v == 'edit' ? _edit(row) : _delete(row),
+            child: Icon(
+              Icons.more_vert_rounded,
+              size: 16,
+              color: GlassColors.of(context).mut2,
+            ),
+          );
+
+    final compact = widget.dense && MediaQuery.sizeOf(context).width < 520;
+    Widget receipt(_JMap row) {
+      final colors = GlassColors.of(context);
+      final name = _name(row);
+      final phone = _rowPhoneText(row, ph);
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 4),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            Expanded(
+              flex: 5,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    revenueLabel(row),
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w800,
+                      color: colors.brandText,
+                    ),
+                  ),
+                  if (name.isNotEmpty)
+                    InkWell(
+                      key: Key('anal-reg-open-${row['id']}'),
+                      onTap: () => _openPatient(row, ph.resolver),
+                      child: Text(
+                        name,
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w600,
+                          decoration: TextDecoration.underline,
+                        ),
+                      ),
+                    ),
+                  if (phone != '—')
+                    Text(
+                      phone,
+                      key: Key('anal-reg-phone-${row['id']}'),
+                      textDirection: TextDirection.ltr,
+                      style: TextStyle(color: colors.mut, fontSize: 12),
+                    ),
+                  Text(
+                    '${_rowClinic(row)} · ${revenueDay(row)}',
+                    style: TextStyle(color: colors.mut, fontSize: 11.5),
+                  ),
+                  if (jsTruthy(row['extraRevenueNote']))
+                    Text(
+                      '${row['extraRevenueNote']}',
+                      style: TextStyle(color: colors.strong, fontSize: 12),
+                    ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              flex: 3,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      '${n(row['amount'])} $cur',
+                      style: TextStyle(
+                        color: colors.green,
+                        fontSize: 15,
+                        fontWeight: FontWeight.w900,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  _payChip(row),
+                ],
+              ),
+            ),
+            if (canEdit || canDel)
+              SizedBox(width: 36, height: 46, child: actions(row)),
+          ],
+        ),
+      );
     }
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        // ── رأس الجدول (هوية الحركات: فواصل واضحة وتوسيط الدفع والقيمة) ──
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-          child: Row(
+        if (compact) ...[
+          Row(
             children: [
-              if (widget.showIndex)
-                SizedBox(
-                  width: 26,
-                  child: Text('#', style: _head(), textAlign: TextAlign.center),
-                ),
-              if (widget.showDate)
-                SizedBox(
-                  width: _wDate,
-                  child: Text('التاريخ', style: _head()),
-                ),
-              SizedBox(width: gap),
-              // م190 — شبكة نسبٍ واحدة للرأس وللصفوف (بلاغ المالك: «لا يوجد
-              // تناظر بحجم الأعمدة»): كانت الأسماء والعيادات تتمدد بينما
-              // الهاتف والدفع والقيمة بعروضٍ ثابتة صغيرة، فيتكدّس نصف الجدول
-              // يميناً ويبقى يسارُه فارغاً. النِّسَب أدناه مصدرٌ واحد للاثنين.
               Expanded(
-                flex: _fName,
                 child: Text(
-                  'الاسم',
-                  style: _head(),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+                  'الحركات (${rows.length})',
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
               ),
-              SizedBox(width: gap),
-              // م189 — عمود رقم الهاتف بعد الاسم: يميّز المريض عن سميّه.
-              Expanded(
-                flex: _fPhone,
-                child: Text(
-                  'الهاتف',
-                  style: _head(),
-                  textAlign: TextAlign.center,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+              if (det)
+                Flexible(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      '${n(fromCents(visibleSum))} $cur',
+                      style: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
                 ),
-              ),
-              SizedBox(width: gap),
-              Expanded(
-                flex: _fClinic,
-                child: Text(
-                  'العيادة',
-                  style: _head(),
-                  textAlign: TextAlign.center,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-              SizedBox(width: gap),
-              Expanded(
-                flex: _fPay,
-                child: Text(
-                  'الدفع',
-                  style: _head(),
-                  textAlign: TextAlign.center,
-                ),
-              ),
-              SizedBox(width: gap),
-              Expanded(
-                flex: _fVal,
-                child: Text(
-                  'القيمة',
-                  style: _head(),
-                  textAlign: TextAlign.center,
-                ),
-              ),
-              if (canEdit || canDel) SizedBox(width: _wAct),
             ],
           ),
-        ),
-        Divider(height: 1, color: GlassColors.of(context).line),
-        for (var i = 0; i < drawn; i++) ...[
+          for (final row in rows.take(drawn)) ...[
+            Divider(height: 1, color: GlassColors.of(context).line),
+            receipt(row),
+          ],
+        ] else ...[
+          // ── رأس الجدول (هوية الحركات: فواصل واضحة وتوسيط الدفع والقيمة) ──
           Padding(
-            padding: EdgeInsets.symmetric(
-              horizontal: 8,
-              vertical: widget.dense ? 5 : 6,
-            ),
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
             child: Row(
               children: [
                 if (widget.showIndex)
                   SizedBox(
                     width: 26,
                     child: Text(
-                      '${i + 1}',
+                      '#',
+                      style: _head(),
                       textAlign: TextAlign.center,
-                      style: TextStyle(
-                        fontSize: fs - 1.5,
-                        fontWeight: FontWeight.w700,
-                        color: GlassColors.of(context).mut2,
-                      ),
                     ),
                   ),
                 if (widget.showDate)
                   SizedBox(
                     width: _wDate,
-                    child: Text(
-                      '${rows[i]['date'] ?? ''}',
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: fs - 1,
-                        fontWeight: FontWeight.w700,
-                        color: GlassColors.of(context).ink,
-                        fontFeatures: const [FontFeature.tabularFigures()],
-                      ),
-                    ),
+                    child: Text('التاريخ', style: _head()),
                   ),
                 SizedBox(width: gap),
-                // م190 — الاسم مفتاحُ ملف المريض (طلب المالك): يفتح ملفه
-                // **بهويته الموروثة** عن زيارته — فيفتح ملف صاحبه لا سميّه.
+                // م190 — شبكة نسبٍ واحدة للرأس وللصفوف (بلاغ المالك: «لا يوجد
+                // تناظر بحجم الأعمدة»): كانت الأسماء والعيادات تتمدد بينما
+                // الهاتف والدفع والقيمة بعروضٍ ثابتة صغيرة، فيتكدّس نصف الجدول
+                // يميناً ويبقى يسارُه فارغاً. النِّسَب أدناه مصدرٌ واحد للاثنين.
                 Expanded(
                   flex: _fName,
-                  child: InkWell(
-                    key: Key('anal-reg-open-${rows[i]['id']}'),
-                    onTap: () => _openPatient(rows[i], ph.resolver),
-                    child: Text(
-                      '${rows[i]['name'] ?? rows[i]['patient_name'] ?? ''}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: fs,
-                        fontWeight: FontWeight.w700,
-                        color: (GlassColors.active(context)
-                            ? GlassColors.of(context).brandText
-                            : GlassColors.of(context).brand900),
-                        decoration: TextDecoration.underline,
-                        decorationColor: GlassColors.of(
-                          context,
-                        ).brand600.withValues(alpha: .35),
-                      ),
-                    ),
+                  child: Text(
+                    'النوع والمريض',
+                    style: _head(),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                   ),
                 ),
                 SizedBox(width: gap),
+                // م189 — عمود رقم الهاتف بعد الاسم: يميّز المريض عن سميّه.
                 Expanded(
                   flex: _fPhone,
                   child: Text(
-                    _rowPhoneText(rows[i], ph),
-                    key: Key('anal-reg-phone-${rows[i]['id']}'),
+                    'الهاتف',
+                    style: _head(),
                     textAlign: TextAlign.center,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: fs - 1,
-                      fontWeight: FontWeight.w700,
-                      color: GlassColors.of(context).mut,
-                      fontFeatures: const [FontFeature.tabularFigures()],
-                    ),
-                  ).withFullTextOnTap(context, _rowPhoneText(rows[i], ph)),
+                  ),
                 ),
                 SizedBox(width: gap),
                 Expanded(
                   flex: _fClinic,
                   child: Text(
-                    _rowClinic(rows[i]),
+                    'العيادة',
+                    style: _head(),
                     textAlign: TextAlign.center,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: fs - .5,
-                      fontWeight: FontWeight.w700,
-                      color: GlassColors.of(context).strong,
-                    ),
                   ),
                 ),
                 SizedBox(width: gap),
                 Expanded(
                   flex: _fPay,
-                  child: Center(child: _payChip(rows[i])),
+                  child: Text(
+                    'الدفع',
+                    style: _head(),
+                    textAlign: TextAlign.center,
+                  ),
                 ),
                 SizedBox(width: gap),
                 Expanded(
                   flex: _fVal,
                   child: Text(
-                    n(jsNumOr0(rows[i]['amount'])),
+                    'القيمة',
+                    style: _head(),
                     textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontSize: fs,
-                      fontWeight: FontWeight.w800,
-                      color: GlassColors.of(context).green,
-                      fontFeatures: const [FontFeature.tabularFigures()],
-                    ),
                   ),
                 ),
-                // م187 — التعديل والحذف في قائمةٍ واحدة مضغوطة: تبقى القدرتان
-                // كما هما (نفس مفاتيح م145) بلا أن يتكسّر إيقاع أعمدة الحركات.
-                if (canEdit || canDel)
-                  SizedBox(
-                    width: _wAct,
-                    child: PopupMenuButton<String>(
-                      key: Key('anal-reg-menu-${rows[i]['id']}'),
-                      tooltip: 'خيارات',
-                      padding: EdgeInsets.zero,
-                      itemBuilder: (_) => [
-                        if (canEdit)
-                          PopupMenuItem(
-                            key: Key('anal-reg-edit-${rows[i]['id']}'),
-                            value: 'edit',
-                            child: const Text(
-                              'تعديل',
-                              style: TextStyle(fontSize: 12.5),
-                            ),
-                          ),
-                        if (canDel)
-                          PopupMenuItem(
-                            key: Key('anal-reg-del-${rows[i]['id']}'),
-                            value: 'del',
-                            child: Text(
-                              'حذف',
-                              style: TextStyle(
-                                fontSize: 12.5,
-                                color: GlassColors.of(context).red,
-                              ),
-                            ),
-                          ),
-                      ],
-                      onSelected: (v) =>
-                          v == 'edit' ? _edit(rows[i]) : _delete(rows[i]),
-                      child: Icon(
-                        Icons.more_vert_rounded,
-                        size: 16,
-                        color: GlassColors.of(context).mut2,
-                      ),
-                    ),
-                  ),
+                if (canEdit || canDel) SizedBox(width: _wAct),
               ],
             ),
           ),
           Divider(height: 1, color: GlassColors.of(context).line),
+          for (var i = 0; i < drawn; i++) ...[
+            Padding(
+              padding: EdgeInsets.symmetric(
+                horizontal: 8,
+                vertical: widget.dense ? 5 : 6,
+              ),
+              child: Row(
+                children: [
+                  if (widget.showIndex)
+                    SizedBox(
+                      width: 26,
+                      child: Text(
+                        '${i + 1}',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontSize: fs - 1.5,
+                          fontWeight: FontWeight.w700,
+                          color: GlassColors.of(context).mut2,
+                        ),
+                      ),
+                    ),
+                  if (widget.showDate)
+                    SizedBox(
+                      width: _wDate,
+                      child: Text(
+                        revenueDay(rows[i]),
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: fs - 1,
+                          fontWeight: FontWeight.w700,
+                          color: GlassColors.of(context).ink,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ),
+                  SizedBox(width: gap),
+                  // م190 — الاسم مفتاحُ ملف المريض (طلب المالك): يفتح ملفه
+                  // **بهويته الموروثة** عن زيارته — فيفتح ملف صاحبه لا سميّه.
+                  Expanded(
+                    flex: _fName,
+                    child: InkWell(
+                      key: Key('anal-reg-open-${rows[i]['id']}'),
+                      onTap: _name(rows[i]).isEmpty
+                          ? null
+                          : () => _openPatient(rows[i], ph.resolver),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            revenueLabel(rows[i]),
+                            style: TextStyle(
+                              fontSize: fs,
+                              fontWeight: FontWeight.w800,
+                              color: GlassColors.of(context).brandText,
+                            ),
+                          ),
+                          if (_name(rows[i]).isNotEmpty)
+                            Text(
+                              _name(rows[i]),
+                              style: TextStyle(
+                                fontSize: fs,
+                                decoration: TextDecoration.underline,
+                              ),
+                            ),
+                          if (!widget.showDate)
+                            Text(
+                              revenueDay(rows[i]),
+                              style: TextStyle(
+                                fontSize: fs - 1,
+                                color: GlassColors.of(context).mut,
+                              ),
+                            ),
+                          if (jsTruthy(rows[i]['extraRevenueNote']))
+                            Text(
+                              '${rows[i]['extraRevenueNote']}',
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontSize: fs - 1),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  SizedBox(width: gap),
+                  Expanded(
+                    flex: _fPhone,
+                    child: Text(
+                      _rowPhoneText(rows[i], ph),
+                      key: Key('anal-reg-phone-${rows[i]['id']}'),
+                      textAlign: TextAlign.center,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: fs - 1,
+                        fontWeight: FontWeight.w700,
+                        color: GlassColors.of(context).mut,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ).withFullTextOnTap(context, _rowPhoneText(rows[i], ph)),
+                  ),
+                  SizedBox(width: gap),
+                  Expanded(
+                    flex: _fClinic,
+                    child: Text(
+                      _rowClinic(rows[i]),
+                      textAlign: TextAlign.center,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: fs - .5,
+                        fontWeight: FontWeight.w700,
+                        color: GlassColors.of(context).strong,
+                      ),
+                    ),
+                  ),
+                  SizedBox(width: gap),
+                  Expanded(
+                    flex: _fPay,
+                    child: Center(child: _payChip(rows[i])),
+                  ),
+                  SizedBox(width: gap),
+                  Expanded(
+                    flex: _fVal,
+                    child: Text(
+                      n(jsNumOr0(rows[i]['amount'])),
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: fs,
+                        fontWeight: FontWeight.w800,
+                        color: GlassColors.of(context).green,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ),
+                  // م187 — التعديل والحذف في قائمةٍ واحدة مضغوطة: تبقى القدرتان
+                  // كما هما (نفس مفاتيح م145) بلا أن يتكسّر إيقاع أعمدة الحركات.
+                  if (canEdit || canDel)
+                    SizedBox(width: _wAct, child: actions(rows[i])),
+                ],
+              ),
+            ),
+            Divider(height: 1, color: GlassColors.of(context).line),
+          ],
+          // ── م316 — زرُّ «عرض المزيد» حين تُطوى بقيّةُ السطور ────────────────
         ],
-        // ── م316 — زرُّ «عرض المزيد» حين تُطوى بقيّةُ السطور ────────────────
         if (drawn < rows.length)
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 10),
@@ -1138,7 +1358,7 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
                 Expanded(
                   flex: _fVal,
                   child: Text(
-                    det ? n(visibleSum) : '—',
+                    det ? n(fromCents(visibleSum)) : '—',
                     textAlign: TextAlign.center,
                     style: TextStyle(
                       fontSize: 14,
@@ -1183,50 +1403,61 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
 
   // ── تعديل/حذف بند (قدرات م145 منقولة حرفياً بمفاتيح anal-reg-*) ──────────
 
-  Future<void> _edit(_JMap r) async {
-    // م191/ب-١ — صفوف إيراد: الحراسة في منطق الفعل لا في إخفاء الزر.
-    if (!gateStaff(context, 'records.edit')) return;
-    final id = '${r['id']}';
-    final priceCtl = TextEditingController(
-      text: formatEditableAmount(jsNumOr0(r['amount'])),
-    );
-    var pay = '${r['payment'] ?? 'كاش'}';
-    if (pay != 'كاش' && pay != 'تحويل') pay = 'كاش';
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (dctx) => StatefulBuilder(
-        builder: (dctx, setLocal) => AlertDialog(
-          title: Text(
-            'تعديل تحليل — ${r['name'] ?? ''}',
-            style: const TextStyle(fontSize: 14),
-          ),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                key: const Key('anal-reg-edit-price'),
-                controller: priceCtl,
-                keyboardType: TextInputType.number,
-                decoration: const InputDecoration(
-                  labelText: 'القيمة',
-                  isDense: true,
-                ),
-              ),
-              const SizedBox(height: 10),
-              DropdownButtonFormField<String>(
-                key: const Key('anal-reg-edit-pay'),
-                initialValue: pay,
-                decoration: const InputDecoration(
-                  labelText: 'طريقة الدفع',
-                  isDense: true,
-                ),
-                items: const [
-                  DropdownMenuItem(value: 'كاش', child: Text('كاش')),
-                  DropdownMenuItem(value: 'تحويل', child: Text('تحويل')),
-                ],
-                onChanged: (v) => setLocal(() => pay = v ?? 'كاش'),
-              ),
-            ],
+  void _changed() {
+    ref.read(financeRevProvider.notifier).state++;
+    ref.read(patientsRevProvider.notifier).state++;
+    setState(() {
+      _drawLimit = widget.drawStep ?? kAnalysesDrawStep;
+    });
+  }
+
+  Future<void> _edit(_JMap? r) async {
+    if (_acting ||
+        !ref.read(revenueAccessProvider) ||
+        !gateStaff(context, r == null ? 'records.add' : 'records.edit')) {
+      return;
+    }
+    _acting = true;
+    try {
+      final saved = await showDialog<bool>(
+        context: context,
+        builder: (_) =>
+            RevenueEditor(original: r, typeId: _typeId, clinic: _clinic),
+      );
+      if (mounted && saved == true) {
+        if (r == null) {
+          _typeId = '';
+          _mode = 'all';
+          _clinic = '';
+          _query = '';
+          _searchCtl.clear();
+          _searchDebounce?.cancel();
+        }
+        _changed();
+      }
+    } finally {
+      _acting = false;
+    }
+  }
+
+  Future<void> _delete(_JMap r) async {
+    if (_acting ||
+        !ref.read(revenueAccessProvider) ||
+        !gateStaff(context, 'records.delete')) {
+      return;
+    }
+    final epoch = ref.read(accountEpochProvider);
+    final actor = staffCreatedBy();
+    final repos = ref.read(reposProvider);
+    _acting = true;
+    try {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (dctx) => AlertDialog(
+          title: const Text('حذف الإيراد', style: TextStyle(fontSize: 14)),
+          content: Text(
+            'حذف إيراد «${revenueLabel(r)}» بقيمة '
+            '${formatEditableAmount(jsNumOr0(r['amount']))}؟',
           ),
           actions: [
             TextButton(
@@ -1234,67 +1465,63 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
               child: const Text('إلغاء'),
             ),
             FilledButton(
-              key: const Key('anal-reg-edit-save'),
-              onPressed: () {
-                if (!checkMoneyInput(dctx, [priceCtl.text])) return;
-                Navigator.pop(dctx, true);
-              },
-              child: const Text('حفظ'),
+              key: const Key('anal-reg-del-confirm'),
+              style: FilledButton.styleFrom(
+                backgroundColor: (GlassColors.active(context)
+                    ? const Color(0xFFB42345)
+                    : GlassColors.of(context).red),
+              ),
+              onPressed: () => Navigator.pop(dctx, true),
+              child: const Text('حذف'),
             ),
           ],
         ),
-      ),
-    );
-    final price = jsNumOr0(priceCtl.text);
-    priceCtl.dispose();
-    if (ok != true || price <= 0) return;
-    ref.read(reposProvider).records.updateLocal(id, {
-      'amount': price,
-      'payment': pay,
-    });
-    ref.read(financeRevProvider.notifier).state++;
-    if (mounted) setState(() {});
+      );
+      if (ok != true || !mounted || epoch != ref.read(accountEpochProvider)) {
+        return;
+      }
+      if (!await confirmClosedDayWrite(
+            context,
+            repos.settings,
+            revenueDay(r),
+          ) ||
+          !mounted) {
+        return;
+      }
+      if (!ref.read(revenueAccessProvider) ||
+          epoch != ref.read(accountEpochProvider) ||
+          actor != staffCreatedBy() ||
+          !ref.read(clinicMutationAllowedProvider) ||
+          !gateStaff(context, 'records.delete') ||
+          !ref.read(writableClinicsProvider).contains(revenueClinic(r)) ||
+          !revenueUnchanged(repos.records.getById('${r['id']}'), r)) {
+        showAppToast(context, 'تغيّر السجل أو صلاحية الحذف. أعد فتحه');
+        return;
+      }
+      repos.db.transaction(() {
+        final batch = DeletionBatch(repos.db);
+        final id = '${r['id']}';
+        batch.capture(repos.records, id, () => repos.records.delete(id));
+        batch.finish();
+      });
+      _changed();
+    } catch (_) {
+      if (mounted) showAppToast(context, 'تعذّر حذف الإيراد');
+    } finally {
+      _acting = false;
+    }
   }
-
-  Future<void> _delete(_JMap r) async {
-    // م191/ب-١ — صفوف إيراد: الحراسة في منطق الفعل لا في إخفاء الزر.
-    if (!gateStaff(context, 'records.delete')) return;
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (dctx) => AlertDialog(
-        title: const Text('حذف التحليل', style: TextStyle(fontSize: 14)),
-        content: Text(
-          'حذف تحليل «${r['analysisName'] ?? r['name'] ?? ''}» بقيمة '
-          '${formatEditableAmount(jsNumOr0(r['amount']))}؟',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dctx, false),
-            child: const Text('إلغاء'),
-          ),
-          FilledButton(
-            key: const Key('anal-reg-del-confirm'),
-            style: FilledButton.styleFrom(
-              backgroundColor: (GlassColors.active(context)
-                  ? const Color(0xFFB42345)
-                  : GlassColors.of(context).red),
-            ),
-            onPressed: () => Navigator.pop(dctx, true),
-            child: const Text('حذف'),
-          ),
-        ],
-      ),
-    );
-    if (ok != true) return;
-    ref.read(reposProvider).records.delete('${r['id']}');
-    ref.read(financeRevProvider.notifier).state++;
-    if (mounted) setState(() {});
-  }
-
-  // ── الطباعة — جدولٌ بسيط بأعمدة البطاقة نفسها + إجمالي الشهر ─────────────
 
   Future<void> _print(List<_JMap> rows, String cur) async {
+    final epoch = ref.read(accountEpochProvider);
+    final staff = ref.read(currentStaffProvider);
     final fonts = await loadPdfBrand(ref);
+    if (!mounted ||
+        epoch != ref.read(accountEpochProvider) ||
+        staff != ref.read(currentStaffProvider) ||
+        !ref.read(revenueAccessProvider)) {
+      return;
+    }
     final n = formatNumber;
     // م293 — من المزوّد المذكَّر نفسِه الذي يستعمله الجدول، فلا تفترق
     // أرقامُ الطباعة عن أرقام الشاشة ولا يُبنى الفهرسُ مرّتين.
@@ -1305,8 +1532,8 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
       final amt = jsNumOr0(r['amount']);
       sumC += toCents(amt);
       tableRows.add([
-        '${r['date'] ?? ''}',
-        '${r['name'] ?? r['patient_name'] ?? ''}',
+        revenueDay(r),
+        '${revenueLabel(r)} ${_name(r)}',
         // م189 — الهاتف في الطباعة أيضاً (توأم عمود الشاشة).
         _rowPhoneText(r, ph),
         _rowClinic(r),
@@ -1318,20 +1545,25 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
     final today = getCurrentDate();
     final bytes = await simpleTablePdf(
       fonts,
-      title: 'سجلات $kTriAnalysesName',
-      subtitle: today.length >= 7 ? today.substring(0, 7) : today,
+      title: revenueTitle,
+      subtitle: 'تاريخ الطباعة $today',
       headers: const [
         'التاريخ',
-        'اسم المريض',
+        'النوع والمريض',
         'الهاتف',
         'العيادة',
         'الطريقة',
         'السعر',
       ],
       rows: tableRows,
-      totRow: ['إجمالي الشهر الحالي', '', '', '', '', '${n(sum)} $cur'],
+      totRow: ['إجمالي النتائج', '', '', '', '', '${n(sum)} $cur'],
     );
-    if (!mounted) return;
+    if (!mounted ||
+        epoch != ref.read(accountEpochProvider) ||
+        staff != ref.read(currentStaffProvider) ||
+        !ref.read(revenueAccessProvider)) {
+      return;
+    }
     final msg = await printOrSharePdf(
       ref.read(dbDirProvider),
       bytes,

@@ -59,6 +59,7 @@ List<ClinicProfitRow> frozenClinicProfitRows(JMap cfg, String month) => [
           jsNumOr0(f.fields['revenue']),
           jsNumOr0(f.fields['doctor']),
           jsNumOr0(f.fields['clinicShare']),
+          0,fromCents(toCents(f.fields['analCash'])+toCents(f.fields['analXfer'])),
         ),
     ];
 
@@ -261,17 +262,32 @@ class _ProfitsSectionState extends ConsumerState<ProfitsSection> {
     return Column(children: [
       Padding(
         padding: const EdgeInsets.fromLTRB(14, 8, 14, 0),
-        child: Column(children: [
+        child: Column(crossAxisAlignment:CrossAxisAlignment.stretch,children: [
           if (view != 'statement')
-            Row(children: [
-               Expanded(
-                child: Text('أرباح الطبيب',
-                    style: TextStyle(
-                        fontWeight: FontWeight.w800,
-                        fontSize: 14,
-                        color: (GlassColors.active(context) ? GlassColors.of(context).brandText : GlassColors.of(context).brand900))),
-              ),
-              // v53 — منتقي السنة: رقاقة أنيقة بحد ذهبي وأيقونة تقويم.
+            Wrap(spacing:6,runSpacing:6,alignment:WrapAlignment.start,crossAxisAlignment:WrapCrossAlignment.center,children: [
+              if(view=='monthly')
+          _pickerChip(
+            icon: Icons.event_rounded,
+            child: DropdownButton<int>(
+              key: const Key('prof-month'),
+              value: monthIdx,
+              underline: const SizedBox.shrink(),
+              isDense: true,
+              borderRadius: BorderRadius.circular(12),
+              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w800,
+                  color: GlassColors.of(context).brandText),
+              icon: Icon(Icons.keyboard_arrow_down_rounded,
+                  size: 18, color: GlassColors.of(context).brandText),
+              items: [
+                for (var i = 0; i < 12; i++)
+                  DropdownMenuItem(value: i, child: Text(arMonths[i])),
+              ],
+              onChanged: (v) => setState(() => monthIdx = v ?? monthIdx),
+            ),
+          ),
+
               _pickerChip(
                 icon: Icons.calendar_month_rounded,
                 child: DropdownButton<String>(
@@ -280,12 +296,12 @@ class _ProfitsSectionState extends ConsumerState<ProfitsSection> {
                   underline: const SizedBox.shrink(),
                   isDense: true,
                   borderRadius: BorderRadius.circular(12),
-                  style: TextStyle(
+                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                       fontSize: 12.5,
                       fontWeight: FontWeight.w800,
-                      color: GlassColors.of(context).goldDark),
+                      color: GlassColors.of(context).brandText),
                   icon: Icon(Icons.keyboard_arrow_down_rounded,
-                      size: 18, color: GlassColors.of(context).goldDark),
+                      size: 18, color: GlassColors.of(context).brandText),
                   items: [
                     for (final y in years)
                       DropdownMenuItem(value: y, child: Text(y)),
@@ -294,23 +310,15 @@ class _ProfitsSectionState extends ConsumerState<ProfitsSection> {
                       setState(() => selectedYear = v ?? selectedYear),
                 ),
               ),
-            ]),
-          if (ref.watch(canReopenMonthProvider) &&
-              ref.watch(moneyCloseTransportProvider) != null &&
-              view != 'statement')
-            Align(
-              alignment: AlignmentDirectional.centerStart,
-              child: TextButton.icon(
-                key: const Key('open-month-reopen'),
-                onPressed: () => Navigator.of(context).push(
-                  MaterialPageRoute<void>(
-                    builder: (_) => MonthReopenScreen(initialYear: selectedYear),
-                  ),
+
+              if (ref.watch(canReopenMonthProvider) && ref.watch(moneyCloseTransportProvider)!=null)
+                IconButton(
+                  tooltip:'إعادة فتح شهر مقفل',key:const Key('open-month-reopen'),
+                  icon:const Icon(Icons.lock_open_rounded,size:19),
+                  onPressed:()=>Navigator.of(context).push(MaterialPageRoute<void>(
+                    builder:(_)=>MonthReopenScreen(initialYear:selectedYear))),
                 ),
-                icon: const Icon(Icons.lock_open_rounded, size: 16),
-                label: const Text('إعادة فتح شهر مقفل'),
-              ),
-            ),
+            ]),
           if (view != 'statement') const SizedBox(height: 8),
           // م178 — ثلاث حبوب (كانت اثنتين): الشهرية/السنوية/كشف الحساب.
           Container(
@@ -439,11 +447,12 @@ class _ProfitsSectionState extends ConsumerState<ProfitsSection> {
         ),
       ...frozen,
     ];
-    var fRevC = 0, fDocC = 0, fClinC = 0;
+    var fRevC = 0, fDocC = 0, fClinC = 0, fExtraC = 0;
     for (final f in frozen) {
       fRevC += toCents(f.revenue);
       fDocC += toCents(f.doctor);
       fClinC += toCents(f.clinicShare);
+      fExtraC += toCents(f.frozenExtras);
     }
     final m = snap.main;
     final expTotal = m.containsKey('exp/total')
@@ -456,7 +465,7 @@ class _ProfitsSectionState extends ConsumerState<ProfitsSection> {
       clinic: fromCents((m['report/clinicTotal'] ?? 0) + fClinC),
       expenses: expTotal,
       lab: fromCents(m['report/prosLabCost'] ?? 0),
-      analyses: fromCents(m['yr/analyses'] ?? 0),
+      analyses: fromCents((m['yr/analyses'] ?? 0) + fExtraC),
       ratesOn: ratesOn,
     );
   }
@@ -488,11 +497,12 @@ class _ProfitsSectionState extends ConsumerState<ProfitsSection> {
     ];
     final grand =
         getMonthlyReport(records, prosthetics, debts, month, doctorPct);
-    var fRevC = 0, fDocC = 0, fClinC = 0;
+    var fRevC = 0, fDocC = 0, fClinC = 0, fExtraC = 0;
     for (final f in frozen) {
       fRevC += toCents(f.revenue);
       fDocC += toCents(f.doctor);
       fClinC += toCents(f.clinicShare);
+      fExtraC += toCents(f.frozenExtras);
     }
     final ex = repos.expenses.monthExpenseTotals(month);
 
@@ -503,7 +513,7 @@ class _ProfitsSectionState extends ConsumerState<ProfitsSection> {
       clinic: fromCents(toCents(grand.clinicTotal) + fClinC),
       expenses: ex.total,
       lab: grand.prosLabCost,
-      analyses: analysesRevenue(records, period: month),
+      analyses: fromCents(toCents(analysesRevenue(records, period: month)) + fExtraC),
       ratesOn: ratesOn,
     );
   }
@@ -522,37 +532,10 @@ class _ProfitsSectionState extends ConsumerState<ProfitsSection> {
       key: const Key('profits-section'),
       padding: const EdgeInsets.fromLTRB(14, 0, 14, 90),
       children: [
-        Row(children: [
-          const Expanded(
-            child: Text('أرباح شهر',
-                style:
-                    TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
-          ),
-          // v53 — منتقي الشهر بنفس رقاقة السنة الذهبية.
-          _pickerChip(
-            icon: Icons.event_rounded,
-            child: DropdownButton<int>(
-              key: const Key('prof-month'),
-              value: monthIdx,
-              underline: const SizedBox.shrink(),
-              isDense: true,
-              borderRadius: BorderRadius.circular(12),
-              style: TextStyle(
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w800,
-                  color: GlassColors.of(context).goldDark),
-              icon: Icon(Icons.keyboard_arrow_down_rounded,
-                  size: 18, color: GlassColors.of(context).goldDark),
-              items: [
-                for (var i = 0; i < 12; i++)
-                  DropdownMenuItem(value: i, child: Text(arMonths[i])),
-              ],
-              onChanged: (v) => setState(() => monthIdx = v ?? monthIdx),
-            ),
-          ),
-        ]),
-        const SizedBox(height: 6),
-        // م178 — جدول أرباح العيادات المنظم (كان بطاقات).
+        _summaryCard(
+          period:'${arMonths[monthIdx]} $selectedYear',
+          net:clinicProfitNet(clinic:clinic,revenue:revenue,lab:lab,expenses:expenses,extras:analyses,ratesOn:ratesOn),
+          extras:analyses,expenses:expenses,currency:ref.watch(currencyProvider)),
         ProfitsClinicsTable(
           title: 'أرباح العيادات — ${arMonths[monthIdx]} $selectedYear',
           rows: rows,
@@ -714,28 +697,16 @@ class _ProfitsSectionState extends ConsumerState<ProfitsSection> {
             ]),
           ),
         // ── مؤشرات السنة (شبكة عمودين) ──
+        _summaryCard(period:selectedYear,net:ratesOn?rep.net:rep.netOff,extras:rep.analyses,
+          expenses:rep.expenses,currency:cur,annual:true,
+          yoy:prev==null||!rep.complete||!prev.complete?null:yoyPct(ratesOn?rep.net:rep.netOff,ratesOn?prev.net:prev.netOff)),
         YearKpiCards(items: [
           // م180 — الميزة مطفأة: الصافي = الإيراد − المصروفات (كله
           // للعيادة) وتغيب بطاقتا الطبيب/العيادة كلياً.
-          YearKpi('إجمالي الإيراد', '${n(rep.revenue)} $cur',
+          YearKpi('إجمالي الإيراد', '${n(rep.totalReceipts)} $cur',
               GlassColors.of(context).goldDark,
               keyId: 'prof-year-grand',
-              yoy: prev == null ? null : yoyPct(rep.revenue, prev.revenue)),
-          YearKpi(
-              ratesOn ? 'صافي ربح العيادة' : 'صافي العيادة',
-              '${n(ratesOn ? rep.net : rep.netOff)} $cur',
-              GlassColors.of(context).brand900,
-              keyId: 'prof-year-net',
-              yoy: prev == null
-                  ? null
-                  : yoyPct(
-                      // م188 — تعبيرٌ واحد (netOff) للمؤشر والجدول معاً:
-                      // كان المؤشر يُغفل المعمل فيخالف سطر السنة.
-                      ratesOn ? rep.net : rep.netOff,
-                      ratesOn ? prev.net : prev.netOff)),
-          // م190 — مؤشّرٌ يوحّد قراءة المؤشرات مع الجدول الجديد: الإيراد
-          // أعلاه إجماليٌّ، وهذا صافيه بعد كلفة المعمل — وهو الرقم الذي
-          // تُقسَم عليه النِّسَب فعلاً (طلب المالك).
+              yoy: prev == null ? null : yoyPct(rep.totalReceipts, prev.totalReceipts)),
           if (rep.lab > 0)
             YearKpi('صافي بعد المختبرات', '${n(rep.afterLab)} $cur',
                 GlassColors.of(context).brand900,
@@ -751,11 +722,9 @@ class _ProfitsSectionState extends ConsumerState<ProfitsSection> {
             YearKpi('ربح العيادة', '${n(rep.clinic)} $cur',
                 GlassColors.of(context).brand600,
                 keyId: 'prof-year-clinic'),
-          YearKpi('المصروفات', '${n(rep.expenses)} $cur', GlassColors.of(context).red,
-              keyId: 'prof-year-exp'),
           YearKpi(
               'هامش الصافي',
-              '${(ratesOn ? rep.marginPct : (rep.revenue == 0 ? 0 : rep.netOff / rep.revenue * 100)).toStringAsFixed(1)}٪',
+              '${(ratesOn ? rep.marginPct : rep.marginOffPct).toStringAsFixed(1)}٪',
               GlassColors.of(context).goldDark,
               keyId: 'prof-year-margin'),
         ]),
@@ -766,10 +735,10 @@ class _ProfitsSectionState extends ConsumerState<ProfitsSection> {
         // بأعمدة الكمبيوتر مع تمريرٍ أفقي — طلب المالك.
         Align(
           alignment: AlignmentDirectional.topStart,
-          child: IconButton(
+          child: TextButton.icon(
+            label:const Text('عرض كل أعمدة الجدول'),
             key: const Key('prof-pnl-expand'),
-            tooltip: 'تكبير الجدول (كل الأعمدة)',
-            visualDensity: VisualDensity.compact,
+            style:TextButton.styleFrom(visualDensity:VisualDensity.compact),
             icon: Icon(Icons.open_in_full_rounded,
                 size: 18, color: (GlassColors.active(context) ? GlassColors.of(context).brandIcon : GlassColors.of(context).brand600)),
             onPressed: () => showYearPnlFullSheet(context,
@@ -833,7 +802,7 @@ class _ProfitsSectionState extends ConsumerState<ProfitsSection> {
                                   style: TextStyle(
                                       fontSize: 8.5,
                                       fontWeight: FontWeight.w800,
-                                      color: GlassColors.of(context).goldDark)),
+                                      color: GlassColors.of(context).brandText)),
                             ),
                           Container(
                             height: m.revenue <= 0
@@ -867,6 +836,42 @@ class _ProfitsSectionState extends ConsumerState<ProfitsSection> {
   }
 
   /// v53 — حبة مبدّل العرض بهوية أزرار أقسام المالية (صارت ثلاثاً).
+  Widget _summaryCard({required String period,required num net,required num extras,
+      required num expenses,required String currency,bool annual=false,num? yoy}) {
+    Widget metric(String label,num value,{Key? key}) => Expanded(child:Column(
+      crossAxisAlignment:CrossAxisAlignment.start,children:[
+        Text(label,style:const TextStyle(color:Color(0xFFD4F0E6),fontSize:12)),
+        FittedBox(fit:BoxFit.scaleDown,child:Text(formatNumber(value),key:key,style:const TextStyle(
+          color:Colors.white,fontSize:16,fontWeight:FontWeight.w800,fontFeatures:[FontFeature.tabularFigures()]))),
+      ]));
+    return Container(
+      margin:const EdgeInsets.only(bottom:14),
+      padding:const EdgeInsets.symmetric(horizontal:18,vertical:15),
+      decoration:BoxDecoration(
+        gradient:const LinearGradient(begin:Alignment.topRight,end:Alignment.bottomLeft,
+          colors:[Color(0xFF0D5649),Color(0xFF073A37)]),
+        borderRadius:BorderRadius.circular(22),
+        boxShadow:const [BoxShadow(color:Color(0x16063630),blurRadius:14,offset:Offset(0,5))]),
+      child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+        Row(children:[
+          const Icon(Icons.account_balance_wallet_outlined,color:Color(0xFFFFDE98),size:19),
+          const SizedBox(width:7),
+          const Expanded(child:Text('صافي ربح العيادة',style:TextStyle(color:Colors.white,fontSize:14,fontWeight:FontWeight.w700))),
+          Text(period,style:const TextStyle(color:Color(0xFFD4F0E6),fontSize:12)),
+        ]),
+        const SizedBox(height:5),
+        FittedBox(fit:BoxFit.scaleDown,child:Text('${formatNumber(net)} $currency',
+          key:Key(annual?'prof-year-net':'prof-month-net'),
+          style:const TextStyle(color:Colors.white,fontSize:28,fontWeight:FontWeight.w900,
+            fontFeatures:[FontFeature.tabularFigures()]))),
+        if(yoy!=null)Text('${yoy>=0?'+':''}${yoy.toStringAsFixed(1)}٪ عن السنة السابقة',
+          style:const TextStyle(color:Color(0xFFFFDE98),fontSize:12)),
+        const Divider(height:22,color:Color(0x33FFFFFF)),
+        Row(children:[metric('إيرادات إضافية',extras),const SizedBox(width:12),metric('المصروفات',expenses,key:annual?const Key('prof-year-exp'):null)]),
+      ]),
+    );
+  }
+
   Widget _viewPill(String id, String label) {
     final on = view == id;
     return Expanded(
@@ -874,8 +879,9 @@ class _ProfitsSectionState extends ConsumerState<ProfitsSection> {
         key: Key('prof-view-$id'),
         borderRadius: BorderRadius.circular(12),
         onTap: () => setState(() => view = id),
-        child: Container(
-          padding: const EdgeInsets.symmetric(vertical: 8),
+        child: AnimatedContainer(
+          duration:MediaQuery.disableAnimationsOf(context)?Duration.zero:const Duration(milliseconds:180),
+          padding: const EdgeInsets.symmetric(vertical: 10),
           alignment: Alignment.center,
           decoration: BoxDecoration(
             color: on ? GlassColors.of(context).brand600 : Colors.transparent,
@@ -883,7 +889,7 @@ class _ProfitsSectionState extends ConsumerState<ProfitsSection> {
           ),
           child: Text(label,
               style: TextStyle(
-                  fontSize: 12,
+                  fontSize: 13,
                   fontWeight: FontWeight.w700,
                   color: on ? Colors.white : GlassColors.of(context).strong)),
         ),
@@ -894,14 +900,14 @@ class _ProfitsSectionState extends ConsumerState<ProfitsSection> {
   /// v53 — رقاقة منتقٍ أنيقة: حد ذهبي + أيقونة، تحتضن DropdownButton.
   Widget _pickerChip({required IconData icon, required Widget child}) =>
       Container(
-        padding: const EdgeInsetsDirectional.only(start: 10, end: 6),
+        padding: const EdgeInsetsDirectional.only(start: 10, end: 6,top:8,bottom:8),
         decoration: BoxDecoration(
           color: GlassColors.of(context).surface,
           borderRadius: BorderRadius.circular(20),
-          border: Border.all(color: GlassColors.of(context).gold, width: 1.2),
+          border: Border.all(color: GlassColors.of(context).line, width: 1),
         ),
         child: Row(mainAxisSize: MainAxisSize.min, children: [
-          Icon(icon, size: 14, color: GlassColors.of(context).goldDark),
+          Icon(icon, size: 14, color: GlassColors.of(context).brandText),
           const SizedBox(width: 4),
           child,
         ]),

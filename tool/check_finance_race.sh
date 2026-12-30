@@ -59,3 +59,5 @@ do $$ begin
 end $$;
 SQL
 echo 'Both requests returned revision 1 and 101 minor units, one audited close.'
+
+"${run[@]}" -f tool/check_extra_revenues.sql

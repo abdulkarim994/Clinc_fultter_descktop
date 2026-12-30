@@ -137,6 +137,8 @@ ThemeData buildAppTheme({bool dark = false}) {
       displayColor: ink,
     ),
     appBarTheme: const AppBarTheme(
+      elevation:0,scrolledUnderElevation:0,surfaceTintColor:Colors.transparent,
+      shape: RoundedRectangleBorder(borderRadius:BorderRadius.vertical(bottom:Radius.circular(20))),
       backgroundColor: BrandColors.brand900,
       foregroundColor: Colors.white,
       centerTitle: true,

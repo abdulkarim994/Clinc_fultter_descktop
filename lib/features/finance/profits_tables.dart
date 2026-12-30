@@ -98,7 +98,7 @@ class ProfitsClinicsTable extends StatelessWidget {
             const SizedBox(height: 10),
             Container(
               decoration: BoxDecoration(
-                color: BrandColors.tableHead,
+                color: const Color(0xFF175B50),
                 borderRadius: BorderRadius.circular(8),
               ),
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
@@ -124,13 +124,13 @@ class ProfitsClinicsTable extends StatelessWidget {
               )
             else
               for (var i = 0; i < rows.length; i++) ...[
-                if (i > 0) Divider(height: 1, color: BrandColors.tableLineBlue),
+                if (i > 0) Divider(height: 1, color: GlassColors.of(context).line),
                 Container(
                   key: Key('prof-clinic-row-${rows[i].name}'),
                   padding: const EdgeInsets.symmetric(
                       horizontal: 10, vertical: 10),
                   color: i.isOdd
-                      ? BrandColors.tableAlt
+                      ? GlassColors.of(context).surface2
                       : null,
                   child: Row(children: [
                     Expanded(
@@ -249,8 +249,8 @@ class ProfitsGrandTable extends StatelessWidget {
 
     return Card(
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12),
-        side: BorderSide(color: GlassColors.of(context).gold, width: 1.5),
+        borderRadius: BorderRadius.circular(20),
+        side: BorderSide(color: GlassColors.of(context).line),
       ),
       color: (GlassColors.active(context) ? GlassColors.of(context).surface.withValues(alpha: .90) : BrandColors.surface),
       surfaceTintColor: Colors.transparent,
@@ -270,7 +270,7 @@ class ProfitsGrandTable extends StatelessWidget {
             if (showDoctor) ...[
               Container(
                 decoration: BoxDecoration(
-                  color: BrandColors.tableHead,
+                  color: const Color(0xFF175B50),
                   borderRadius: BorderRadius.circular(8),
                 ),
                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
@@ -300,7 +300,7 @@ class ProfitsGrandTable extends StatelessWidget {
                     fs: fs,
                     key: const Key('prof-grand-clinic')),
               ),
-              Divider(height: 1, color: BrandColors.tableLineBlue),
+              Divider(height: 1, color: GlassColors.of(context).line),
               // م187 — صفّ المختبرات: قيمته تحت عمود **الإيراد** لأنها
               // تُخصم منه (كما وُضعت المصروفات تحت عمود ربح العيادة).
               if (lab > 0)
@@ -327,7 +327,7 @@ class ProfitsGrandTable extends StatelessWidget {
                   _numCell(n(clinic), color: (GlassColors.active(context) ? GlassColors.of(context).brandText : (GlassColors.active(context) ? GlassColors.of(context).brand600 : BrandColors.brandText)), fs: fs),
                   key: const Key('prof-grand-after-lab-row'),
                 ),
-              if (lab > 0) Divider(height: 1, color: BrandColors.tableLineBlue),
+              if (lab > 0) Divider(height: 1, color: GlassColors.of(context).line),
               // صف المصروفات: قيمته تحت عمود ربح العيادة (طلب المالك).
               row(
                 'المصروفات (−)',
@@ -345,7 +345,7 @@ class ProfitsGrandTable extends StatelessWidget {
               // إذ لا حصة له فيه.
               if (analyses > 0)
                 row(
-                  'إيراد التحاليل (+)',
+                  'إيرادات إضافية (+)',
                   spacer(),
                   dash,
                   _numCell(n(analyses),
@@ -360,7 +360,7 @@ class ProfitsGrandTable extends StatelessWidget {
                 'صافي ربح العيادة',
                 spacer(),
                 dash,
-                _numCell(n(clinic - expenses + analyses),
+                _numCell(n(clinicProfitNet(clinic:clinic,revenue:revenue,lab:lab,expenses:expenses,extras:analyses,ratesOn:showDoctor)),
                     color: (GlassColors.active(context) ? GlassColors.of(context).brandText : (GlassColors.active(context) ? GlassColors.of(context).brand900 : BrandColors.brandText)),
                     bold: true,
                     fs: fs,
@@ -370,7 +370,7 @@ class ProfitsGrandTable extends StatelessWidget {
             ] else ...[
               // م180 — الميزة مطفأة: الإجمالي كله للعيادة — عمود قيمة
               // واحد، والصافي = الإيراد − المصروفات (لا حصص إطلاقاً).
-              Divider(height: 1, color: BrandColors.tableLineBlue),
+              Divider(height: 1, color: GlassColors.of(context).line),
               row(
                 'الإجمالي',
                 spacer(),
@@ -381,7 +381,7 @@ class ProfitsGrandTable extends StatelessWidget {
                     fs: fs,
                     key: const Key('prof-grand-revenue')),
               ),
-              Divider(height: 1, color: BrandColors.tableLineBlue),
+              Divider(height: 1, color: GlassColors.of(context).line),
               // م187 — المختبرات تُخصم من الإجمالي في هذا الفرع أيضاً:
               // النِّسَب مطفأة ⇒ كل الصافي للعيادة، لكن المعمل كلفةٌ فعلية.
               if (lab > 0)
@@ -408,7 +408,7 @@ class ProfitsGrandTable extends StatelessWidget {
                       key: const Key('prof-grand-after-lab')),
                   key: const Key('prof-grand-after-lab-row'),
                 ),
-              if (lab > 0) Divider(height: 1, color: BrandColors.tableLineBlue),
+              if (lab > 0) Divider(height: 1, color: GlassColors.of(context).line),
               row(
                 'المصروفات (−)',
                 spacer(),
@@ -424,7 +424,7 @@ class ProfitsGrandTable extends StatelessWidget {
               // تُضاف فيه هي أيضاً — وإلا غاب إيرادها عن هذه الحالة.
               if (analyses > 0)
                 row(
-                  'إيراد التحاليل (+)',
+                  'إيرادات إضافية (+)',
                   spacer(),
                   spacer(),
                   _numCell(n(analyses),
@@ -439,7 +439,7 @@ class ProfitsGrandTable extends StatelessWidget {
                 'صافي العيادة',
                 spacer(),
                 spacer(),
-                _numCell(n(revenue - lab - expenses + analyses),
+                _numCell(n(clinicProfitNet(clinic:clinic,revenue:revenue,lab:lab,expenses:expenses,extras:analyses,ratesOn:showDoctor)),
                     color: (GlassColors.active(context) ? GlassColors.of(context).brandText : (GlassColors.active(context) ? GlassColors.of(context).brand900 : BrandColors.brandText)),
                     bold: true,
                     fs: fs,
@@ -579,7 +579,7 @@ class YearPnlTable extends StatelessWidget {
               line('= حصة العيادة', '$clinic', (GlassColors.active(context) ? GlassColors.of(context).brand600 : BrandColors.brandText)),
             line('− المصروفات', '$expenses', (GlassColors.active(context) ? GlassColors.of(context).red : BrandColors.redText)),
             if (analyses > 0)
-              line('+ إيراد التحاليل (للعيادة)', '$analyses',
+              line('+ إيرادات إضافية (للعيادة)', '$analyses',
                   (GlassColors.active(context) ? GlassColors.of(context).green : BrandColors.greenText)),
             const Divider(height: 14),
             line('صافي إيراد العيادة', '$net', (GlassColors.active(context) ? GlassColors.of(context).brand900 : BrandColors.brandText),
@@ -781,7 +781,7 @@ class YearPnlTable extends StatelessWidget {
             ],
             Container(
               decoration: BoxDecoration(
-                color: BrandColors.tableHead,
+                color: const Color(0xFF175B50),
                 borderRadius: BorderRadius.circular(8),
               ),
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
@@ -795,10 +795,10 @@ class YearPnlTable extends StatelessWidget {
                 if (showDoctor) headCellBlue('الطبيب'),
                 if (showDoctor) headCellBlue('العيادة'),
                 if (full) headCellBlue('المصروفات'),
-                if (showAnal) headCellBlue('التحاليل'),
+                if (showAnal) headCellBlue('إضافية'),
                 Expanded(
                   child: Container(
-                    color: BrandColors.tableHead.withValues(alpha: .65),
+                    color: const Color(0xFF175B50).withValues(alpha: .65),
                     padding: const EdgeInsets.symmetric(vertical: 2),
                     child: Row(
                         mainAxisAlignment: MainAxisAlignment.center,
@@ -828,7 +828,7 @@ class YearPnlTable extends StatelessWidget {
                             child: Padding(
                               padding: const EdgeInsets.only(right: 2),
                               child: Icon(Icons.info_outline_rounded,
-                                  size: 13, color: (GlassColors.active(context) ? GlassColors.of(context).brandIcon : (GlassColors.active(context) ? GlassColors.of(context).brand600 : BrandColors.brandText))),
+                                  size: 13, color: Colors.white),
                             ),
                           ),
                         ]),
@@ -838,7 +838,7 @@ class YearPnlTable extends StatelessWidget {
             ),
             const SizedBox(height: 6),
             for (var i = 0; i < report.months.length; i++) ...[
-              if (i > 0) Divider(height: 1, color: BrandColors.tableLineBlue),
+              if (i > 0) Divider(height: 1, color: GlassColors.of(context).line),
               row(report.months[i]),
             ],
             const SizedBox(height: 8),
@@ -994,7 +994,7 @@ class YearKpiCards extends StatelessWidget {
           decoration: BoxDecoration(
             color: (GlassColors.active(context) ? GlassColors.of(context).surface.withValues(alpha: .90) : BrandColors.surface),
             borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: BrandColors.tableLineBlue),
+            border: Border.all(color: GlassColors.of(context).line),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -1063,11 +1063,10 @@ class YearKpiCards extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Expanded(child: card(items[i])),
-              const SizedBox(width: 8),
-              if (i + 1 < items.length)
-                Expanded(child: card(items[i + 1]))
-              else
-                const Expanded(child: SizedBox()),
+              if (i + 1 < items.length)...[
+                const SizedBox(width: 8),
+                Expanded(child: card(items[i + 1])),
+              ],
             ],
           ),
         ),

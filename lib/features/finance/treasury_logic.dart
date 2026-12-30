@@ -7,6 +7,7 @@
 /// الدفعات العابرة للشهور، والفلاتر (اسم/نطاق تاريخ) وأنماط الفرز الأربعة.
 library;
 
+import 'analyses_filter.dart' show monthAnalysesRows;
 import '../../core/finance/cash_payment.dart' show isCashPayment;
 import '../../core/money.dart' show fromCents, inferredLabCents, quantize, shareCents, sumMoney, toCents;
 import '../../core/locked_services.dart' show isDocumentationOnly;
@@ -27,6 +28,9 @@ const sortLabels = {
 class TreasurySlice {
   TreasurySlice(
     this.month, {
+    // The v3 snapshot fingerprint keeps analyses/* on the original posting
+    // date. All displayed cash flows use incomeDate, like yr/analyses.
+    bool byIncomeDate = false,
     required List<JMap> records,
     required List<JMap> prosthetics,
     required List<JMap> debts,
@@ -46,13 +50,14 @@ class TreasurySlice {
                !isProsDebtPay(r, debts))
              r,
        ],
-       analyses = [
-         // صفوف تحاليل الشهر (العزل المالي): مصدر قسم «التحاليل» وحده.
-         for (final r in records)
-           if ('${r['date'] ?? ''}'.startsWith(month) &&
-               jsTruthy(r['isAnalysis']))
-             r,
-       ],
+       analyses = byIncomeDate
+           ? monthAnalysesRows(records, month: month)
+           : [
+               for (final r in records)
+                 if ('${r['date'] ?? ''}'.startsWith(month) &&
+                     jsTruthy(r['isAnalysis']))
+                   r,
+             ],
        pros = [
          for (final p in prosthetics)
            if ('${p['date'] ?? ''}'.startsWith(month)) p,
