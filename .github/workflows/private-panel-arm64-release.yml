@@ -82,3 +82,5 @@ jobs:
         if: always()
         shell: bash
         run: rm -f "$RUNNER_TEMP/control-panel-arm64-release.apk.cms"
+
+# Retry with the verified PEM-first certificate validation path.
