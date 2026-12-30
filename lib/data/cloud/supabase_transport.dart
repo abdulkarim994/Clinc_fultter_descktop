@@ -134,6 +134,25 @@ class SupabaseTransport
     return Map<String, Object?>.from(data as Map);
   }
 
+  Future<bool> signOutSession(String target) async {
+    if (!RegExp(r'^[a-f0-9]{64}$').hasMatch(target)) {
+      throw ArgumentError('Invalid session target');
+    }
+    final token = await accessToken();
+    if (token == null || token.isEmpty) throw StateError('signed out');
+    final result = await _http.post(
+      Uri.parse('$baseUrl/rest/v1/rpc/end_other_session_v6'),
+      headers: {
+        'apikey': anonKey,
+        'Authorization': 'Bearer $token',
+        'Content-Type': 'application/json',
+      },
+      body: jsonEncode({'target': target}),
+    ).timeout(timeout);
+    if (result.statusCode != 200) throw StateError('session revocation failed');
+    return jsonDecode(result.body) as bool;
+  }
+
   /// Revoke only the other GoTrue sessions. Never refresh and replay this
   /// request after a change of account.
   Future<void> signOutOtherSessions() async {

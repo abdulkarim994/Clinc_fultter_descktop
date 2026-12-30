@@ -199,7 +199,7 @@ class TreatmentPlanStore {
 
   /// حذف كل مراحل مريض (حذف المريض من الملف) — م97: يشمل مفتاح الهوية
   /// ومفتاح العيادة والإرث بالاسم وحده.
-  void removeAllFor(String name, String clinic, {Object? phone}) {
+  void removeAllFor(String name, String clinic, {Object? phone,void Function(String)? onDeleted}) {
     final keys = <String>{
       keyFor(name, clinic, phone),
       clinicScopedKey(name, clinic),
@@ -208,6 +208,7 @@ class TreatmentPlanStore {
     for (final pk in keys) {
       for (final s in _readRows(pk)) {
         settings.softDelete(planRowKey(pk, s.id));
+        onDeleted?.call(planRowKey(pk,s.id));
       }
     }
   }

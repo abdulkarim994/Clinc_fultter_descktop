@@ -10,6 +10,7 @@
 library;
 
 import 'dart:io';
+import 'package:dental_clinic_flutter/data/audit/recycle_bin.dart';
 
 import 'package:dental_clinic_flutter/app/providers.dart';
 import 'package:dental_clinic_flutter/core/file_code.dart'
@@ -64,6 +65,12 @@ void main() {
         phone: '0911111111',
       );
       final xkey = added.key;
+      final original = store.fileBytes(xkey);
+      repos.settings.set('app.config', {
+        'patientMedical': {
+          'سالم': {'note': 'test'},
+        },
+      });
       expect(xkey, isNotEmpty, reason: 'الصورة أُدخلت بمفتاح');
       // الملف الفعلي موجود على القرص قبل الحذف.
       final vaultDir = Directory('${tmp.path}/xray_images');
@@ -75,7 +82,7 @@ void main() {
       // حذف المريض — يجب أن يحذف الملف الفعلي أيضاً.
       deletePatientData(
         repos,
-        const {},
+        repos.settings.assembledConfig(),
         name: 'سالم',
         patientId: 'p:911111111:سالم',
         clinic: 'ع1',
@@ -97,6 +104,34 @@ void main() {
         reason:
             '🔴 ملف الصورة بقي على القرص بعد حذف المريض — التنبيه يعد '
             'بشمول الصور لكنها لا تُحذف بالحقيقة',
+      );
+      final trash = RecycledGroup.page(db).single;
+      expect(trash.table, 'patients');
+      expect(trash.hasImages, true);
+      expect(() => trash.restore(repos), throwsStateError);
+      expect(repos.patients.getAll(), isEmpty);
+      trash.restore(
+        repos,
+        writeImage: (source, bytes, thumb) {
+          expect(bytes, original);
+          const key = 'xray/test-uid/new/restored.jpg';
+          store.writeFileBytes(key, bytes);
+          return key;
+        },
+      );
+      expect(repos.patients.getAll().single['name'], 'سالم');
+      expect(repos.xrays.getAll().single['id'], isNot(xkey));
+      expect(
+        repos.xrays.getPendingUploads().single['upload_status'],
+        'pending',
+      );
+      expect(repos.settings.assembledConfig()['patientMedical'], {
+        'سالم': {'note': 'test'},
+      });
+      expect(() => trash.restore(repos), throwsStateError);
+      expect(
+        db.query("select * from sync_meta where key glob 'local.trash.*'"),
+        isEmpty,
       );
     });
   });

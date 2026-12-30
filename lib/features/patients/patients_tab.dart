@@ -21,6 +21,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/legacy.dart';
 
 import '../../app/providers.dart';
+import '../xrays/prepare_recycle.dart';
 import '../../widgets/app_skeleton.dart'
     show AppSkeleton, AppSkeletonGate, AppSkeletonVariant;
 import '../../core/utils/js_compat.dart';
@@ -64,7 +65,7 @@ import 'legacy_history_search_section.dart' show LegacyHistorySearchSection, sho
 import '../staff/staff_gate.dart' show gateStaff, staffAllowed;
 import '../../core/widgets/app_toast.dart' show showAppToast;
 import '../../core/widgets/double_confirm.dart' show confirmDelete;
-import 'profile_actions.dart' show deletePatientData;
+import 'profile_actions.dart' show deletePatientData, patientImagesForDeletion;
 import '../../core/theme/app_theme.dart' show BrandColors;
 
 /// Capture before opening an editor. A display name / aggregated first phone is
@@ -2183,7 +2184,7 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
       msg:
           'سيتم حذف كل بيانات ${isMany ? "هؤلاء المرضى" : "هذا المريض"}: '
           'سجلات العلاج والتركيبات والديون و**صور الأشعة من الجهاز والسحابة**.\n'
-          'لا يمكن التراجع عن هذا الحذف.',
+          'الاستعادة متاحة للإدارة من سلة هذا الجهاز ما دامت السجلات المحذوفة محفوظة.',
     );
     if (!ok || !mounted) return;
     setState(() {
@@ -2205,9 +2206,12 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
         phone: p.agg.phone,
         identity: p.agg.identity,
       );
+      if(!mounted || syncCtx.isStaleEpoch) break;
+      final images=patientImagesForDeletion(repos,p.agg.name,p.agg.phone,p.agg.clinic,source.patientId??'');
+      if(!await prepareRecycleImages(ref,images.map((r)=>'${r['id']}')) || !mounted || syncCtx.isStaleEpoch) break;
       deletePatientData(
         repos,
-        cfg,
+        repos.settings.assembledConfig(),
         name: p.agg.name,
         patientId: source.patientId ?? '',
         clinic: p.agg.clinic,

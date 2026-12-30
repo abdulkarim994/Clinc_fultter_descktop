@@ -254,15 +254,26 @@ class _HealthState extends ConsumerState<SystemHealthSection> {
         : 'توجد عمليات لم تُرسل بعد. راجع العدادات.';
   }
 
-  Future<String> _revoke() async {
+  String _sessionLabel(Map s) {
+    final platform = const ['Windows', 'Android', 'iOS'].contains(s['platform'])
+        ? '${s['platform']}' : 'جلسة أخرى';
+    final token = s['target'];
+    return token is String && token.length == 64
+        ? '$platform · ${token.substring(0, 6)}' : platform;
+  }
+
+  Future<String> _revoke([String? target, String? label]) async {
+    final single = target != null;
+    final title = single ? 'إنهاء هذه الجلسة' : 'إنهاء الجلسات الأخرى';
     final transport = ref.read(transportProvider);
     if (transport is! SupabaseTransport) return 'تعذّر التحقق من الجلسة';
     final agree = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('إنهاء الجلسات الأخرى؟'),
-        content: const Text(
-          'سيحتاج حسابك إلى تسجيل الدخول مجددًا على الأجهزة الأخرى عند اتصالها. تبقى هذه الجلسة مفتوحة ولا تُمسح التعديلات المحلية.',
+        title: Text('$title؟'),
+        content: Text(single
+          ? '$label\nسيحتاج هذا الجهاز وحده إلى تسجيل الدخول عند اتصاله. ستبقى تعديلات الجهاز المحلية محفوظة.'
+          : 'سيحتاج حسابك إلى تسجيل الدخول مجددًا على الأجهزة الأخرى عند اتصالها. تبقى هذه الجلسة مفتوحة ولا تُمسح التعديلات المحلية.',
         ),
         actions: [
           TextButton(
@@ -271,7 +282,7 @@ class _HealthState extends ConsumerState<SystemHealthSection> {
           ),
           FilledButton(
             onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('إنهاء الجلسات الأخرى'),
+            child: Text(title),
           ),
         ],
       ),
@@ -280,12 +291,20 @@ class _HealthState extends ConsumerState<SystemHealthSection> {
         agree != true ||
         !identical(transport, ref.read(transportProvider)))
       return '';
-    await transport.signOutOtherSessions();
+    if (single) {
+      final removed = await transport.signOutSession(target);
+      if (!removed) {
+        if (current) await _refresh();
+        return 'انتهت الجلسة مسبقًا أو لم تعد متاحة';
+      }
+    } else {
+      await transport.signOutOtherSessions();
+    }
     if (current) {
-      recordAudit(db, action: 'health.sessions');
+      recordAudit(db, action: single ? 'health.session.end' : 'health.sessions');
       await _refresh();
     }
-    return 'تم إرسال طلب إنهاء الجلسات الأخرى';
+    return single ? 'تم إنهاء الجلسة المحددة' : 'تم إرسال طلب إنهاء الجلسات الأخرى';
   }
 
   bool? get valid {
@@ -491,19 +510,18 @@ class _HealthState extends ConsumerState<SystemHealthSection> {
         ]),
         if (cloud && sessions is List)
           card(Icons.devices, 'جلسات هذا الحساب', [
-            for (final s in sessions.whereType<Map>())
-              row(
-                s['current'] == true
-                    ? 'هذه الجلسة'
-                    : const [
-                        'Windows',
-                        'Android',
-                        'iOS',
-                      ].contains(s['platform'])
-                    ? '${s['platform']}'
-                    : 'جلسة أخرى',
-                _date(_time(s['seen'])),
-              ),
+            for (final s in sessions.whereType<Map>()) ...[
+              row(s['current'] == true ? 'هذه الجلسة' : _sessionLabel(s),
+                  _date(_time(s['seen']))),
+              if (s['current'] == false && s['target'] is String)
+                action(
+                  'session-${s['target']}',
+                  'إنهاء هذه الجلسة',
+                  () => _revoke(s['target'] as String,
+                      '${_sessionLabel(s)} · ${_date(_time(s['seen']))}'),
+                  enabled: !loading && !stale && net == NetPhase.online,
+                ),
+            ],
             if (sessions.length > 1)
               action(
                 'sessions',

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/providers.dart';
+import '../../core/utils/uid.dart';
 import '../../core/widgets/app_toast.dart';
 import '../../data/audit/recycle_bin.dart';
 import '../../core/utils/js_compat.dart' show jsTruthy;
@@ -24,8 +25,9 @@ class _RecycleState extends ConsumerState<RecycleSection> {
   int _limit = 20;
 
   String? _label(RecycledGroup item, Repositories repos) =>
-      item.table=='records' && jsTruthy(item.preview(repos)?['isAnalysis']) ?
-      'إيراد إضافي' : trashLabels[item.table];
+      item.table == 'records' && jsTruthy(item.preview(repos)?['isAnalysis'])
+      ? 'إيراد إضافي'
+      : trashLabels[item.table];
 
   Future<void> _restore(RecycledGroup item, Repositories repos) async {
     if (_busy) return;
@@ -49,7 +51,7 @@ class _RecycleState extends ConsumerState<RecycleSection> {
       final ok = await showDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
-          title: Text('استعادة ${_label(item,repos)}؟'),
+          title: Text('استعادة ${_label(item, repos)}؟'),
           content: Text(
             'سيُعاد ${item.size} من القيود المرتبطة إلى مكانها الأصلي. ستتغيّر الأرصدة إذا تضمّنت مبالغ مالية.',
           ),
@@ -80,8 +82,34 @@ class _RecycleState extends ConsumerState<RecycleSection> {
         reason: 'استعادة قيد محذوف',
       );
       if (signer == null || !allowed() || !mounted) return;
-      item.restore(repos);
+      final store = ref.read(xrayStoreProvider);
+      final written = <String>[];
+      try {
+        item.restore(
+          repos,
+          writeImage: (row, bytes, thumb) {
+            final key =
+                'xray/${store.uid}/${row['patient_name']}/${genId()}_restored.jpg';
+            written.add(key);
+            store.writeFileBytes(key, bytes);
+            if (thumb != null) store.writeThumbBytes(key, thumb);
+            return key;
+          },
+        );
+      } catch (_) {
+        for (final key in written) {
+          store.deleteFile(key);
+          store.deleteThumbFile(key);
+          store.evictThumbCache(key);
+        }
+        rethrow;
+      }
       committed = true;
+      ref.read(configRevProvider.notifier).state++;
+      if (item.hasImages) {
+        ref.read(xrayVersionProvider.notifier).state++;
+        ref.read(xrayUploadQueueProvider)?.drainNow();
+      }
       ref.read(patientsRevProvider.notifier).state++;
       ref.read(financeRevProvider.notifier).state++;
       ref.read(apptRevProvider.notifier).state++;
@@ -138,7 +166,10 @@ class _RecycleState extends ConsumerState<RecycleSection> {
                     children: [
                       Text(
                         [
-                          if(jsTruthy(row?['isAnalysis'])) 'إيراد إضافي' else trashLabels[group.table],
+                          if (jsTruthy(row?['isAnalysis']))
+                            'إيراد إضافي'
+                          else
+                            trashLabels[group.table],
                           if ('$title'.isNotEmpty) '$title',
                         ].join(' · '),
                         style: Theme.of(context).textTheme.titleMedium,

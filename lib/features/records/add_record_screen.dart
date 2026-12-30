@@ -10,7 +10,7 @@
 /// المنقول حرفياً (لقطات النِّسَب المجمدة واشتقاق الدين).
 library;
 
-import 'dart:async' show Timer, unawaited;
+import 'dart:async' show unawaited;
 import 'dart:convert' show jsonEncode;
 import 'visit_draft.dart';
 import 'entry_workspace.dart';
@@ -468,7 +468,6 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen>
   String? _editBaseline;
   late final String _openingStaff;
   late final int _openingEpoch;
-  Timer? _draftTimer;
   bool _draftStarted = false,
       _draftDirty = false,
       _draftEnabled = false,
@@ -505,8 +504,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen>
     if (!_draftEnabled || _saving || !_draftCurrent) return;
     _draftStarted = true;
     _draftDirty = true;
-    _draftTimer?.cancel();
-    _draftTimer = Timer(const Duration(milliseconds: 240), _flushDraft);
+    _flushDraft();
   }
 
   JMap _draftSnapshot() => {
@@ -528,7 +526,6 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen>
   };
 
   void _flushDraft() {
-    _draftTimer?.cancel();
     if (!_draftDirty || !_draftEnabled || !_draftCurrent) return;
     try {
       if (!ref.read(writableClinicsProvider).contains(clinic)) return;
@@ -553,7 +550,6 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen>
   }
 
   void _resetDraft() {
-    _draftTimer?.cancel();
     _draftDirty = false;
     _draftStarted = false;
     final previous = _draft;
@@ -956,7 +952,6 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _draftTimer?.cancel();
     _checkingRegistry?.cancel();
     for (final c in [
       nameCtl,

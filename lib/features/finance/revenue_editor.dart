@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'package:flutter/material.dart';
 import '../records/visit_draft.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -74,7 +73,6 @@ class _RevenueEditorState extends ConsumerState<RevenueEditor>
       : ref.read(writableClinicsProvider).contains(revenueClinic(row!));
   bool busy = false;
   VisitDraft? draft;
-  Timer? timer;
   bool changed = false;
   late final String staffKey;
   String _staffKey() {
@@ -135,12 +133,10 @@ class _RevenueEditorState extends ConsumerState<RevenueEditor>
   void _queueDraft() {
     if (draft == null || busy) return;
     changed = true;
-    timer?.cancel();
-    timer = Timer(const Duration(milliseconds: 220), _flushDraft);
+    _flushDraft();
   }
 
   void _flushDraft() {
-    timer?.cancel();
     if (!changed ||
         draft == null ||
         !sameSession ||
@@ -173,7 +169,6 @@ class _RevenueEditorState extends ConsumerState<RevenueEditor>
   }
 
   void _discard() {
-    timer?.cancel();
     if (sameSession) draft?.clearIfUnchanged();
     Navigator.pop(context);
   }
@@ -233,7 +228,6 @@ class _RevenueEditorState extends ConsumerState<RevenueEditor>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    timer?.cancel();
     quantity.dispose();
     patient.dispose();
     amount.dispose();
@@ -310,8 +304,7 @@ class _RevenueEditorState extends ConsumerState<RevenueEditor>
         note: note.text,
         createdBy: staff,
       );
-      timer?.cancel();
-      repos.db.transaction(() {
+        repos.db.transaction(() {
         draft?.consume();
         repos.records.upsertLocal(result, base: old, inferPatientId: false);
       });

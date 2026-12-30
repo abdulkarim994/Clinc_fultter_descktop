@@ -1,4 +1,6 @@
 import 'dart:convert';
+import 'dart:typed_data';
+import '../sync/merge/config_tombs.dart';
 
 import '../../core/utils/js_compat.dart' show jsTruthy;
 import '../../core/utils/uid.dart';
@@ -14,6 +16,8 @@ const trashLabels = {
   'prosthetics': 'تركيبة',
   'debts': 'دين',
   'appointments': 'موعد',
+  'patients': 'ملف مريض',
+  'xrays': 'أشعة',
   'expenses': 'مصروف',
 };
 
@@ -42,13 +46,64 @@ class DeletionBatch {
     });
   }
 
+  final _plans = <String, String>{};
+  final _config = <String, Map<String, Object?>>{};
+  final _cleanup = <void Function()>[];
+  void afterCommit(void Function() fn) => _cleanup.add(fn);
+  void committed() {
+    for (final fn in _cleanup) {
+      try {
+        fn();
+      } catch (_) {
+        /* durable tombstone and delete queue already committed */
+      }
+    }
+    _cleanup.clear();
+  }
+
+  void capturePlan(String id) {
+    _plans[id] = _plan(db, id)['_hlc'] as String;
+  }
+
+  void captureSetting(String field, String key, Object? value) {
+    (_config[field] ??= {})[key] = value;
+  }
+
+  void captureImage(
+    BaseRepository repo,
+    String id,
+    Uint8List? bytes,
+    Uint8List? thumb,
+  ) {
+    if (repo.getById(id) == null) return;
+    capture(repo, id, () => repo.delete(id));
+    if (bytes == null || bytes.isEmpty) return;
+    // Separate payload keeps the list/preview independent of image size.
+    final key = 'local.trash.image.${genId()}';
+    writeMetaValue(
+      db,
+      key,
+      jsonEncode({
+        'full': base64Encode(bytes),
+        if (thumb != null) 'thumb': base64Encode(thumb),
+      }),
+      db.getOwnerUid() ?? '',
+    );
+    _refs.last['image'] = key;
+  }
+
   void finish() {
     if (!_complete || _refs.isEmpty) return;
     final now = DateTime.now().millisecondsSinceEpoch;
     writeMetaValue(
       db,
       '$_prefix$now.${genId()}',
-      jsonEncode({'at': now, 'items': _refs}),
+      jsonEncode({
+        'at': now,
+        'items': _refs,
+        'plans': _plans,
+        'config': _config,
+      }),
       db.getOwnerUid() ?? '',
     );
   }
@@ -64,6 +119,19 @@ void recycleSingle(BaseRepository repo, String id) {
   });
 }
 
+Map _plan(LocalDb db, String id) {
+  if (!id.startsWith('tp:')) throw StateError('invalid plan');
+  final oc = db.ownerClause();
+  final row = db.queryFirst(
+    'select _hlc,value from settings where id=? and _deleted=1${oc.sql}',
+    [id, ...oc.params],
+  );
+  if (row == null || row['value'] == null) throw StateError('missing plan');
+  return row;
+}
+
+typedef RestoreImage =
+    String Function(Row source, Uint8List bytes, Uint8List? thumbnail);
 typedef _Target = ({BaseRepository repo, Row row});
 
 class RecycledGroup {
@@ -71,6 +139,7 @@ class RecycledGroup {
   final String _key, _encoded, _owner;
   final DateTime at;
   final List<Map> _items;
+  bool get hasImages => _items.any((e) => e['table'] == 'xrays');
   int get size => _items.length;
   String get table => _items.last['table'] as String;
 
@@ -122,8 +191,16 @@ class RecycledGroup {
           row['_deleted'] != 1 ||
           row['_hlc'] != item['version'] ||
           row['id'] != item['id'] ||
-          '${row['date'] ?? ''}'.isEmpty)
+          (!const {'patients', 'xrays'}.contains(repo.tableName) &&
+              '${row['date'] ?? ''}'.isEmpty))
         throw StateError('stale delete');
+      if (repo.tableName == 'patients') {
+        final code = '${row['file_code'] ?? ''}'.trim();
+        if (code.isNotEmpty && repos.patients.fileCodeTaken(code))
+          throw StateError('file code reused');
+      }
+      if (repo.tableName == 'xrays' && item['image'] == null)
+        throw StateError('missing original');
       if (repo.tableName == 'records' &&
           jsTruthy(row['isDebtPayment']) &&
           !_items.any((d) => d['table'] == 'debts' && d['id'] == row['debtId']))
@@ -148,19 +225,84 @@ class RecycledGroup {
 
   Set<String> incomeDays(Repositories repos) => {
     for (final t in _targets(repos))
-      if (t.repo.tableName != 'appointments')
+      if (const {
+        'records',
+        'prosthetics',
+        'expenses',
+        'debts',
+      }.contains(t.repo.tableName))
         '${t.row['incomeDate'] ?? t.row['date']}',
   };
 
-  void restore(Repositories repos) {
+  void restore(Repositories repos, {RestoreImage? writeImage}) {
     final db = repos.db;
     db.transaction(() {
       final targets = _targets(repos);
-      for (final t in targets) {
+      final payload = jsonDecode(_encoded) as Map;
+      for (final e in (payload['plans'] as Map? ?? {}).entries) {
+        final p = _plan(db, e.key);
+        if (p['_hlc'] != e.value) throw StateError('plan changed');
+        repos.settings.set(e.key, jsonDecode(p['value']));
+      }
+      final config = payload['config'] as Map? ?? {};
+      if (config.isNotEmpty) {
+        var cfg = Map<String, Object?>.from(repos.settings.assembledConfig());
+        for (final field in config.entries) {
+          if (!const {'patientMedical', 'treatmentPlans'}.contains(field.key))
+            throw StateError('invalid setting');
+          final values = Map<String, Object?>.from(
+            cfg[field.key] as Map? ?? {},
+          );
+          for (final item in (field.value as Map).entries) {
+            if (values.containsKey(item.key))
+              throw StateError('medical entry changed');
+            values[item.key] = item.value;
+            cfg = clearMapKeyTomb(cfg, field.key, item.key);
+          }
+          cfg[field.key] = values;
+        }
+        repos.settings.set('app.config', cfg);
+      }
+      for (final (i, t) in targets.indexed) {
         final row = {...t.row, '_deleted': 0}
           ..remove('_voidedAt')
           ..remove('_voidedBy')
           ..remove('data');
+        if (t.repo.tableName == 'xrays') {
+          final key = _items[i]['image'] as String;
+          if (writeImage == null || !key.startsWith('local.trash.image.'))
+            throw StateError('image store unavailable');
+          final data = jsonDecode(
+            db.queryFirst(
+                  'select value from sync_meta where key=? and user_id=?',
+                  [key, _owner],
+                )!['value']
+                as String,
+          );
+          final bytes = base64Decode(data['full']);
+          final newKey = writeImage(
+            t.row,
+            bytes,
+            data['thumb'] == null ? null : base64Decode(data['thumb']),
+          );
+          if (newKey == row['id'] ||
+              t.repo.getByIdIncludingDeleted(newKey) != null)
+            throw StateError('image collision');
+          row
+            ..remove('server_seq')
+            ..remove('_hlc')
+            ..addAll({
+              'id': newKey,
+              'file_key': newKey,
+              'bytes': bytes.length,
+              'upload_status': 'pending',
+              'checksum': null,
+            });
+          db.execute('delete from sync_meta where key=? and user_id=?', [
+            key,
+            _owner,
+          ]);
+        }
         t.repo.upsertLocal(row, inferPatientId: false);
         recordAudit(
           db,

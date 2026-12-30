@@ -46,6 +46,7 @@ import 'package:path_provider/path_provider.dart' show getTemporaryDirectory;
 import 'package:share_plus/share_plus.dart' show Share, XFile;
 
 import '../../app/providers.dart';
+import '../xrays/prepare_recycle.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/phone_glass_theme.dart';
 import '../../core/widgets/app_toast.dart' show showAppToast;
@@ -257,13 +258,14 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
     if (!gateStaff(context, 'records.delete')) return;
     final n = keys.length;
     if (!await _confirm(
-      n == 1 ? 'حذف الصورة نهائياً؟' : 'حذف $n صور نهائياً؟',
-      'تُحذف من هذا الجهاز ومن السحابة ومن كل الأجهزة، ولا يمكن التراجع.\n'
+      n == 1 ? 'حذف الصورة؟' : 'حذف $n صور؟',
+      'تُحذف من هذا الجهاز ومن السحابة ومن كل الأجهزة، ويمكن للإدارة استعادتها من سلة هذا الجهاز.\n'
       'المجلد: ${f.title}',
     )) {
       return;
     }
     if (!mounted) return;
+    if(!await prepareRecycleImages(ref,keys) || !mounted) return;
     _applyDelete(f, keys);
     setState(() {
       _selected.clear();
@@ -277,8 +279,8 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
     if (!gateStaff(context, 'records.delete')) return;
     if (!await _confirm(
       'حذف مجلد «${f.title}» كاملاً؟',
-      'تُحذف ${f.images} صورة نهائياً من هذا الجهاز ومن السحابة ومن كل '
-      'الأجهزة — ولا يمكن التراجع. ملفُّ المريض نفسُه لا يُمسّ.',
+      'تُحذف ${f.images} صورة من هذا الجهاز ومن السحابة ومن كل '
+      'الأجهزة. الاستعادة متاحة للإدارة على هذا الجهاز. ملفُّ المريض نفسُه لا يُمسّ.',
     )) {
       return;
     }
@@ -287,6 +289,7 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
     final keys = [
       for (final i in _source(cfg).allItems(f.clinicId, f.pk)) i.key,
     ];
+    if(!await prepareRecycleImages(ref,keys) || !mounted) return;
     _applyDelete(f, keys);
     setState(() {
       _selected.clear();

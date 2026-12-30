@@ -587,6 +587,7 @@ int deleteClinicCascade(
     touched += deletePatientData(
       repos,
       cfgNow(),
+      recycle:false,
       name: name,
       clinic: cl,
       db: db,

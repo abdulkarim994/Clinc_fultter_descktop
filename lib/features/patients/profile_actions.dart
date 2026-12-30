@@ -435,6 +435,26 @@ int deleteEntryCascade(
 /// الإعدادات، ويُصفّ في طابور حذف R2 (`enqueuePendingDelete`)، وتُحرَّر
 /// مساحته من الحصة (`meter.removeKey`). المنادي يصرّف الطابور فوراً عند
 /// الاتصال (drainNow) ويبلّغ الخادم. [db] و[meter] مطلوبان لهذا التعطّف.
+List<JMap> patientImagesForDeletion(Repositories repos,String name,String phone,String clinic,String patientId) {
+  final nm=name.trim();
+  final exact=patientId.trim();
+  final oc=repos.db.ownerClause();
+  final matches=repos.db.query("select id from patients where _deleted=0 and trim(name)=?${oc.sql} limit 2",[nm,...oc.params]);
+  final ambiguous=matches.length>1 || (exact.isNotEmpty && matches.isNotEmpty && matches.first['id']!=exact);
+  final rows=<String,JMap>{
+    for(final r in repos.xrays.galleryRows(clinic,nm,phone:phone)) '${r['id']}':r,
+    if(!ambiguous) for(final r in repos.xrays.getByPatient(nm)) '${r['id']}':r,
+  };
+  final cid=clinicKeyFor(clinic);
+  final identity=exact.isNotEmpty?exact:patientKeyFor(name:nm,phone:phone);
+  return rows.values.where((r){
+    final rc='${r['clinic_id']??''}';
+    if(cid.isNotEmpty && rc.isNotEmpty && cid!=rc) return false;
+    if(!ambiguous) return true;
+    return identity!=null && identity!=nm && r['patient_id']==identity;
+  }).toList();
+}
+
 int deletePatientData(
   Repositories repos,
   JMap config, {
@@ -457,9 +477,12 @@ int deletePatientData(
   // الحذف بطابور R2 + حارس المحذوف + تحرير الحصة (الدلالة الكاملة م352).
   XrayUploadQueue? queue,
   SyncContext? syncCtx,
+  bool recycle=true,
 }) {
   final nm = name.trim();
   if (nm.isEmpty) return 0;
+  final batch=DeletionBatch(db);
+  final result=db.transaction((){
   final cl = clinic.trim();
   final exact = patientId.trim();
   final idPhone = phone.replaceAll(RegExp(r'[^0-9]'), '');
@@ -485,18 +508,19 @@ int deletePatientData(
   }
 
   var touched = 0;
-  void wipe(List<JMap> rows, void Function(String) del) {
+  void wipe(List<JMap> rows, BaseRepository repo) {
     for (final r in rows) {
       if (inScope(r)) {
-        del('${r['id']}');
+        final id='${r['id']}';
+        batch.capture(repo,id,()=>repo.delete(id));
         touched++;
       }
     }
   }
 
-  wipe(scope.records, repos.records.delete);
-  wipe(scope.prosthetics, repos.prosthetics.delete);
-  wipe(scope.debts, repos.debts.delete);
+  wipe(scope.records, repos.records);
+  wipe(scope.prosthetics, repos.prosthetics);
+  wipe(scope.debts, repos.debts);
   // المواعيد: صفوفُ الاسم (كتلةً وعموداً) وصفوفُ المعرّف — ثم يُرشِّح inScope.
   final apptRows = <String, JMap>{};
   for (final r in [
@@ -506,7 +530,7 @@ int deletePatientData(
   ]) {
     apptRows['${r['id']}'] = r;
   }
-  wipe(apptRows.values.toList(), repos.appointments.delete);
+  wipe(apptRows.values.toList(), repos.appointments);
   // م423 — 🔴 **الجذر المُقاس نهائياً** (عدّاد «صورة 0» بينما القسم يرى 3):
   // القسم والمعرض يقرآن بـ galleryRows التي تطابق patient_id بثلاث صيغ
   // متساهلة (معرّف الهاتف + معرّف بلا هاتف + الاسم)، بينما الحذف قرأ بمسارٍ
@@ -519,14 +543,7 @@ int deletePatientData(
   // تفلت — كما في الاختبار (كُتبت بـ p:هاتف:سالم وحُذفت بلا هاتف). فنضيف
   // **طبقةَ أمانٍ بالاسم الصرف**: getByPatient(nm) يلتقط كل صفٍّ باسم المريض
   // مهما كان معرّفه المخزَّن. الاتحاد (dedup بالمفتاح) يضمن ألا تبقى صورة.
-  final xrayRows = <String, JMap>{
-    for (final r in repos.xrays.galleryRows(null, nm, phone: idPhone))
-      '${r['id']}': r,
-    for (final r in repos.xrays.getByPatient(nm)) '${r['id']}': r,
-  }.values.toList();
-  // م355/ب — مفاتيحُ الصفوف المحذوفة تدخل تعطّفَ R2/الحصة/الحارس أدناه
-  // اتحاداً مع مفاتيح الإعدادات: الجدولُ مصدرٌ كاملٌ فلا صورةَ في R2 بلا
-  // مالكٍ لأنها غابت عن سطل الإعدادات.
+  final xrayRows=patientImagesForDeletion(repos,nm,idPhone,cl,exact);
   final rowXrayKeys = <String>{};
   // م420 — 🔴 نجمع أهداف الأشعة أولاً ثم نحذفها **بالدلالة الكاملة**:
   // ملفٌ محلي + طابورُ حذف R2 + حارسُ المحذوف + تحريرُ الحصة.
@@ -550,12 +567,18 @@ int deletePatientData(
         syncCtx: syncCtx,
         queue: queue,
         targets: xrayTargets,
+        group:batch,
       );
     } else {
       // توافق قديم (بلا مخزن/سياق): الصف + حارس المحذوف + طابور R2 يدوياً.
       for (final t in xrayTargets) {
         if (xrayStore != null) {
-          xrayStore.deleteXray(t.key);
+          batch.captureImage(repos.xrays,t.key,xrayStore.fileBytes(t.key),xrayStore.thumbnailBytes(t.key));
+          batch.afterCommit((){
+            xrayStore.deleteFile(t.key);
+            xrayStore.deleteThumbFile(t.key);
+            xrayStore.evictThumbCache(t.key);
+          });
         } else {
           repos.xrays.delete(t.key);
         }
@@ -571,7 +594,7 @@ int deletePatientData(
   final registryId = exact.isNotEmpty ? exact : nm;
   final pat = repos.patients.getById(registryId);
   if (pat != null && !remains) {
-    repos.patients.delete(registryId);
+    batch.capture(repos.patients,registryId,()=>repos.patients.delete(registryId));
     touched++;
   }
 
@@ -580,6 +603,7 @@ int deletePatientData(
   TreatmentPlanStore(repos.settings).removeAllFor(
     nm,
     cl,
+    onDeleted:batch.capturePlan,
     phone: '${pat?['phone'] ?? ''}'.replaceAll('null', ''),
   );
 
@@ -603,6 +627,7 @@ int deletePatientData(
       // «مدخل أضافه الجهاز الآخر» فلا يعود بالدمج ولا يُمحى غيره.
       for (final k in before.keys) {
         if (!after.containsKey(k)) {
+          batch.captureSetting(key,'$k',before[k]);
           cfg = markMapKeyDeleted(cfg, key, '$k');
         }
       }
@@ -672,7 +697,11 @@ int deletePatientData(
   for (final key in removedXrayKeys) {
     markXrayDeleted(db, key);
     enqueuePendingDelete(db, key);
-    meter.removeKey(key);
+    if (!rowXrayKeys.contains(key) || syncCtx==null) batch.afterCommit(()=>meter.removeKey(key));
   }
+  if(recycle) batch.finish();
   return touched;
+  });
+  batch.committed();
+  return result;
 }

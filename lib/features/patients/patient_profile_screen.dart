@@ -19,6 +19,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../app/data_revision.dart' show bumpDataRevision;
 import '../../app/providers.dart';
+import '../xrays/prepare_recycle.dart';
 import '../../data/cloud/supabase_transport.dart' show SupabaseTransport;
 import 'profile_pages.dart';
 import 'profile_settings_identity.dart';
@@ -138,7 +139,7 @@ import 'patients_tab.dart'
         patientsRevProvider,
         patientRenameSource;
 import 'profile_actions.dart'
-    show deleteEntryCascade, deletePatientData, updateRecAmount;
+    show deleteEntryCascade, deletePatientData, patientImagesForDeletion, updateRecAmount;
 import 'quick_info_dialog.dart' show showQuickInfoDialog;
 import 'quick_visit_sheet.dart' show showQuickVisitSheet;
 import '../settings/analyses3.dart' show triAnalysesEnabled;
@@ -5310,11 +5311,8 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     // م424 — 🔴 العدّاد يقرأ بنفس اتحاد الحذف (galleryRows بالهاتف + الاسم
     // الصرف) — فما يظهر في العدّاد هو ما يُحذف هو ما يراه القسم، حرفياً.
     final cfg = ref.read(appConfigProvider);
-    final imgs = <String>{
-      for (final r in repos.xrays.galleryRows(null, name, phone: idPhone))
-        '${r['id']}',
-      for (final r in repos.xrays.getByPatient(name)) '${r['id']}',
-    }.length;
+    final images=patientImagesForDeletion(repos,name,idPhone,clinic,widget.patientId);
+    final imgs=images.length;
     final ok = await confirmDelete(
       context,
       config: cfg,
@@ -5329,10 +5327,12 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
           '• $patDebts سجل ديون\n'
           '• $imgs صورة أشعة\n'
           'إجمالي: ${patRecs + patPros}\n'
-          'لا يمكن التراجع عن هذا الحذف',
+          'الاستعادة متاحة للإدارة من سلة هذا الجهاز ما دامت السجلات المحذوفة محفوظة',
     );
     if (!ok || !mounted) return;
     final meter = ref.read(storageMeterProvider); // م142
+    if(!await prepareRecycleImages(ref,images.map((r)=>'${r['id']}')) || !mounted ||
+      !identical(ref.read(reposProvider),repos) || _patientRow(repos)==null) return;
     deletePatientData(
       repos,
       ref.read(appConfigProvider),

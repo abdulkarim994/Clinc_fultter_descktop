@@ -6,6 +6,7 @@ on:
       - '.github/workflows/recovery.yml'
       - '.github/workflows/backup.yml'
       - 'tool/agent/*backup*'
+      - 'tool/agent/test_single_session.py'
       - 'tool/agent/restore_check.py'
       - 'tool/agent/restore_postgres.py'
       - 'tool/agent/restore_images.py'
@@ -61,6 +62,8 @@ jobs:
           PGHOST: 127.0.0.1
           PGUSER: postgres
           PGPASSWORD: local_fixture_only
+
+      - run: python3 tool/agent/test_single_session.py
 
   app:
     runs-on: ubuntu-latest

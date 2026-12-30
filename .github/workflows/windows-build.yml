@@ -237,6 +237,51 @@ jobs:
           if ($LASTEXITCODE) { throw 'MSIX tool unavailable' }
           ./tool/package_windows.ps1
 
+      - name: بناء الإصدار السابق من مرجع ثابت لاختبار الترقية
+        if: inputs.verify_only
+        shell: bash
+        run: |
+          base=4ea259c3c2e9d2ec76064f7aa6a7085742058155
+          git fetch --depth=1 origin "$base"
+          git worktree add --detach "$RUNNER_TEMP/previous" "$base"
+          cd "$RUNNER_TEMP/previous"
+          BUILD_NUM=$(tr -dc '0-9' < tool/build_number.txt)
+          test "$BUILD_NUM" = 2445
+          flutter pub get
+          flutter build windows --release \
+            --obfuscate --split-debug-info=build/symbols \
+            --build-name="1.0.${BUILD_NUM}" --build-number="${BUILD_NUM}" \
+            --dart-define=SUPABASE_URL="${{ secrets.SUPABASE_URL }}" \
+            --dart-define=SUPABASE_ANON_KEY="${{ secrets.SUPABASE_ANON_KEY }}" \
+            --dart-define=R2_WORKER="${{ secrets.R2_WORKER }}" \
+            --dart-define=PHONE_IDENTITY="${{ secrets.PHONE_IDENTITY }}" \
+            --dart-define=COLD_FETCH="${{ secrets.COLD_FETCH }}" \
+            --dart-define=GOOGLE_WEB_CLIENT_ID="${{ secrets.GOOGLE_WEB_CLIENT_ID }}"
+
+      # ── م333 — 🔴 أرشفةُ خريطة العكس، وإلا فالتعميةُ خسارةٌ صافية ──────
+      #
+      #  الخريطةُ تُكتب في `build/symbols` داخلَ عاملِ CI — و**العاملُ يُدمَّر
+      #  بعد دقائق**. فبلا رفعِها أثراً مستقلاً، أخطاءُ هذه النسخة تصل
+      #  الخادمَ كاملةً ومواضعُها لا تُفكّ أبداً.
+      #
+      #  والاسمُ يحمل رقمَ البناء: كلُّ بناءٍ خريطتُه، ولا تلتبسان.
+
+      - name: توقيع الإصدار السابق
+        if: inputs.verify_only
+        shell: pwsh
+        env:
+          HAS_CERT: ${{ steps.cert.outputs.signed }}
+          CERT_PASS: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+          BUILD_NUM: '2445'
+        run: |
+          Set-Location "$env:RUNNER_TEMP/previous"
+          & "$env:GITHUB_WORKSPACE/tool/package_windows.ps1"
+
+      - name: اختبار الترقية وحفظ بيانات المستخدم على جهاز معزول
+        if: inputs.verify_only
+        shell: powershell
+        run: ./tool/test_windows_upgrade.ps1
+
       - name: التحقق من بوابة التحديث في تجربة التوقيع
         if: inputs.verify_only
         shell: pwsh

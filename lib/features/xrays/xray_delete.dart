@@ -13,6 +13,7 @@ library;
 import 'dart:async' show unawaited;
 
 import '../../data/db/local_db.dart';
+import '../../data/audit/recycle_bin.dart';
 import '../../data/license/clinic_access.dart' show subscriptionReadOnly;
 import '../../data/repositories/repositories.dart';
 import '../../data/sync/context.dart' show SyncContext;
@@ -35,22 +36,38 @@ int applyXrayDeletes({
   required SyncContext syncCtx,
   required XrayUploadQueue? queue,
   required List<XrayDeleteTarget> targets,
+  DeletionBatch? group,
 }) {
-  if (targets.isEmpty || syncCtx.isStaleEpoch || subscriptionReadOnly(db)) return 0;
+  if (targets.isEmpty || syncCtx.isStaleEpoch || subscriptionReadOnly(db))
+    return 0;
   // م355/ج — لا كتابةَ إعداداتٍ بعدُ: المعرضُ في جدول `xrays` (الشاهدةُ على
   // الصف هي الحذفُ المتزامن)، والحارسُ يبقى ضدّ صفٍّ يعود من جهازٍ قديم.
-  for (final t in targets) {
-    store.deleteXray(t.key);
-    meter.removeKey(t.key); // تحرير مساحة الحصة (نقصٌ دقيق)
-    markXrayDeleted(db, t.key); // حارس المحذوف (لا بعث عبر دمج الإعدادات)
-    enqueuePendingDelete(db, t.key); // طابور حذف R2
-  }
-  unawaited(meter.reportUp());
-  // متصل ⇒ تصريف طابور الحذف فوراً (drainNow يشغّل drainDeletes داخلياً)
-  // فيُحذف كائن R2 الآن؛ أوفلاين يبقى المفتاح مصفوفاً ويُصرَّف عند عودة
-  // الاتصال. لا يُنزع مفتاح مصفوف إلا بعد نجاح R2.
-  if (syncCtx.isOnline()) {
-    unawaited(queue?.drainNow() ?? Future.value());
-  }
+  final batch = group ?? DeletionBatch(db);
+  db.transaction(() {
+    for (final key in targets.map((e) => e.key).toSet()) {
+      if (repos.xrays.getById(key) == null) continue;
+      batch.captureImage(
+        repos.xrays,
+        key,
+        store.fileBytes(key),
+        store.thumbnailBytes(key),
+      );
+      markXrayDeleted(db, key);
+      enqueuePendingDelete(db, key);
+      batch.afterCommit(() {
+        store.deleteFile(key);
+        store.deleteThumbFile(key);
+        store.evictThumbCache(key);
+        meter.removeKey(key);
+      });
+    }
+    if (group == null) batch.finish();
+  });
+  batch.afterCommit(() {
+    if (syncCtx.isStaleEpoch) return;
+    unawaited(meter.reportUp());
+    if (syncCtx.isOnline()) unawaited(queue?.drainNow() ?? Future.value());
+  });
+  if (group == null) batch.committed();
   return targets.length;
 }

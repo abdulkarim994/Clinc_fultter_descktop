@@ -26,6 +26,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
+import '../xrays/prepare_recycle.dart';
 import '../../core/utils/js_compat.dart' show jsOr;
 import '../../data/cloud/r2_client.dart' show R2Client;
 import '../desktop/desktop_gate.dart' show isDesktopUi;
@@ -505,8 +506,8 @@ class _XraySectionState extends ConsumerState<XraySection> {
 
   /// م142 — جدولة حذفٍ مؤجَّل خلف نافذة التراجع (أو فوري عند N=0). عند
   /// الانقضاء يُنفَّذ [_commitDelete] لكل المفاتيح دفعةً واحدة ثم [onCommit].
-  void _scheduleDelete(List<String> keys, {required VoidCallback onCommit}) {
-    if (keys.isEmpty) return;
+  Future<void> _scheduleDelete(List<String> keys, {required VoidCallback onCommit}) async {
+    if (keys.isEmpty || !await prepareRecycleImages(ref,keys) || !mounted) return;
     final secs = _undoSecs();
     if (secs <= 0) {
       // معطَّلة ⇒ حذفٌ فوري بلا شريط تراجع.
