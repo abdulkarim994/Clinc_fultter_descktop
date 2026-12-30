@@ -72,15 +72,32 @@ with ZipFile(sys.argv[1]) as z:
 print("Panel package and sole ARM64 AOT verified; actual cloud endpoint compiled in.")
 PY
 verify_signer() {
-  "$build_tools/apksigner" verify --verbose --print-certs "$1" > "$scratch/signer.log" 2>&1 || return 1
-  python3 - "$scratch/expected.der" "$scratch/signer.log" <<'PY'
-import re,sys,hashlib
+  local candidate="$1" mode
+  if "$build_tools/apksigner" verify --verbose --print-certs --print-certs-pem "$candidate" > "$scratch/signer.log" 2>&1; then
+    mode=pem
+  else
+    "$build_tools/apksigner" verify --verbose --print-certs "$candidate" > "$scratch/signer.log" 2>&1 || {
+      echo 'Cryptographic APK signature verification did not succeed.'
+      return 1
+    }
+    mode=digest
+  fi
+  python3 - "$scratch/expected.der" "$scratch/signer.log" "$mode" <<'PYVERIFY'
+import base64, hashlib, re, sys
 from pathlib import Path
-expected=hashlib.sha256(Path(sys.argv[1]).read_bytes()).hexdigest()
-report=Path(sys.argv[2]).read_text()
-found=re.findall(r"(?im)^\s*Signer\s+#\d+\s+certificate\s+SHA-256\s+digest:\s*([0-9a-f:]+)\s*$",report)
-assert [x.replace(":","").lower() for x in found]==[expected]
-PY
+expected = hashlib.sha256(Path(sys.argv[1]).read_bytes()).hexdigest()
+report = Path(sys.argv[2]).read_text()
+mode = sys.argv[3]
+if mode == "pem":
+    certs = re.findall(r"-----BEGIN CERTIFICATE-----\s*([\s\S]*?)-----END CERTIFICATE-----", report)
+    actual = [hashlib.sha256(base64.b64decode("".join(x.split()), validate=True)).hexdigest() for x in certs]
+else:
+    digests = re.findall(r"(?im)^\s*Signer\s+#\d+\s+certificate\s+SHA-256\s+digest:\s*([0-9a-f:]+)\s*$", report)
+    actual = [x.replace(":", "").lower() for x in digests]
+if actual != [expected]:
+    print("Signer count/fingerprint mismatch; expected one trial signer. Expected " + expected + "; observed " + ",".join(actual))
+    raise SystemExit(1)
+PYVERIFY
 }
 if verify_signer "$apk" && "$build_tools/zipalign" -c -P 16 4 "$apk" > "$scratch/align.log" 2>&1; then
   echo 'Gradle panel APK has intended signer and valid alignment.'
