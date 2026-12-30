@@ -321,9 +321,11 @@ void main() {
       expect(section.contains('xrayKeysFor('), isFalse, reason: 'لا قراءةَ مباشرةً من الإعدادات في القسم');
       expect(section, contains('applyXrayRename('));
       expect(section.contains('renameXrayInConfig('), isFalse);
-      // م423 — عدُّ صور الحذف في ملف المريض انتقل من galleryXrayKeys إلى
-      // galleryRows مباشرةً (نفس مسار القسم، بلا فلتر عيادة) ليطابق ما يُحذف.
-      expect(_live('lib/features/patients/patient_profile_screen.dart'), contains('galleryRows('));
+      // The preview and delete use the same clinic/identity-scoped query.
+      expect(_live('lib/features/patients/patient_profile_screen.dart'), contains('patientImagesForDeletion('));
+      final actions=_live('lib/features/patients/profile_actions.dart');
+      expect('patientImagesForDeletion('.allMatches(actions),hasLength(2));
+      expect(actions, contains('repos.xrays.galleryRows('));
       expect(_live('lib/app/providers.dart'), contains('runXrayBackfillIfNeeded('));
       expect(_live('lib/features/xrays/xray_pipeline.dart'), contains("'name': current['name']"));
     });
