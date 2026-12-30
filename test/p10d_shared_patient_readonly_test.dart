@@ -87,9 +87,11 @@ void main() {
     }
 
     test('كلُّ مسار كتابةٍ على صفّ المريض محروس', () {
+      expect(body('Future<void> _editPatientData({bool focusPhone = false}) =>'),contains('_editPatientDataImpl(focusPhone: focusPhone)'));
+      expect(body('Future<void> _deletePatient() =>'),contains('_deletePatientImpl()'));
       for (final sig in [
-        'Future<void> _editPatientData({bool focusPhone = false}) async {',
-        'Future<void> _deletePatient() async {',
+        'Future<void> _editPatientDataImpl({bool focusPhone = false}) async {',
+        'Future<void> _deletePatientImpl() async {',
         'void _editFileCodeManually() {',
         'void _assignFileCode() {',
       ]) {

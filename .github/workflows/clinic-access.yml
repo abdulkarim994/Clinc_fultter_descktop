@@ -28,6 +28,8 @@ on:
       - 'lib/features/xrays/**'
       - 'supabase/worker/**'
       - 'supabase/**/*_clinic_access_phase5.sql'
+      - 'test/p10d_shared_patient_readonly_test.dart'
+      - 'test/m352_xray_explorer_test.dart'
       - 'test/phase2_startup_flow_test.dart'
       - 'test/phase4_phone_search_test.dart'
       - 'test/phase5_*.dart'
