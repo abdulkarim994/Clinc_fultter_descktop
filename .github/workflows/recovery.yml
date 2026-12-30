@@ -13,6 +13,8 @@ on:
       - 'supabase/**/*_phase6_*.sql'
       - 'test/m330_phase0_rest_test.dart'
       - 'test/phase6*.dart'
+      - 'test/m418_patient_delete_xrays_test.dart'
+      - 'test/m355c_xray_config_retired_test.dart'
       - 'test/m399_visit_identity_ui_test.dart'
       - 'test/m438_patient_identity_test.dart'
       - 'test/product_stability_profile_test.dart'
@@ -80,6 +82,7 @@ jobs:
       - run: flutter pub get
       - run: |
           flutter test --no-pub --no-track-widget-creation --concurrency=3 -r expanded \
+            test/m418_patient_delete_xrays_test.dart test/m355c_xray_config_retired_test.dart \
             test/phase6*_test.dart test/phase2_record_save_test.dart test/schema_parity_test.dart \
             test/m399_visit_identity_ui_test.dart test/m438_patient_identity_test.dart \
             test/product_stability_profile_test.dart test/phase4_legacy_history_search_test.dart \

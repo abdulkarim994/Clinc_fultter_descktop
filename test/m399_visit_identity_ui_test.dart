@@ -132,6 +132,8 @@ class _Db implements LocalDb {
   @override
   sq.Database get db => registry.db;
   @override
+  String get deviceId => registry.deviceId;
+  @override
   void Function(String table, Row? row)? guardMemberWrite;
   int _depth = 0;
   @override
@@ -188,6 +190,10 @@ class _Db implements LocalDb {
       sql.contains('sync_meta') ? registry.queryFirst(sql, params) : null;
   @override
   void execute(String sql, [List<Object?> params = const []]) {
+    if (sql.contains('audit_events')) {
+      registry.execute(sql, params);
+      return;
+    }
     if (sql.contains('sync_meta') &&
         params.first.toString().startsWith('local.visit.')) {
       registry.execute(sql, params);
