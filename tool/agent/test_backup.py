@@ -18,12 +18,31 @@ from psycopg2.extras import RealDictCursor
 
 from clinic_backup import CHECKED_TABLES, KEYS, LEGACY, PROJECT, capture, digest, export
 from restore_check import restore
-from restore_images import restore_images
+from restore_images import restore_images, verify_cold_archive
 
 ROOT = Path(__file__).resolve().parents[2]
 
 
 class PrivateImages(unittest.TestCase):
+    def test_cold_bundles_cannot_be_truncated_or_redirected(self):
+        owner = 'center'
+        path = 'center/full/archive/center/'
+        key = path + 'stamp_1.ndjson.gz'
+        item = dict(entity='records',row=dict(id='visit',user_id=owner))
+        bundle = gzip.compress(json.dumps(item).encode())
+        entry = dict(key=key,rows=1,entities={'records':1},bytes=len(bundle),
+                     sha256=hashlib.sha256(bundle).hexdigest())
+        def check(**changes):
+            data = {key:bundle, path+'index.json':json.dumps(dict(v=1,bundles=[{**entry,**changes}])).encode()}
+            return verify_cold_archive(owner, data, data.__getitem__)
+        self.assertEqual(check(), 1)
+        for change in [dict(rows=2),dict(key='foreign/full/archive/other.ndjson.gz'),
+                       dict(sha256='0'*64), dict(bytes=3), dict(entities={'patients':1})]:
+            with self.assertRaises(ValueError):
+                check(**change)
+        with self.assertRaises(ValueError):
+            verify_cold_archive(owner, [key], lambda _:bundle)
+
     def test_scoped_restore(self):
         with tempfile.TemporaryDirectory() as work:
             mirror = Path(work) / 'mirror'
@@ -154,6 +173,22 @@ class Recovery(unittest.TestCase):
 
         with self.assertRaisesRegex(ValueError, 'server row digest mismatch'):
             restore(export(self.root, incorrect_page))
+
+    def test_member_restore_requires_identities_and_reconnects_in_scope(self):
+        self.cur.execute("""alter table app_private.tenant_members
+              add tenant_id text, add role text, add active boolean, add revoked_at timestamp,
+              add permissions jsonb;
+            insert into auth.users(id) values('member'),('revoked');
+            insert into app_private.tenant_members values
+              ('member','center','doctor',true,null,'{"finance":false}'),
+              ('revoked','center','secretary',false,now(),'{}');
+            insert into app_private.member_clinics values ('member','A'),('member','B'),('revoked','C')""")
+        report = restore(export(self.root, self.query, objects=self.objects), postgres=True)
+        self.assertEqual(report['images_verified'], 1)
+        self.assertEqual(report['postgres_tables'], len(KEYS))
+        self.cur.execute("delete from auth.users where id='member'")
+        with self.assertRaisesRegex(ValueError, 'missing member identity'):
+            restore(export(self.root, self.query), postgres=True)
 
     def test_private_postgres_restore(self):
         self.cur.execute("insert into applied_ops values ('owner','123'),('second','123')")

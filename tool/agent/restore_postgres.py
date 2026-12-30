@@ -52,7 +52,7 @@ def isolated_postgres():
                     require(cur.fetchone() == (str(cluster), '', None), 'wrong database')
                     yield cur
             finally:
-                # The connection owns only temporary tables. Never commit.
+                # Only this disposable cluster can ever receive the staging commit.
                 db.close()
         finally:
             if (cluster / 'postmaster.pid').exists():
@@ -92,6 +92,78 @@ def load_table(cur, staging, table, dest):
     require(cur.fetchone()[0] == count, 'table size mismatch')
 
 
+def check_access_after_reconnect(cur, names):
+    """Rebuild the authorization graph, then open a fresh, unprivileged session.
+
+    The recovery cluster has no network listener or real auth service. No
+    production password hashes, JWTs or refresh tokens are needed or accepted.
+    """
+    identities = names['auth.users']
+    members = names['app_private.tenant_members']
+    clinics = names['app_private.member_clinics']
+    cur.execute(f"""select count(*) from {identities} where body ?| array[
+        'encrypted_password','password','access_token','refresh_token','recovery_token']""")
+    require(cur.fetchone()[0] == 0, 'unexpected credential field')
+    cur.execute(f"""select count(*) from {members} m
+        left join {identities} u on u.id=m.user_id
+        left join {identities} t on t.id=m.body->>'tenant_id'
+        where u.id is null or t.id is null or m.user_id=t.id""")
+    require(cur.fetchone()[0] == 0, 'missing member identity')
+    cur.execute(f"""select count(*) from {clinics} c left join {members} m
+        on m.user_id=c.user_id where m.user_id is null or c.clinic_id=''""")
+    require(cur.fetchone()[0] == 0, 'missing membership')
+    cur.execute(f"""create schema recovery;
+        revoke all on schema recovery from public;
+        create role recovered_reader nologin nosuperuser nobypassrls;
+        grant usage on schema recovery to recovered_reader;
+        create table recovery.identities as select id, body from {identities};
+        alter table recovery.identities add primary key (id);
+        create table recovery.assignments as select m.user_id,
+            m.body->>'tenant_id' as tenant, m.body->>'role' as member_role,
+            coalesce((m.body->>'active')::boolean,false) and
+                m.body->>'revoked_at' is null as enabled,
+            m.body->'permissions' as grants, c.clinic_id
+            from {members} m left join {clinics} c on c.user_id=m.user_id;
+        alter table recovery.assignments add foreign key(user_id) references recovery.identities;
+        alter table recovery.assignments add foreign key(tenant) references recovery.identities;
+        alter table recovery.assignments enable row level security;
+        create policy own_grants on recovery.assignments for select to recovered_reader
+            using (enabled and user_id=current_setting('drill.actor',true));
+        grant select on recovery.assignments to recovered_reader""")
+    cur.execute(f"""select m.user_id, m.body->>'tenant_id', m.body->>'role',
+         m.body->'permissions',c.clinic_id from {members} m
+         left join {clinics} c on c.user_id=m.user_id
+         where (m.body->>'active')::boolean and m.body->>'revoked_at' is null
+         order by m.user_id,c.clinic_id""")
+    expected = {}
+    for row in cur.fetchall():
+        expected.setdefault(row[0], []).append(row)
+    cur.execute(f"select distinct user_id from {members}")
+    actors = [r[0] for r in cur.fetchall()]
+    cur.execute("select current_setting('data_directory')")
+    directory, = cur.fetchone()
+    cur.connection.commit()
+    # Reconnect using only the socket directory established by isolated_postgres.
+    fresh = psycopg2.connect(host=directory, port=5432, user='drill', dbname='postgres',
+                             connect_timeout=5, sslmode='disable')
+    try:
+        with fresh.cursor() as reader:
+            reader.execute("select current_setting('listen_addresses'), inet_server_addr()")
+            require(reader.fetchone() == ('', None), 'wrong recovery host')
+            reader.execute("set local role recovered_reader")
+            reader.execute("""select count(*),has_table_privilege('recovery.identities','select'),
+                has_table_privilege('recovery.assignments','update') from recovery.assignments""")
+            require(reader.fetchone() == (0, False, False), 'anonymous or writable grants')
+            for actor in actors:
+                reader.execute("select set_config('drill.actor',%s,true)", (actor,))
+                reader.execute("""select user_id,tenant,member_role,grants,clinic_id
+                    from recovery.assignments order by clinic_id""")
+                require(reader.fetchall() == expected.get(actor, []), 'access scope changed')
+            reader.execute("reset role")
+    finally:
+        fresh.close()
+
+
 def verify_postgres(staging, totals, sequence, unresolved):
     with isolated_postgres() as cur:
         names = {table: f'restored_{i}' for i, table in enumerate(KEYS)}
@@ -116,4 +188,5 @@ def verify_postgres(staging, totals, sequence, unresolved):
             for *key, amount in cur:
                 restored[tuple(key)] += amount
         require(dict(restored) == dict(totals), 'restored balances mismatch')
+        check_access_after_reconnect(cur, names)
         return len(names)

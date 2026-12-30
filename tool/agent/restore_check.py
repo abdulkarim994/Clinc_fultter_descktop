@@ -180,8 +180,15 @@ def replay(db, archive, root, *, postgres=False):
     unresolved = db.execute("""select count(*) from links l where l.patient is not null
         and not exists (select 1 from patients p
           where p.owner=l.owner and p.patient=l.patient)""").fetchone()[0]
-    checked = 0
+    checked = cold_rows = 0
     if mirror:
+        from restore_images import verify_cold_archive
+        keys = {key for key, in db.execute("select key from objects")}
+        for owner in {key.split('/')[0] for key in keys}:
+            cold_rows += verify_cold_archive(owner, keys,
+                lambda key: db.execute('select body from objects where key=?', (key,)).fetchone()[0])
+        logged = db.execute("select count(*) from rows_data where section='public.archive_log'").fetchone()[0]
+        require(not logged or cold_rows, 'archive metadata without bundles')
         for owner, key, checksum in db.execute("select owner,asset,checksum from links where kind='xrays'"):
             require(key.startswith(owner + '/') and '/thumb/' not in key, 'object scope')
             full = owner + '/full/' + key[len(owner) + 1:]
@@ -195,7 +202,7 @@ def replay(db, archive, root, *, postgres=False):
     if postgres and not legacy:
         from restore_postgres import verify_postgres
         postgres_tables = verify_postgres(db, actual, (number, high, total), unresolved)
-    return dict(format=version, tables=len(tables), rows=number, balances=len(actual),
+    return dict(format=version, tables=len(tables), rows=number, balances=len(actual), cold_rows=cold_rows,
                 unresolved_links=unresolved, images_verified=checked, object_mirror=mirror,
                 checked_tables=len(checks), postgres_tables=postgres_tables)
 
