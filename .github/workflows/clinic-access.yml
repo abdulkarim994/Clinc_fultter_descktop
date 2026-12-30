@@ -3,6 +3,8 @@ on:
   push:
     branches: ['fix/clinic-dec22-performance']
     paths:
+      - 'pubspec.yaml'
+      - 'pubspec.lock'
       - '.github/workflows/clinic-access.yml'
       - 'panel/**'
       - 'tool/panel_contract.py'

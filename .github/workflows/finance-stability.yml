@@ -3,6 +3,8 @@ on:
   push:
     branches: ['fix/clinic-dec22-performance']
     paths:
+      - 'pubspec.yaml'
+      - 'pubspec.lock'
       - 'lib/core/money.dart'
       - 'lib/app/payment_revision.dart'
       - 'lib/core/widgets/money_input.dart'
