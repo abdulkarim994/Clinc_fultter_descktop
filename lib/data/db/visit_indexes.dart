@@ -11,8 +11,10 @@ const analysisNameExpression =
     r"CASE WHEN json_valid(data) THEN json_extract(data, '$.analysisName') END";
 
 const revenueFlagExpression = r"CASE WHEN json_valid(data) THEN json_extract(data, '$.isAnalysis') END";
+const revenueIncomeExpression =
+    r"CASE WHEN json_valid(data) THEN json_extract(data, '$.incomeDate') END";
 final visitReadIndexes = [
-  'CREATE INDEX IF NOT EXISTS idx_records_revenue ON records(owner_uid, date DESC, id) WHERE _deleted = 0 AND $revenueFlagExpression IS NOT NULL',
+  'CREATE INDEX IF NOT EXISTS idx_records_revenue_day ON records($revenueIncomeExpression, owner_uid, id) WHERE _deleted = 0 AND $revenueFlagExpression IS NOT NULL',
   for (final table in ['records', 'prosthetics'])
     '''CREATE INDEX IF NOT EXISTS idx_visit_page_$table
        ON $table(patient_id, $visitEpochSql DESC, $visitActivitySql DESC, id DESC)

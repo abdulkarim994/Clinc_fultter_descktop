@@ -239,7 +239,7 @@ final analysesRegistryRowsProvider = Provider<List<Map<String, Object?>>>((
   // ⇒ السلوكُ القديمُ حرفياً). والمسارُ المشحونُ مقصورٌ منذ م291: الحكمُ
   // `jsTruthy(isAnalysis)` على الصفِّ نفسِه لا على أبيه، و`isAnalysis` ليس
   // عموداً ⇒ «المفتاحُ في الكتلة غيرُ null» مجموعةٌ أعمُّ مضمونة، ومسحُها
-  // بترتيب `rowid` كـ`getAll()` فالفرزُ غيرُ المستقرّ يعطي الترتيبَ نفسَه.
+  // بالفهرس الجزئي يكفي لأن ترتيب العرض يتبع يوم القبض ثم المعرّف.
   // وتكافؤُه حقلاً بحقلٍ وترتيباً في m470_finance_scoped.
   if (!ref.watch(scopedAnalysesReadsProvider)) {
     return analysesRegistryRows(ref.watch(moneyTablesProvider).records);

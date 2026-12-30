@@ -228,16 +228,20 @@ void main() {
         year.expenses, year.analyses].map(toCents).toList(),
         [7699, 2800, 3199, 1700, 268, 450]);
     for (final (month, amount, doctor, clinic, analysis) in [
-      ('2025-01', 4724, 1700, 2024, 450),
-      ('2025-02', 2975, 1100, 1175, 0),
+      // The receipt was posted Jan 31, collected Feb 2. Match the PG journal
+      // in tool/check_stability_phase3.sql, including its monthly split.
+      ('2025-01', 4724, 1700, 2024, 0),
+      ('2025-02', 2975, 1100, 1175, 450),
     ]) {
       final rep = profits.getMonthlyReport(records, pros, debts, month, 50);
       expect(toCents(rep.grandTotal), amount);
       expect(toCents(rep.doctorTotal), doctor);
       expect(toCents(rep.clinicTotal), clinic);
-      final slice = treasury.TreasurySlice(month, records: records,
+      final slice = treasury.TreasurySlice(month, byIncomeDate: true, records: records,
           prosthetics: pros, debts: debts);
       expect(toCents(treasury.treasuryTotals(slice).grand), amount);
+      expect(toCents(treasury.analysesTotals(slice).total), analysis);
+      expect(toCents(year.months.firstWhere((m) => m.month == month).analyses), analysis);
       final groups = statement.financialStatement(records, pros, debts,
           from: '$month-01', to: '$month-31', includeRefunds: true);
       final totals = statement.statementTotals(groups);

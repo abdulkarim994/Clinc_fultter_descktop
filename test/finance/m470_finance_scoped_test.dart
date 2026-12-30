@@ -27,6 +27,8 @@
 library;
 
 import 'dart:convert';
+import 'package:dental_clinic_flutter/data/db/visit_indexes.dart'
+    show revenueFlagExpression, revenueIncomeExpression;
 import 'dart:io';
 
 import 'package:dental_clinic_flutter/app/providers.dart' show reposProvider;
@@ -595,8 +597,8 @@ void main() {
     test('٦ — 🔴 سجلُّ التحاليل: المقصورُ = مخرجُ الطوارئ حقلاً بحقلٍ وترتيباً',
         () {
       // صفوفٌ عدائية: علمٌ بكلِّ صيغه (1 · true · "true" · false · 0 · null
-      // صريح)، **وتعادلُ تاريخٍ** بين تحاليلَ كثيرة (الفرزُ غيرُ مستقرّ ⇒
-      // ترتيبُ المُدخل يحكم التعادل)، ومحذوفٌ، وحسابٌ آخر، وبلا مالك.
+      // صريح)، **وتعادلُ تاريخٍ** بين تحاليل كثيرة لاختبار ثبات
+      // الترتيب عند اختلاف المدخل، ومحذوفٌ، وحسابٌ آخر، وبلا مالك.
       final clinic = '${p0['clinic']}';
       JMap an(String id, Object? flag,
               {String? owner = _owner, int del = 0, String? day}) =>
@@ -654,30 +656,21 @@ void main() {
       }, reason: 'المحذوفُ والغريبُ والعلمُ الكاذبُ خارج، والبلا مالكٍ داخل');
       expect(on.where((r) => r['date'] == xDay).length, greaterThan(6),
           reason: 'بلا تعادلٍ لا يُمتحن ترتيبُ المُدخل');
-      // 🔴 الشاهدُ السالب: مُدخلٌ بترتيبٍ آخرَ (معكوس) يغيّر ترتيبَ التعادل
-      // ⇒ فالتطابقُ أعلاه يمتحن الترتيبَ فعلاً لا المجموعةَ وحدَها.
+      // تاريخ القبض ثم المعرّف، حتى إذا وصلت الصفحات بترتيب مختلف.
       final flagged = fx.repos.records.getWhereJsonFlagPresent('isAnalysis');
       final reversed = analysesRegistryRows(flagged.reversed.toList());
-      expect([for (final r in reversed) '${r['id']}'], isNot(ids),
-          reason: 'العيّنةُ لا تمتحن ترتيبَ التعادل');
-      // والبرهانُ البنيويُّ على الترتيب: الاستعلامان **مسحٌ للجدول** بلا
-      // فهرس ⇒ ترتيبُ `rowid` في الاثنين. فهرسٌ يُضاف غداً على العلم أو
-      // على `_deleted` يُسقط هذا الحارسَ قبل أن يُغيّر ترتيبَ السجلّ.
-      final oc = fx.db.ownerClause();
-      String plan(String where) => fx.db
-          .query('EXPLAIN QUERY PLAN SELECT * FROM records '
-              'WHERE _deleted = 0$where${oc.sql}', oc.params)
-          .map((r) => '${r['detail']}')
-          .join(' ; ');
-      for (final where in [
-        '',
-        " AND json_extract(data, '\$.isAnalysis') IS NOT NULL",
-      ]) {
-        final p = plan(where);
-        expect(RegExp(r'SCAN (TABLE )?records').hasMatch(p), isTrue,
-            reason: p);
-        expect(p.contains('INDEX'), isFalse, reason: '🔴 $p');
-      }
+      expect([for (final r in reversed) '${r['id']}'], ids);
+      expect(ids.where((id) => ties.contains(id)), [
+        'm470-tie-z', 'm470-tie-m', 'm470-tie-legacy', 'm470-tie-c',
+        'm470-tie-b', 'm470-tie-a', 'm470-tie-noday',
+      ]);
+      final plan = fx.db.query(
+        'EXPLAIN QUERY PLAN SELECT rowid FROM records WHERE _deleted=0 '
+        'AND $revenueFlagExpression IS NOT NULL '
+        'AND $revenueIncomeExpression BETWEEN ? AND ?',
+        ['2025-02-01', '2025-02-28'],
+      ).map((r) => r['detail']).join(' ');
+      expect(plan, contains('SEARCH records USING INDEX idx_records_revenue_day'));
     });
   });
 }
