@@ -452,9 +452,19 @@ void main() {
         final i = src.indexOf(prov);
         expect(i, greaterThan(0), reason: prov);
         final body = src.substring(i, src.indexOf('});', i));
+        if (prov.contains('Flagged')) {
+          final revisions = _live('lib/app/payment_revision.dart')
+              .split('final appointmentSourceRevision =').last;
+          expect(revisions, contains('_revision(ref, patientsRevProvider,'));
+          expect(revisions, contains('_revision(ref, financeRevProvider,'));
+        }
         for (final rev in [
-          'ref.watch(patientsRevProvider)',
-          'ref.watch(financeRevProvider)',
+          if (prov.contains('Flagged'))
+            'ref.watch(appointmentSourceRevision)'
+          else ...[
+            'ref.watch(patientsRevProvider)',
+            'ref.watch(financeRevProvider)',
+          ],
           'ref.watch(apptRevProvider)',
         ]) {
           expect(body.contains(rev), isTrue, reason: '$prov ← $rev');

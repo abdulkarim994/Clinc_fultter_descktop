@@ -227,10 +227,9 @@ void main() {
       // بدّل إلى نظام الدور من الإعدادات.
       await tester.tap(find.byTooltip('الإعدادات'));
       await settle(tester);
-      await tester.tap(
-        find.byKey(const Key('group-booking')),
-        warnIfMissed: false,
-      );
+      await tester.ensureVisible(find.byKey(const Key('group-booking')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('group-booking')));
       await settle(tester);
       await tester.ensureVisible(find.text('نظام الدور'));
       await tester.pumpAndSettle();
@@ -250,10 +249,9 @@ void main() {
       // والعودة إلى التقليدي.
       await tester.tap(find.byTooltip('الإعدادات'));
       await settle(tester);
-      await tester.tap(
-        find.byKey(const Key('group-booking')),
-        warnIfMissed: false,
-      );
+      await tester.ensureVisible(find.byKey(const Key('group-booking')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('group-booking')));
       await settle(tester);
       await tester.ensureVisible(find.text('النظام التقليدي'));
       await tester.pumpAndSettle();
