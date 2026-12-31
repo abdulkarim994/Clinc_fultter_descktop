@@ -409,3 +409,133 @@ Deno.test("service-account OAuth request mints a short-lived Firebase messaging 
   assert(sawCorrectScope);
   assertEquals(result.accessToken, "short-lived-access-token");
 });
+
+Deno.test("an app with data_ack_v1 gets a data-only message with exactly the agreed fields", () => {
+  for (const kind of ["booking_added", "booking_cancelled"]) {
+    const message = buildFcmMessage("token", "event-1", "delivery-1", {
+      entity: "queue_patients",
+      bookingKind: "review",
+      bookingStatus: "cancelled",
+      kind,
+      capabilities: ["data_ack_v1"],
+      ackSecret: "secret-1",
+    }).message as Record<string, unknown>;
+    assertEquals(message, {
+      token: "token",
+      data: {
+        type: "booking_alert",
+        event_id: "event-1",
+        delivery_id: "delivery-1",
+        ack_secret: "secret-1",
+        entity: "queue_patients",
+        booking_kind: "review",
+        kind,
+      },
+      android: { priority: "HIGH", ttl: "259200s" },
+    });
+  }
+});
+
+Deno.test("an installed app gets a visible cancellation and never a secret", () => {
+  for (
+    const details of [{}, { ackSecret: "secret-1" }, {
+      capabilities: ["data_ack_v1"],
+    }]
+  ) {
+    const text = JSON.stringify(
+      buildFcmMessage("token", "event-1", "delivery-1", {
+        entity: "appointments",
+        bookingStatus: "cancelled",
+        kind: "booking_cancelled",
+        ...details,
+      }),
+    );
+    assertStringIncludes(text, "تم إلغاء الحجز");
+    assertStringIncludes(text, "booking_alerts");
+    assert(!text.includes("secret-1"));
+  }
+});
+
+Deno.test("phones of one account get the format each understands", async () => {
+  const bodies: Array<Record<string, any>> = [];
+  const fetcher = stubFetch((input, init) => {
+    const url = String(input);
+    if (url.endsWith("/claim_booking_push_outbox")) {
+      return Response.json({
+        jobs: [{
+          ...sampleJob([]),
+          kind: "booking_added",
+          installations: [
+            { installation_id: "a", token: "old", capabilities: [] },
+            {
+              installation_id: "b",
+              token: "new",
+              capabilities: ["data_ack_v1"],
+              ack_secret: "s",
+            },
+          ],
+        }],
+      });
+    }
+    if (url.endsWith("/complete_booking_push_outbox")) {
+      return Response.json({ ok: true });
+    }
+    bodies.push(JSON.parse(String(init?.body)).message);
+    return Response.json({ name: "accepted" });
+  });
+  const stats = await dispatchBookingPushes({
+    baseUrl: "https://project.supabase.co",
+    serviceKey: "k",
+    projectId: "p",
+    accessToken: "t",
+    fetcher,
+  });
+  assertEquals(stats.sent, 1);
+  const byToken = Object.fromEntries(bodies.map((b) => [b.token, b]));
+  assert(byToken.old.notification && !byToken.old.data.ack_secret);
+  assert(!byToken.new.notification && byToken.new.data.ack_secret === "s");
+});
+
+Deno.test("a short Firebase failure is retried at once and completes once", async () => {
+  let sends = 0;
+  const { fetcher, completions } = baseFetch(() =>
+    ++sends <= 2
+      ? Response.json({ error: { status: "UNAVAILABLE" } }, { status: 503 })
+      : Response.json({ name: "accepted" })
+  );
+  const stats = await dispatchBookingPushes({
+    baseUrl: "https://project.supabase.co",
+    serviceKey: "k",
+    projectId: "p",
+    accessToken: "t",
+    fetcher,
+    retryDelays: [0, 0],
+  });
+  assertEquals([stats.sent, stats.retried, sends], [1, 0, 4]);
+  assertEquals(completions.length, 1);
+});
+
+Deno.test("a full batch is followed by another claim", async () => {
+  let claims = 0;
+  const fetcher = stubFetch((input) => {
+    const url = String(input);
+    if (url.endsWith("/claim_booking_push_outbox")) {
+      claims++;
+      return Response.json({
+        jobs: Array.from({ length: claims === 1 ? 50 : 3 }, (_, i) => ({
+          ...sampleJob([{ installation_id: "a", token: `t${i}` }]),
+          outbox_id: `${claims}-${i}`,
+        })),
+      });
+    }
+    return Response.json({ ok: true });
+  });
+  const stats = await dispatchBookingPushes({
+    baseUrl: "https://project.supabase.co",
+    serviceKey: "k",
+    projectId: "p",
+    accessToken: "t",
+    fetcher,
+  });
+  assertEquals([claims, stats.claimed, stats.sent], [2, 53, 53]);
+});
