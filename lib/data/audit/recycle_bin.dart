@@ -27,7 +27,7 @@ const trashLabels = {
   'patients': 'ملف مريض',
   'xrays': 'أشعة',
   'expenses': 'مصروف',
-  'employees':'موظف',
+  'employees': 'موظف',
 };
 
 /// Keep the original values with each version so compaction cannot destroy recovery.
@@ -165,11 +165,46 @@ class RecycledGroup {
   int get size => _items.length;
   String get table => _items.last['table'] as String;
 
-  static List<RecycledGroup> page(LocalDb db, {int limit = 20}) {
+  // Read only category/count for the overview. Do not materialize every
+  // patient, debt and visit snapshot when a selection checkbox changes.
+  static const _categorySql = r"""
+    CASE WHEN json_valid(g.value) THEN
+      CASE WHEN json_extract(g.value,'$.items[#-1].table')='records'
+        AND json_extract(g.value,'$.items[#-1].snapshot.isAnalysis') IN (1,'1','true')
+        THEN 'income' ELSE json_extract(g.value,'$.items[#-1].table') END
+    END
+  """;
+  static const _pendingSql = """
+    NOT EXISTS(SELECT 1 FROM sync_meta r
+      WHERE r.key='local.trash.ack.'||g.key AND r.user_id=g.user_id)
+  """;
+
+  static Map<String, int> counts(LocalDb db) {
+    final rows = db.query(
+      "SELECT $_categorySql AS category, count(*) AS n FROM sync_meta g "
+      "WHERE g.key GLOB '$_prefix*' AND g.user_id=? GROUP BY category",
+      [db.getOwnerUid() ?? ''],
+    );
+    return {
+      for (final r in rows)
+        if (r['category'] == 'income' || trashLabels.containsKey(r['category']))
+          r['category'] as String: r['n'] as int,
+    };
+  }
+
+  static List<RecycledGroup> page(
+    LocalDb db, {
+    int limit = 20,
+    String? category,
+    bool pendingOnly = false,
+  }) {
     final owner = db.getOwnerUid() ?? '';
     final rows = db.query(
-      "select key,value from sync_meta where key glob '$_prefix*' and user_id=? order by key desc limit ?",
-      [owner, limit],
+      "SELECT g.key,g.value FROM sync_meta g WHERE g.key GLOB '$_prefix*' AND g.user_id=? "
+      "${category == null ? '' : 'AND ($_categorySql)=? '}"
+      "${pendingOnly ? 'AND $_pendingSql ' : ''}"
+      "ORDER BY g.key DESC LIMIT ?",
+      [owner, if (category != null) category, limit],
     );
     final result = <RecycledGroup>[];
     for (final r in rows) {
@@ -217,7 +252,7 @@ class RecycledGroup {
           row['_deleted'] != 1 ||
           row['_hlc'] != item['version'] ||
           row['id'] != item['id'] ||
-          (!const {'patients', 'employees','xrays'}.contains(repo.tableName) &&
+          (!const {'patients', 'employees', 'xrays'}.contains(repo.tableName) &&
               '${row['date'] ?? ''}'.isEmpty))
         throw StateError('stale delete');
       if (repo.tableName == 'patients') {
@@ -295,6 +330,14 @@ class RecycledGroup {
     db.transaction(() {
       final targets = _targets(repos);
       final payload = jsonDecode(_encoded) as Map;
+      // A second device can have received the journal before a business
+      // tombstone. Advance the local clock before issuing any restore writes.
+      for (final item in _items) {
+        db.hlc.receive(item['version'] as String);
+      }
+      for (final version in (payload['plans'] as Map? ?? {}).values) {
+        db.hlc.receive(version as String);
+      }
       for (final e in (payload['plans'] as Map? ?? {}).entries) {
         if (e.key is! String || !(e.key as String).startsWith('tp:'))
           throw StateError('invalid plan');
@@ -331,10 +374,16 @@ class RecycledGroup {
         repos.settings.set('app.config', cfg);
       }
       for (final (i, t) in targets.indexed) {
-        final row = {...t.row, '_deleted': 0}
-          ..remove('_voidedAt')
-          ..remove('_voidedBy')
-          ..remove('data');
+        final row =
+            {
+                ...t.row,
+                '_deleted': 0,
+                if (t.repo.tableName != 'xrays')
+                  'restoredFromHlc': t.row['_hlc'],
+              }
+              ..remove('_voidedAt')
+              ..remove('_voidedBy')
+              ..remove('data');
         if (t.repo.tableName == 'xrays') {
           final key = _items[i]['image'] as String;
           if (writeImage == null || !key.startsWith('local.trash.image.'))
@@ -392,19 +441,23 @@ class RecycledGroup {
   }
 }
 
-bool hasPendingTrash(LocalDb db) => db.queryFirst(
-  "SELECT 1 FROM sync_meta g WHERE key GLOB 'local.trash.v1.*' AND NOT EXISTS(SELECT 1 FROM sync_meta r WHERE r.key='local.trash.ack.'||g.key AND r.user_id=g.user_id) LIMIT 1")!=null;
+bool hasPendingTrash(LocalDb db) =>
+    db.queryFirst(
+      "SELECT 1 FROM sync_meta g WHERE key GLOB 'local.trash.v1.*' AND NOT EXISTS(SELECT 1 FROM sync_meta r WHERE r.key='local.trash.ack.'||g.key AND r.user_id=g.user_id) LIMIT 1",
+    ) !=
+    null;
 
-int trashDays(Map cfg){
-  final n=int.tryParse('${cfg['trashRetentionDays']}')??0;
-  return n>0 && n<=3650?n:0;
+int trashDays(Map cfg) {
+  final n = int.tryParse('${cfg['trashRetentionDays']}') ?? 0;
+  return n > 0 && n <= 3650 ? n : 0;
 }
-void expireLocalTrash(Repositories repos,{DateTime? now}){
-  if(subscriptionReadOnly(repos.db))return;
-  final days=trashDays(repos.settings.assembledConfig());
-  if(days==0)return;
-  final cutoff=(now??DateTime.now()).subtract(Duration(days:days));
-  for(final group in RecycledGroup.page(repos.db,limit:-1)){
-    if(!group.at.isAfter(cutoff)) group.purge(repos);
+
+void expireLocalTrash(Repositories repos, {DateTime? now}) {
+  if (subscriptionReadOnly(repos.db)) return;
+  final days = trashDays(repos.settings.assembledConfig());
+  if (days == 0) return;
+  final cutoff = (now ?? DateTime.now()).subtract(Duration(days: days));
+  for (final group in RecycledGroup.page(repos.db, limit: -1)) {
+    if (!group.at.isAfter(cutoff)) group.purge(repos);
   }
 }

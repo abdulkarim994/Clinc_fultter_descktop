@@ -10,6 +10,7 @@ on:
       - 'tool/native_qa/**'
       - 'test/clinic_workflows_v7_test.dart'
       - 'test/clinic_workspace_ui_test.dart'
+      - 'test/clinic_trash_relations_test.dart'
 
 concurrency:
   group: native-qa-${{ github.ref }}
@@ -24,6 +25,9 @@ env:
 
 jobs:
   android-device:
+    # Android build uses the Gradle-compatible SDK from the release workflow.
+    env:
+      FLUTTER_VERSION: '3.44.8'
     if: github.repository == 'abdulkarim994/Clinc_fultter_descktop'
     runs-on: ubuntu-26.04
     timeout-minutes: 45

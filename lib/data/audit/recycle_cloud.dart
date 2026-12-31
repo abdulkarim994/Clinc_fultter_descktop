@@ -49,19 +49,15 @@ class RecycleCloud {
     guard();
     if (!ctx.isOnline()) return;
     if (!subscriptionReadOnly(db)) {
-      final pending = db.query(
-        "SELECT key FROM sync_meta g WHERE user_id=? AND key GLOB 'local.trash.v1.*' AND NOT EXISTS(SELECT 1 FROM sync_meta s WHERE s.key='local.trash.ack.'||g.key AND s.user_id=g.user_id)",
-        [actor],
-      );
-      if (pending.isNotEmpty) {
-        final keys = pending.map((r) => r['key']).toSet();
-        for (final group in RecycledGroup.page(db, limit: -1)) {
-          if (!keys.contains(group.key)) continue;
-          try {
-            await publish(group);
-          } catch (_) {
-            guard();
-          } // no receipt: retry on next cycle
+      for (final group in RecycledGroup.page(
+        db,
+        limit: -1,
+        pendingOnly: true,
+      )) {
+        try {
+          await publish(group);
+        } catch (_) {
+          guard(); // no receipt: keep it for the next cycle
         }
       }
       await _call('expire');

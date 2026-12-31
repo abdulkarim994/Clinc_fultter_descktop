@@ -125,6 +125,21 @@ FieldMergePlan planFieldMerge({
         baseline: missing,
       );
     }
+    // Explicit recovery names the exact acknowledged tombstone it replaces.
+    // Ordinary updates, a second deletion, or a locally pending delete must
+    // continue through the delete-wins rules.
+    final deletedVersion = local['_hlc'] as String?;
+    if (deletedVersion != null &&
+        deletedVersion.isNotEmpty &&
+        remote['restoredFromHlc'] == deletedVersion &&
+        cmp(remote['_hlc'] as String?, deletedVersion)) {
+      return FieldMergePlan(
+        status: 'updated',
+        row: _serverRow(remote, rDom),
+        needsPush: false,
+        baseline: rDom,
+      );
+    }
     final reassert = Map<String, Object?>.from(local);
     reassert['_deleted'] = 1;
     reassert['_dirty'] = 1;

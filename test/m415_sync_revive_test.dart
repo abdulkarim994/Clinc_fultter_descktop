@@ -31,6 +31,20 @@ void main() {
     '_dirty': 0,
   };
 
+  test('only explicit restore of the acknowledged delete can override it', () {
+    FieldMergePlan restore(String version, {bool pending = false, String next = hlcRevive}) =>
+        planFieldMerge(
+          entity: 'patients',
+          local: {...tombRow(hlcTomb), if (pending) '_dirty': 1},
+          remote: {...liveRow(next), 'restoredFromHlc': version},
+        );
+    expect(restore(hlcTomb).status, 'updated');
+    expect(restore(hlcTomb).needsPush, isFalse);
+    expect(restore(hlcOld).status, 'kept-local');
+    expect(restore(hlcTomb, pending: true).status, 'kept-local');
+    expect(restore(hlcTomb, next: hlcOld).status, 'kept-local');
+  });
+
   group('م415 — D07: الإحياء الأحدث لا يُسقَط بشاهدة أقدم', () {
     test('🔴 شاهد سالب: حذف بعيد أقدم من الإحياء المحلي يجب ألا يُطبَّق', () {
       // الجهاز أحيا الملف بساعة أحدث (فكّ دمج). جهاز قديم غير متصل أعاد بعث

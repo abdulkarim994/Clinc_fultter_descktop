@@ -247,9 +247,13 @@ class _RecycleState extends ConsumerState<RecycleSection> {
         ref.watch(initialDataPendingProvider) ||
         ref.watch(subscriptionReadOnlyProvider) ||
         !ref.watch(clinicMutationAllowedProvider);
-    final all = RecycledGroup.page(repos.db, limit: -1);
+    final counts = RecycledGroup.counts(repos.db);
+    final total = counts.values.fold<int>(0, (n, count) => n + count);
+    final inCategory = counts[group] ?? 0;
     final days = trashDays(ref.watch(appConfigProvider));
-    final rows = all.where((e) => e.category == group).toList();
+    final rows = group == null
+        ? const <RecycledGroup>[]
+        : RecycledGroup.page(repos.db, category: group, limit: limit);
     final picks = rows.where((e) => selected.contains(e.key)).toList();
     final colors = Theme.of(context).colorScheme;
     return Column(
@@ -265,8 +269,8 @@ class _RecycleState extends ConsumerState<RecycleSection> {
             Expanded(
               child: Text(
                 group == null
-                    ? 'المحذوفات · ${all.length}'
-                    : '${categories[group]!.$1} · ${rows.length}',
+                    ? 'المحذوفات · $total'
+                    : '${categories[group]!.$1} · $inCategory',
                 style: Theme.of(context).textTheme.titleMedium,
               ),
             ),
@@ -336,7 +340,7 @@ class _RecycleState extends ConsumerState<RecycleSection> {
                                     Icon(e.value.$2, color: colors.primary),
                                     const Spacer(),
                                     Text(
-                                      '${all.where((g) => g.category == e.key).length}',
+                                      '${counts[e.key] ?? 0}',
                                       style: Theme.of(
                                         context,
                                       ).textTheme.titleLarge,
@@ -370,9 +374,10 @@ class _RecycleState extends ConsumerState<RecycleSection> {
             ),
           ),
           OutlinedButton.icon(
-            onPressed: locked || all.isEmpty
+            onPressed: locked || total == 0
                 ? null
-                : () => act(all, empty: true),
+                : () =>
+                      act(RecycledGroup.page(repos.db, limit: -1), empty: true),
             icon: const Icon(Icons.delete_sweep_outlined),
             label: const Text('إفراغ سلة المحذوفات'),
             style: OutlinedButton.styleFrom(foregroundColor: colors.error),
@@ -413,7 +418,7 @@ class _RecycleState extends ConsumerState<RecycleSection> {
               ],
             ),
           ),
-          if (rows.length > limit)
+          if (inCategory > limit)
             TextButton(
               onPressed: () => setState(() => limit += 20),
               child: const Text('عرض المزيد'),
