@@ -5,6 +5,32 @@ abstract interface class RecycleApi {
 }
 
 String _ack(String key) => 'local.trash.ack.$key';
+String _attempt(String key) => 'local.trash.attempt.$key';
+
+/// The account counter includes unconfirmed journal entries as well as
+/// ordinary edits. Report those separately, without reading image bytes.
+List<SyncIssue> pendingRecycleIssues(LocalDb db) {
+  final owner = db.getOwnerUid();
+  if (owner == null || owner.isEmpty) return const [];
+  final result = <SyncIssue>[];
+  for (final group in RecycledGroup.page(db, pendingOnly: true, limit: -1)) {
+    final last = getMetaJson<Map>(db, _attempt(group.key), const {});
+    final id = group._items.last['id'] as String;
+    final label = group.category == 'income'
+        ? 'إيراد إضافي'
+        : trashLabels[group.table];
+    result.add((
+      title:
+          'سلة المحذوفات · $label #${id.length <= 12 ? id : id.substring(id.length - 12)}',
+      reason:
+          last['reason'] as String? ??
+          'بانتظار تأكيد حذف القيود المرتبطة. سنعيد المحاولة تلقائيًا.',
+      last: last['at'] as int?,
+    ));
+  }
+  return result;
+}
+
 Row _snapshot(Row row) => Map.of(row)
   ..remove('data')
   ..remove('thumbnail_data')
@@ -43,6 +69,14 @@ class RecycleCloud {
     return result;
   }
 
+  void _confirm(String key) {
+    writeMetaValue(db, _ack(key), '1', actor);
+    db.execute('DELETE FROM sync_meta WHERE key=? AND user_id=?', [
+      _attempt(key),
+      actor,
+    ]);
+  }
+
   Future<void>? _flight;
   Future<void> sync() => _flight ??= _run().whenComplete(() => _flight = null);
   Future<void> _run() async {
@@ -54,10 +88,27 @@ class RecycleCloud {
         limit: -1,
         pendingOnly: true,
       )) {
+        String? reason;
         try {
-          await publish(group);
-        } catch (_) {
-          guard(); // no receipt: keep it for the next cycle
+          if (await publish(group)) continue;
+        } catch (error) {
+          reason = error is StateError
+              ? 'تغيّر أحد القيود المرتبطة. حُفظت المجموعة حتى التحقق من أحدث نسخة.'
+              : syncFailureLabel(error);
+        }
+        guard();
+        // A concurrent purge or a later receipt wins over a failed attempt.
+        if (getMetaValue(db, group.key) == group._encoded &&
+            getMetaValue(db, _ack(group.key)) != '1') {
+          writeMetaValue(
+            db,
+            _attempt(group.key),
+            jsonEncode({
+              'at': DateTime.now().millisecondsSinceEpoch,
+              'reason': ?reason,
+            }),
+            actor,
+          );
         }
       }
       await _call('expire');
@@ -80,7 +131,7 @@ class RecycleCloud {
               throw StateError('empty batch');
             // Keep locally cached originals. Only the manifest travels on reads.
             writeMetaValue(db, key, jsonEncode(manifest), actor);
-            writeMetaValue(db, _ack(key), '1', actor);
+            _confirm(key);
           } else if (const {'purged', 'restored'}.contains(change['state'])) {
             final stored = getMetaValue(db, key);
             if (stored != null) {
@@ -148,7 +199,7 @@ class RecycleCloud {
     final status = await _call('publish', {'key': group.key, 'manifest': doc});
     if (status != 'open') return false;
     if (getMetaValue(db, group.key) != group._encoded) return false;
-    writeMetaValue(db, _ack(group.key), '1', actor);
+    db.transaction(() => _confirm(group.key));
     return true;
   }
 

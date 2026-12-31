@@ -17,7 +17,8 @@ import '../patients/patients_tab.dart' show patientsRevProvider;
 import '../../data/db/worker_db_isolate.dart';
 import '../../data/sync/db_sync.dart';
 import '../../data/sync/engine.dart';
-import '../../data/sync/push.dart' show syncIssues,SyncIssue;
+import '../../data/sync/push.dart' show syncIssues, SyncIssue;
+import '../../data/audit/recycle_bin.dart' show hasPendingTrash, pendingRecycleIssues;
 import '../auth/account_cleaner.dart';
 import '../../data/audit/audit_trail.dart' show recordAudit,retryAudit;
 import '../staff/activity_log_screen.dart' show ActivityLogScreen;
@@ -122,7 +123,7 @@ class _HealthState extends ConsumerState<SystemHealthSection> {
     try {
       pendingAudit=retryAudit(db);
       queue = countAccountPending(db);
-      issues=syncIssues(db);
+      issues = [...syncIssues(db), ...pendingRecycleIssues(db)];
       final ts = int.tryParse('${getMetaValue(db, lastSyncKey)}');
       if (ts != null && ts > 0 && ts <= DateTime.now().millisecondsSinceEpoch)
         last = ts;
@@ -250,6 +251,12 @@ class _HealthState extends ConsumerState<SystemHealthSection> {
     if (!current) return '';
     if (r.ok) await ref.read(xrayUploadQueueProvider)?.drainNow();
     if (!current) return '';
+    if (r.ok && hasPendingTrash(db)) {
+      // Join the engine's background flight so the visible result reflects
+      // the server receipt, without starting a second upload.
+      await ref.read(recycleCloudProvider)?.sync();
+      if (!current) return '';
+    }
     final q = countAccountPending(db);
     if (!r.ok)
       return r.status == 'offline'

@@ -4,8 +4,14 @@ import json
 from pathlib import Path
 import psycopg2
 
-assert os.environ['PGHOST'].startswith('/tmp/phase6-ci.')
-db = psycopg2.connect(dbname='clinic_restore_check')
+host = os.environ['PGHOST']
+local_cluster = host.startswith('/tmp/phase6-ci.')
+ci_service = (host == '127.0.0.1' and os.getenv('GITHUB_ACTIONS') == 'true'
+              and os.getenv('PGPASSWORD') == 'local_fixture_only')
+if not (local_cluster or ci_service) or os.getenv('PGHOSTADDR') or os.getenv('PGSERVICE'):
+    raise RuntimeError('This test requires an isolated PostgreSQL fixture.')
+db = psycopg2.connect(dbname='clinic_restore_check', host=host, port=5432)
+
 c = db.cursor()
 actor='00000000-0000-0000-0000-000000000001'
 c.execute("""

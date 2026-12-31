@@ -94,6 +94,10 @@ const issueLabels = {
   'rejected': 'لم يؤكد الخادم الحفظ، سيُعاد التحقق تلقائيًا.',
   'legacy': 'تعديل قديم لم يُسجّل سبب تعثّره. سنعيد التحقق تلقائيًا.',
 };
+/// Safe for display and local diagnostics. Never persist the transport body.
+String syncFailureLabel(Object error) =>
+    issueLabels[_reason(error)] ?? issueLabels['rejected']!;
+
 const _entityLabels = {
   'records': 'زيارة أو إيراد',
   'patients': 'مريض',

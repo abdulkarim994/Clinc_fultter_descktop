@@ -1229,7 +1229,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       icon: Icons.account_balance_wallet_rounded,
       iconColor: null,
       title: 'المصروفات والرواتب',
-      sub: 'سياسة ترحيل المتبقّي من الرواتب',
+      sub: 'ترحيل المتبقّي والسماح بالسحب بما يتجاوز الراتب',
       body: _expensesBody,
     ),
     (

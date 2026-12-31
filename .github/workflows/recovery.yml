@@ -7,6 +7,10 @@ on:
       - '.github/workflows/backup.yml'
       - 'tool/agent/*backup*'
       - 'tool/agent/test_single_session.py'
+      - 'tool/agent/test_recycle_payroll.py'
+      - 'supabase/migrations/*_recycle_payroll.sql'
+      - 'test/clinic_health_recovery_test.dart'
+      - 'test/clinic_trash_relations_test.dart'
       - 'tool/agent/restore_check.py'
       - 'tool/agent/restore_postgres.py'
       - 'tool/agent/restore_images.py'
@@ -59,6 +63,12 @@ jobs:
         with:
           python-version: "3.12"
       - run: python3 -m pip install psycopg2-binary==2.9.10
+      - name: Test recycle and payroll guards in a rolled-back transaction
+        run: python3 tool/agent/test_recycle_payroll.py
+        env:
+          PGHOST: 127.0.0.1
+          PGUSER: postgres
+          PGPASSWORD: local_fixture_only
       - run: python3 tool/agent/test_backup.py -v
         env:
           PGHOST: 127.0.0.1
@@ -83,6 +93,7 @@ jobs:
       - run: |
           flutter test --no-pub --no-track-widget-creation --concurrency=3 -r expanded \
             test/m418_patient_delete_xrays_test.dart test/m355c_xray_config_retired_test.dart \
+            test/clinic_health_recovery_test.dart test/clinic_trash_relations_test.dart \
             test/phase6*_test.dart test/phase2_record_save_test.dart test/schema_parity_test.dart \
             test/m399_visit_identity_ui_test.dart test/m438_patient_identity_test.dart \
             test/product_stability_profile_test.dart test/phase4_legacy_history_search_test.dart \

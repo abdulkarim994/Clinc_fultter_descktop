@@ -13,7 +13,7 @@ import '../sync/context.dart';
 import '../sync/transport.dart';
 import '../sync/entities.dart';
 import '../sync/pull.dart' show mergePage;
-import '../sync/push.dart' show buildOp;
+import '../sync/push.dart' show buildOp, SyncIssue, syncFailureLabel;
 import '../cloud/r2_client.dart';
 import '../license/clinic_access.dart' show subscriptionReadOnly;
 part 'recycle_cloud.dart';
@@ -309,9 +309,10 @@ class RecycledGroup {
             _owner,
           ]);
       }
-      db.execute('DELETE FROM sync_meta WHERE key IN (?,?) AND user_id=?', [
+      db.execute('DELETE FROM sync_meta WHERE key IN (?,?,?) AND user_id=?', [
         _key,
         _ack(_key),
+        _attempt(_key),
         _owner,
       ]);
       if (audit)
@@ -433,8 +434,9 @@ class RecycledGroup {
         [_key, _owner, _encoded],
       );
       if (db.db.updatedRows != 1) throw StateError('recovery changed');
-      db.execute('delete from sync_meta where key=? and user_id=?', [
+      db.execute('delete from sync_meta where key IN (?,?) and user_id=?', [
         _ack(_key),
+        _attempt(_key),
         _owner,
       ]);
     });
