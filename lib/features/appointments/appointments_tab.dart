@@ -804,6 +804,22 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
       prosthetics: flagged.prosthetics,
     );
     final upcoming = upcomingForClinic(upMap, filterKey, today: today);
+    if (_focusAppointmentId.isNotEmpty &&
+        !upcoming.any((a) => '${a['id']}' == _focusAppointmentId)) {
+      // The ordinary upcoming preview is capped at twelve. The selected-day
+      // window already holds a deep-linked row even beyond that preview (or
+      // beyond the repository's 500-row future cap); include only that one.
+      final focusedMap = buildApptMap(
+        appointments: [
+          for (final a in appointments)
+            if ('${a['id']}' == _focusAppointmentId) a,
+        ],
+        records: const [],
+        prosthetics: const [],
+      );
+      upcoming.insertAll(0,
+        upcomingForClinic(focusedMap, filterKey, today: today));
+    }
     final needClinic = clinics.length > 1 && clinic.isEmpty;
     Widget withAlerts(Widget child, Iterable<JMap> rows) =>
         OwnerBookingAlertsScope(
@@ -1680,11 +1696,13 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
       ...days.entries.where((e) => e.key != focusedDay),
     ];
     for (final entry in orderedDays) {
-      entry.value.sort((a, b) {
-        if ('${a['id']}' == _focusAppointmentId) return -1;
-        if ('${b['id']}' == _focusAppointmentId) return 1;
-        return '${a['time'] ?? ''}'.compareTo('${b['time'] ?? ''}');
-      });
+      final index = entry.value.indexWhere(
+        (a) => '${a['id']}' == _focusAppointmentId,
+      );
+      // Preserve the existing numeric-time ordering of every other row.
+      if (index > 0) {
+        entry.value.insert(0, entry.value.removeAt(index));
+      }
     }
     final flat = <({String? day, int dayCount, JMap? row})>[
       for (final e in orderedDays) ...[
