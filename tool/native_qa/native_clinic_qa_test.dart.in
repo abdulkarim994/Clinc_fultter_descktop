@@ -2,11 +2,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import '../test/clinic_workflows_v7_test.dart' as workflows;
 import '../test/clinic_workspace_ui_test.dart' as ui;
+import '../test/clinic_daily_scroll_test.dart' as daily;
 import '../test/clinic_trash_relations_test.dart' as relations;
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
   group('Native synthetic ledger, sync and restore', workflows.main);
   group('Native patient group and attachments', relations.main);
+  group('Native daily ledger scrolling', daily.main);
   group('Native expense and recycle screens', ui.main);
 }

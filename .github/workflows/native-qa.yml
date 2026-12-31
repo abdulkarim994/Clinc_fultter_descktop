@@ -11,6 +11,7 @@ on:
       - 'test/clinic_workflows_v7_test.dart'
       - 'test/clinic_workspace_ui_test.dart'
       - 'test/clinic_trash_relations_test.dart'
+      - 'test/clinic_daily_scroll_test.dart'
 
 concurrency:
   group: native-qa-${{ github.ref }}

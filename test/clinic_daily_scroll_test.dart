@@ -24,10 +24,12 @@ void main() {
         c.dispose();
         tmp.deleteSync(recursive: true);
       });
-      t.view.devicePixelRatio = 1;
-      t.view.physicalSize = const Size(375, 715);
-      addTearDown(t.view.resetPhysicalSize);
-      addTearDown(t.view.resetDevicePixelRatio);
+      if (t.binding is AutomatedTestWidgetsFlutterBinding) {
+        t.view.devicePixelRatio = 1;
+        t.view.physicalSize = const Size(375, 715);
+        addTearDown(t.view.resetPhysicalSize);
+        addTearDown(t.view.resetDevicePixelRatio);
+      }
       final repos = c.read(reposProvider);
       for (var i = 0; i < 50; i++) {
         repos.expenses.upsertLocal({
@@ -77,7 +79,10 @@ void main() {
       state.position.jumpTo(state.position.maxScrollExtent);
       await t.pumpAndSettle();
       expect(find.text('fee49'), findsOneWidget);
-      expect(t.getBottomLeft(find.text('fee49')).dy, lessThan(715 - 155));
+      expect(
+        t.getBottomLeft(find.text('fee49')).dy,
+        lessThan(t.getBottomLeft(view).dy - 155),
+      );
       await t.drag(view, const Offset(0, 300));
       await t.pumpAndSettle();
       expect(events.last, isFalse);
