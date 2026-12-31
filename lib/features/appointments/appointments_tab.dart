@@ -66,6 +66,7 @@ import 'appointments_range.dart'
 import '../../core/utils/week_start.dart'
     show addDaysYmd, weekStartWeekdayOf, weekStartYmd;
 import 'appointments_logic.dart';
+import 'booking_scope.dart';
 import 'appt_lifecycle.dart' hide JMap;
 import '../../core/widgets/app_toast.dart' show showAppToast;
 import '../../core/theme/app_theme.dart' show BrandColors;
@@ -267,9 +268,12 @@ final apptFlaggedTablesProvider =
       ref.watch(appointmentSourceRevision);
       ref.watch(apptRevProvider);
       final repos = ref.watch(reposProvider);
+      final scope = ref.watch(clinicBookingScopeProvider);
+      // Appointment flags must not reveal clinical rows without read access.
+      final allowed = ref.watch(clinicSectionAllowedProvider(ClinicSection.patientsRecords));
       return (
-        records: apptFlaggedRows(repos.records),
-        prosthetics: apptFlaggedRows(repos.prosthetics),
+        records: allowed ? scopeClinicBookingRows(apptFlaggedRows(repos.records), scope) : <JMap>[],
+        prosthetics: allowed ? scopeClinicBookingRows(apptFlaggedRows(repos.prosthetics), scope) : <JMap>[],
       );
     });
 
@@ -286,7 +290,11 @@ final apptDebtsForNamesProvider = Provider.autoDispose
       ref.watch(financeRevProvider);
       ref.watch(apptRevProvider);
       final names = (jsonDecode(key) as List).cast<String>();
-      return apptRowsForNames(ref.watch(reposProvider).debts, names);
+      if (!ref.watch(clinicSectionAllowedProvider(ClinicSection.finance))) return [];
+      return scopeClinicBookingRows(
+        apptRowsForNames(ref.watch(reposProvider).debts, names),
+        ref.watch(clinicBookingScopeProvider),
+      );
     });
 
 /// م470 — دينُ صاحبِ موعدٍ عند فتح قائمته: `getPatientDebt` نفسُه على
@@ -407,8 +415,7 @@ class DayScheduleScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final cfg = ref.watch(appConfigProvider);
-    final clinics = clinicsOf(cfg);
+    final clinics = ref.watch(clinicsProvider);
     final clinic = clinics.length == 1
         ? clinics.first
         : ref.watch(apptClinicProvider);
@@ -560,8 +567,11 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
     final focus = ref.read(apptGoFocusProvider);
     ref.read(apptGoFocusProvider.notifier).state = null;
     _focusAppointmentId = '${focus?['id'] ?? ''}';
-    // م173 — يوم الهبوط يخص الجدول: يُفتح تبويبه أياً كان المفتوح.
-    _tabCtl.index = 0;
+    // Push links select the current list; patient-file links keep the
+    // established day-schedule behavior when no target list is supplied.
+    final list = focus?['list'];
+    _tabCtl.index = list == 'archive' ? 1 : list == 'upcoming' ? 2 : 0;
+    _archFilter = 'all';
     setState(() => selectedDay = go);
     if (_focusAppointmentId.isNotEmpty) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -648,10 +658,11 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
   // ── قراءة الحالة المشتركة ──
 
   String get _clinic {
-    final cfg = ref.read(appConfigProvider);
-    final clinics = clinicsOf(cfg);
+    final clinics = ref.read(clinicsProvider);
     if (clinics.length == 1) return clinics.first;
-    return ref.read(apptClinicProvider);
+    final selected = ref.read(apptClinicProvider);
+    final scoped = ref.read(membershipProvider).membership?.isClinicScoped == true;
+    return scoped && !clinics.contains(selected) ? '' : selected;
   }
 
   // ── كتابة الحالات (دورة الحياة) ──
@@ -718,9 +729,9 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
     final flagged = ref.watch(apptFlaggedTablesProvider);
     final cfg = ref.watch(appConfigProvider);
     applyDisplayPrefs(cfg);
-    final centerName = '${jsOr(cfg['centerName'], 'المركز')}';
+    final centerName = ref.watch(centerNameProvider);
     final currency = ref.watch(currencyProvider);
-    final clinics = clinicsOf(cfg);
+    final clinics = ref.watch(clinicsProvider);
     final clinic = _clinic;
     final today = getCurrentDate();
     // م-مرحلة6 — **نطاقٌ تاريخيٌّ لا الجدولُ كلُّه** (كان `getAll()` عبر
@@ -787,7 +798,7 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
       prosthetics: flagged.prosthetics,
     );
     final upcoming = upcomingForClinic(upMap, filterKey, today: today);
-    final needClinic = clinicRequired(cfg) && clinic.isEmpty;
+    final needClinic = clinics.length > 1 && clinic.isEmpty;
     Widget withAlerts(Widget child, Iterable<JMap> rows) =>
         OwnerBookingAlertsScope(
           entity: 'appointments',
@@ -2713,7 +2724,7 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
       return;
     }
     final clinics = [
-      for (final c in clinicsOf(cfg))
+      for (final c in ref.read(clinicsProvider))
         if (!roSet.contains(c.trim())) c,
     ];
     final src = edit ?? preset ?? const <String, Object?>{};

@@ -245,6 +245,7 @@ void main() {
             'p_installation_id': 'device',
             'p_token': 'token',
             'p_platform': 'android',
+            'p_capabilities': ['data_ack_v1'],
           });
           return http.Response('{"ok":true}', 200);
         }),

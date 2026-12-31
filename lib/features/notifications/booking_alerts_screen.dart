@@ -106,9 +106,11 @@ class BookingAlertReadBadge extends StatelessWidget {
         ? (Icons.error_outline_rounded, Colors.orange)
         : event!.isDelivered
         ? (Icons.done_all_rounded, Colors.grey.shade600)
-        : event!.status == 'sent'
+        : event!.status == 'sent' || event!.deliveryState == 'sent'
         ? (Icons.done_rounded, Colors.grey.shade600)
-        : (Icons.done_all_rounded, Colors.grey.shade500);
+        : event!.deliveryState == 'failed' || event!.deliveryState == 'no_token'
+        ? (Icons.error_outline_rounded, Colors.orange)
+        : (Icons.schedule_rounded, Colors.grey.shade500);
     final labels =
         event?.readBy
             .map((receipt) => receipt.label)

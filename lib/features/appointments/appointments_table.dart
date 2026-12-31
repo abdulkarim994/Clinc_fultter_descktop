@@ -27,6 +27,7 @@ import '../../core/utils/js_compat.dart' show getCurrentDate;
 import '../../core/utils/week_start.dart' show addDaysYmd;
 import '../../data/repositories/appointments_repository.dart'
     show AppointmentsRepository;
+import 'booking_scope.dart';
 import 'appt_lifecycle.dart' show archivedIdsToPurge;
 import 'appointments_tab.dart' show apptRevProvider;
 
@@ -42,11 +43,11 @@ final appointmentsTableProvider = Provider<List<Map<String, Object?>>>((ref) {
   ref.watch(apptRevProvider);
   final today = getCurrentDate();
   final from = addDaysYmd(today, -kApptListBackDays);
-  return ref
-      .watch(reposProvider)
-      .appointments
-      .getFromDate(from)
-      .cast<Map<String, Object?>>();
+  return scopeClinicBookingRows(
+    ref.watch(reposProvider).appointments.getFromDate(from)
+        .cast<Map<String, Object?>>(),
+    ref.watch(clinicBookingScopeProvider),
+  );
 });
 
 /// A1 — معرّفاتُ الأرشيف الواجبُ حذفُه (أقدم من يومين): النافذةُ + الصفوفُ
@@ -64,11 +65,11 @@ List<String> apptArchivePurgeIds(AppointmentsRepository repo, String today) {
 final apptRangeProvider = Provider.autoDispose
     .family<List<Map<String, Object?>>, ({String from, String to})>((ref, k) {
   ref.watch(apptRevProvider);
-  return ref
-      .watch(reposProvider)
-      .appointments
-      .getByDateRange(k.from, k.to)
-      .cast<Map<String, Object?>>();
+  return scopeClinicBookingRows(
+    ref.watch(reposProvider).appointments.getByDateRange(k.from, k.to)
+        .cast<Map<String, Object?>>(),
+    ref.watch(clinicBookingScopeProvider),
+  );
 });
 
 /// FX2 — صفوفُ نطاقٍ [from,to] (شاملٌ) **أيّاً كان موقعُه**: داخل النافذةِ

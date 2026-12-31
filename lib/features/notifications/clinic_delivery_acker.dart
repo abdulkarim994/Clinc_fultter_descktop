@@ -31,7 +31,6 @@ class ClinicDeliveryAcker with WidgetsBindingObserver {
   StreamSubscription<void>? _sub;
   Timer? _timer;
   bool _running = false;
-  bool _again = false;
   bool _disposed = false;
   int acked = 0;
 
@@ -53,15 +52,12 @@ class ClinicDeliveryAcker with WidgetsBindingObserver {
   /// يجلب أحدث صفحة ويؤكّد ما لم يُسلَّم بعد لهذا الحساب. آمن للتكرار.
   Future<void> sync() async {
     if (_disposed) return;
-    if (_running) {
-      _again = true;
-      return;
-    }
+    if (_running) return;
     _running = true;
     try {
-      do {
-        _again = false;
-        final page = await repository.getClinicInbox(limit: 100);
+      {
+        // Same page size as the inbox screen: both join one shared flight.
+        final page = await repository.getClinicInbox();
         final pending = [
           for (final e in page.events)
             if (e.myDeliveredAt == null && !e.isReadByMe) e.eventId,
@@ -70,7 +66,7 @@ class ClinicDeliveryAcker with WidgetsBindingObserver {
           final done = await repository.markReceivedMany(pending);
           acked += done.length;
         }
-      } while (_again && !_disposed);
+      }
     } catch (e) {
       onError?.call(e);
     } finally {

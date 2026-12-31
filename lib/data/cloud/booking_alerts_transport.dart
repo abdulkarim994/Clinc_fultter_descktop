@@ -68,7 +68,9 @@ class SupabaseBookingAlertsTransport implements BookingAlertsRepository {
     this.onUnauthorized,
     http.Client? httpClient,
     this.timeout = const Duration(seconds: 20),
-  }) : _http = httpClient ?? http.Client();
+    DateTime Function()? clock,
+  }) : _http = httpClient ?? http.Client(),
+       _clock = clock ?? DateTime.now;
 
   final String baseUrl;
   final String anonKey;
@@ -79,6 +81,13 @@ class SupabaseBookingAlertsTransport implements BookingAlertsRepository {
   final Future<String?> Function()? onUnauthorized;
   final Duration timeout;
   final http.Client _http;
+  final DateTime Function() _clock;
+  final _inboxFlights = <(String?, int), Future<BookingAlertPage>>{};
+  Future<void> _inboxWork = Future<void>.value();
+  DateTime? _inboxRetryAt;
+  Object? _inboxError;
+  StackTrace? _inboxErrorStack;
+  int _inboxFailures = 0;
 
   void _validateSessionToken(String? token) {
     if (token == null || token.isEmpty) {
@@ -280,8 +289,44 @@ class SupabaseBookingAlertsTransport implements BookingAlertsRepository {
   Future<BookingAlertPage> getClinicInbox({
     String? after,
     int limit = 50,
-  }) async {
+  }) {
     final lim = limit.clamp(1, 100);
+    final key = (after, lim);
+    final existing = _inboxFlights[key];
+    if (existing != null) return existing;
+    final request = _inboxWork.then((_) async {
+      if (_inboxRetryAt != null && _clock().isBefore(_inboxRetryAt!)) {
+        Error.throwWithStackTrace(_inboxError!, _inboxErrorStack!);
+      }
+      try {
+        final page = await _loadClinicInbox(after: after, limit: lim);
+        _inboxFailures = 0;
+        _inboxRetryAt = null;
+        _inboxError = null;
+        _inboxErrorStack = null;
+        return page;
+      } catch (error, stack) {
+        _inboxError = error;
+        _inboxErrorStack = stack;
+        _inboxFailures = (_inboxFailures + 1).clamp(1, 6);
+        _inboxRetryAt = _clock().add(Duration(seconds: 1 << _inboxFailures));
+        rethrow;
+      }
+    });
+    _inboxFlights[key] = request;
+    void finished() { _inboxFlights.remove(key); }
+    _inboxWork = request.then<void>(
+      (_) => finished(),
+      onError: (Object _, StackTrace __) => finished(),
+    );
+    return request;
+  }
+
+  Future<BookingAlertPage> _loadClinicInbox({
+    String? after,
+    required int limit,
+  }) async {
+    final lim = limit;
     // `after` is the opaque cursor from the previous page: the last event_seq.
     final before = after == null ? null : int.tryParse(after);
     if (after != null && (before == null || before <= 0)) {
@@ -421,6 +466,7 @@ class SupabaseBookingAlertsTransport implements BookingAlertsRepository {
       'p_installation_id': installationId,
       'p_token': token,
       'p_platform': platform,
+      'p_capabilities': ['data_ack_v1'],
     });
     if (data['ok'] != true) {
       throw const FormatException('registration acknowledgement missing');
