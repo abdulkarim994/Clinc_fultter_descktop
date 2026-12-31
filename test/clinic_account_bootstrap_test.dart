@@ -8,6 +8,7 @@ import 'package:dental_clinic_flutter/data/cloud/clinic_permissions.dart';
 import 'package:dental_clinic_flutter/data/cloud/membership_transport.dart';
 import 'package:dental_clinic_flutter/features/notifications/booking_alerts_screen.dart';
 import 'package:dental_clinic_flutter/features/appointments/booking_scope.dart';
+import 'package:dental_clinic_flutter/features/queue/queue_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -32,6 +33,36 @@ class _Clinic extends MembershipController {
 }
 
 void main() {
+  test('queue rejects a stale foreign clinic and scopes future date hints', () {
+    final dir = Directory.systemTemp.createTempSync('clinic-queue-');
+    final c = ProviderContainer(overrides: [
+      dbDirProvider.overrideWithValue(dir.path),
+      membershipProvider.overrideWith(_Clinic.new),
+    ]);
+    addTearDown(() { c.dispose(); dir.deleteSync(recursive: true); });
+    final queue = c.read(reposProvider).queue;
+    queue.upsert({'id': 'own', 'clinic': 'عيادة تجريبية',
+      'date': '2099-01-01', 'state': 'waiting'});
+    queue.upsert({'id': 'other', 'clinic': 'عيادة أخرى',
+      'date': '2099-02-01', 'state': 'waiting'});
+    c.read(queueViewProvider.notifier).openClinic('عيادة أخرى');
+    c.read(queueViewProvider.notifier).setDate('2099-02-01');
+    expect(c.read(queueRowsProvider), isEmpty);
+    expect(c.read(upcomingDatesProvider), ['2099-01-01']);
+    c.read(queueViewProvider.notifier).openClinic('عيادة تجريبية');
+    c.read(queueViewProvider.notifier).setDate('2099-01-01');
+    expect(c.read(queueRowsProvider).single['id'], 'own');
+  });
+
+  test('background push is registered before slow application bootstrap', () {
+    final source = File('lib/main.dart').readAsStringSync();
+    final binding = source.indexOf('WidgetsFlutterBinding.ensureInitialized();');
+    final handler = source.indexOf('registerAndroidBookingPushBackgroundHandler();', binding);
+    final database = source.indexOf('AppLifecycleHub.instance.ensureAttached();', binding);
+    expect(handler, greaterThan(binding));
+    expect(handler, lessThan(database));
+  });
+
   test('clinic booking scope denies foreign and unassigned cached rows', () {
     final rows = <Map<String, Object?>>[
       {'id': 'allowed', 'clinic': 'عيادة تجريبية'},

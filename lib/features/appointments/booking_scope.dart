@@ -6,7 +6,7 @@ import '../../app/providers.dart' show cloudConfigProvider, membershipProvider;
 /// Never infer clinic membership from settings that may not have synced yet.
 final clinicBookingScopeProvider = Provider<Set<String>?>((ref) {
   final state = ref.watch(membershipProvider);
-  if (state.locked) return const {};
+  if (state.locked || state.permissionLeaseExpired) return const {};
   final membership = state.membership;
   if (membership == null) {
     return ref.watch(cloudConfigProvider) == null ? null : const {};
@@ -24,7 +24,8 @@ List<Map<String, Object?>> scopeClinicBookingRows(
     : [
         for (final row in rows)
           if (scope.contains(
-            '${row['clinic'] ?? row['clinic_id'] ?? ''}'.trim(),
+            '${'${row['clinic'] ?? ''}'.trim().isNotEmpty ? row['clinic'] : row['clinic_id'] ?? ''}'
+                .trim(),
           ))
             row,
       ];

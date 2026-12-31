@@ -57,6 +57,8 @@ import '../data/cloud/clinic_accounts_client.dart';
 import '../data/cloud/supabase_auth_service.dart';
 import '../data/cloud/supabase_transport.dart';
 import '../data/push/android_booking_push.dart';
+import '../data/push/booking_push_ack.dart'
+    show PublicBookingPushAcknowledger, bookingPushCapability;
 import '../data/license/clinic_access.dart';
 import '../data/license/license_state.dart' show currentLicenseProvider;
 import '../data/db/blob_vault.dart' show closeVaultsIn;
@@ -444,7 +446,16 @@ final bookingAlertsTransportProvider =
       if (cfg == null || auth == null || session is! SignedIn) return null;
       final client = _sessionRpcClient(ref, auth);
       ref.onDispose(client.close);
+      final background = PublicBookingPushAcknowledger.fromEnvironment();
+      // Runtime-only cloud_config clients keep the legacy visible FCM format:
+      // the closed-app isolate has no session or runtime configuration access.
+      final dataAckReady = background.publishableKey.isNotEmpty &&
+          background.baseUrl.startsWith('https://') &&
+          background.baseUrl.replaceFirst(RegExp(r'/$'), '') ==
+              cfg.supabaseUrl.replaceFirst(RegExp(r'/$'), '') &&
+          background.publishableKey == cfg.anonKey;
       return SupabaseBookingAlertsTransport(
+        pushCapabilities: dataAckReady ? const [bookingPushCapability] : const [],
         httpClient: client,
         baseUrl: cfg.supabaseUrl,
         anonKey: cfg.anonKey,

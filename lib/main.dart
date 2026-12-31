@@ -25,6 +25,8 @@ import 'core/theme/app_theme.dart';
 import 'core/theme/phone_glass_theme.dart';
 import 'data/cloud/cloud_config.dart' show applyBuildTimeFlags;
 import 'data/db/db_boot.dart';
+import 'data/push/android_booking_push.dart'
+    show registerAndroidBookingPushBackgroundHandler;
 import 'data/db/secure_key_store.dart';
 import 'features/auth/post_login_gate.dart';
 import 'features/desktop/desktop_gate.dart' show isDesktopPlatform;
@@ -102,6 +104,7 @@ Future<void> main() async {
   // يبلّغ إلى المنطقة الجذر فلا يمرّ بالمعالج إطلاقاً.
   runZonedGuarded(() async {
     WidgetsFlutterBinding.ensureInitialized();
+    registerAndroidBookingPushBackgroundHandler();
     AppLifecycleHub.instance.ensureAttached();
     configureImageCacheLimits();
     // م196 — النسخة الحقيقية المثبَّتة (تُعرض في «حول التطبيق» ويقارن بها

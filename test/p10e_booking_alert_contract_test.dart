@@ -233,6 +233,7 @@ void main() {
     () async {
       var count = 0;
       final repo = SupabaseBookingAlertsTransport(
+        pushCapabilities: const ['data_ack_v1'],
         baseUrl: 'https://example.test',
         anonKey: 'anon',
         accessToken: () async => 'old',

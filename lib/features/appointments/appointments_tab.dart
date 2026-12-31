@@ -439,6 +439,8 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
   String selectedDay = '';
   String _focusAppointmentId = '';
   final GlobalKey _focusAppointmentKey = GlobalKey();
+  final GlobalKey _focusUpcomingKey = GlobalKey();
+  final GlobalKey _focusArchiveKey = GlobalKey();
 
   /// م173 — متحكم التبويبات الثلاثة (الجدول/أرشيف اليوم/القادمة) بمؤشر
   /// منزلق وسحبٍ أفقي — الفهرس يُحفظ في المزوّد ليبقى خلال الجلسة.
@@ -575,7 +577,11 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
     setState(() => selectedDay = go);
     if (_focusAppointmentId.isNotEmpty) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        final target = _focusAppointmentKey.currentContext;
+        final target = switch (_tabCtl.index) {
+          1 => _focusArchiveKey.currentContext,
+          2 => _focusUpcomingKey.currentContext,
+          _ => _focusAppointmentKey.currentContext,
+        };
         if (!mounted || target == null) return;
         unawaited(
           Scrollable.ensureVisible(
@@ -1505,6 +1511,8 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
         if (_archFilter == 'all' || normApptStatus(a['status']) == _archFilter)
           a,
     ];
+    final focusedIndex = rows.indexWhere((a) => '${a['id']}' == _focusAppointmentId);
+    if (focusedIndex > 0) rows.insert(0, rows.removeAt(focusedIndex));
     Widget filterChip(String value, String label) {
       final on = _archFilter == value;
       return InkWell(
@@ -1622,11 +1630,19 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
             ),
           );
         }
+        final row = rows[i - 1];
+        final focused = '${row['id']}' == _focusAppointmentId;
         return Card(
+          key: focused ? _focusArchiveKey : null,
+          color: focused ? GlassColors.of(context).gold.withValues(alpha: .14) : null,
+          shape: focused ? RoundedRectangleBorder(
+            side: BorderSide(color: GlassColors.of(context).goldDark, width: 2),
+            borderRadius: BorderRadius.circular(10),
+          ) : null,
           margin: const EdgeInsets.symmetric(vertical: 2),
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-            child: _archivedRow(rows[i - 1]),
+            child: _archivedRow(row),
           ),
         );
       },
@@ -1654,8 +1670,24 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
     for (final a in upcoming) {
       days.putIfAbsent('${a['date']}', () => []).add(a);
     }
+    // Pin the alert's day/row while focused so a distant lazy-list item
+    // is visible immediately; normal chronological order resumes on day change.
+    final focusedDay = upcoming.where(
+      (a) => '${a['id']}' == _focusAppointmentId,
+    ).firstOrNull?['date'];
+    final orderedDays = [
+      if (focusedDay != null) ...days.entries.where((e) => e.key == focusedDay),
+      ...days.entries.where((e) => e.key != focusedDay),
+    ];
+    for (final entry in orderedDays) {
+      entry.value.sort((a, b) {
+        if ('${a['id']}' == _focusAppointmentId) return -1;
+        if ('${b['id']}' == _focusAppointmentId) return 1;
+        return '${a['time'] ?? ''}'.compareTo('${b['time'] ?? ''}');
+      });
+    }
     final flat = <({String? day, int dayCount, JMap? row})>[
-      for (final e in days.entries) ...[
+      for (final e in orderedDays) ...[
         (day: e.key, dayCount: e.value.length, row: null),
         for (final a in e.value) (day: null, dayCount: 0, row: a),
       ],
@@ -1744,6 +1776,7 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
           );
         }
         final a = item.row!;
+        final focused = '${a['id']}' == _focusAppointmentId;
         return InkWell(
           key: Key('upcoming-${a['id']}'),
           borderRadius: BorderRadius.circular(10),
@@ -1751,12 +1784,18 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
           onTap: () =>
               _jumpToAppointment('${a['date'] ?? ''}', '${a['id'] ?? ''}'),
           child: Container(
+            key: focused ? _focusUpcomingKey : null,
             margin: const EdgeInsets.symmetric(vertical: 2, horizontal: 2),
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
             decoration: BoxDecoration(
-              color: GlassColors.of(context).surface2,
+              color: focused
+                  ? GlassColors.of(context).gold.withValues(alpha: .14)
+                  : GlassColors.of(context).surface2,
               borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: GlassColors.of(context).line),
+              border: Border.all(
+                color: focused ? GlassColors.of(context).goldDark : GlassColors.of(context).line,
+                width: focused ? 2 : 1,
+              ),
             ),
             child: Row(
               children: [

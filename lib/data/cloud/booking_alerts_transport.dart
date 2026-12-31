@@ -69,6 +69,7 @@ class SupabaseBookingAlertsTransport implements BookingAlertsRepository {
     http.Client? httpClient,
     this.timeout = const Duration(seconds: 20),
     DateTime Function()? clock,
+    this.pushCapabilities = const [],
   }) : _http = httpClient ?? http.Client(),
        _clock = clock ?? DateTime.now;
 
@@ -81,6 +82,8 @@ class SupabaseBookingAlertsTransport implements BookingAlertsRepository {
   final Future<String?> Function()? onUnauthorized;
   final Duration timeout;
   final http.Client _http;
+  /// Advertise data-only delivery only when closed-app configuration exists.
+  final List<String> pushCapabilities;
   final DateTime Function() _clock;
   final _inboxFlights = <(String?, int), Future<BookingAlertPage>>{};
   Future<void> _inboxWork = Future<void>.value();
@@ -317,7 +320,7 @@ class SupabaseBookingAlertsTransport implements BookingAlertsRepository {
     void finished() { _inboxFlights.remove(key); }
     _inboxWork = request.then<void>(
       (_) => finished(),
-      onError: (Object _, StackTrace __) => finished(),
+      onError: (Object _, StackTrace _) => finished(),
     );
     return request;
   }
@@ -466,7 +469,7 @@ class SupabaseBookingAlertsTransport implements BookingAlertsRepository {
       'p_installation_id': installationId,
       'p_token': token,
       'p_platform': platform,
-      'p_capabilities': ['data_ack_v1'],
+      'p_capabilities': pushCapabilities,
     });
     if (data['ok'] != true) {
       throw const FormatException('registration acknowledgement missing');

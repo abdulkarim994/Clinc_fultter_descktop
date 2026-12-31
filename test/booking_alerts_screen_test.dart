@@ -11,6 +11,7 @@ class _FakeBookingAlertsRepository implements BookingAlertsRepository {
 
   final List<BookingAlertEvent> events;
   int markReadCalls = 0;
+  int inboxCalls = 0;
   final received = <String>[];
   int resendCalls = 0;
   Completer<void>? detailGate;
@@ -20,7 +21,7 @@ class _FakeBookingAlertsRepository implements BookingAlertsRepository {
   Future<BookingAlertPage> getClinicInbox({
     String? after,
     int limit = 50,
-  }) async => BookingAlertPage(events: events);
+  }) async { inboxCalls++; return BookingAlertPage(events: events); }
 
   @override
   Future<BookingEventDetails> getEventDetails(String eventId) async {
@@ -97,6 +98,37 @@ BookingAlertEvent _event({
 );
 
 void main() {
+  testWidgets('direct notification opens without an inbox scan', (tester) async {
+    const e = BookingAlertEvent(
+      eventId: 'direct', entity: 'appointments', bookingId: 'a',
+      clinicId: 'A', revision: 1,
+    );
+    final repo = _FakeBookingAlertsRepository([e]);
+    BookingEventDetails? opened;
+    await tester.pumpWidget(MaterialApp(home: BookingAlertsInboxScreen(
+      repository: repo, initialEventId: 'direct',
+      onBookingOpened: (value) => opened = value,
+    )));
+    await tester.pumpAndSettle();
+    expect(repo.inboxCalls, 0);
+    expect(repo.markReadCalls, 1);
+    expect(opened?.event.eventId, 'direct');
+  });
+  testWidgets('cancelled detail explains cancellation and treatment', (tester) async {
+    await tester.pumpWidget(const MaterialApp(home: Scaffold(
+      body: BookingAlertDetailSheet(details: BookingEventDetails(
+        event: BookingAlertEvent(
+          eventId: 'cancel', entity: 'appointments', bookingId: 'gone',
+          clinicId: 'A', revision: 1, kind: 'booking_cancelled',
+        ),
+        booking: {'name': 'مريض تجريبي', 'service': 'علاج تجريبي',
+          'date': '2027-01-01', 'time': '18:00'},
+      )),
+    )));
+    expect(find.text('تم إلغاء هذا الحجز'), findsOneWidget);
+    expect(find.text('علاج تجريبي'), findsOneWidget);
+  });
+
   testWidgets(
     'locking during detail fetch prevents receipt and patient display',
     (tester) async {
