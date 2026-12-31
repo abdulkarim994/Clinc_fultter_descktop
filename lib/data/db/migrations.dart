@@ -273,8 +273,10 @@ bool _isDupCol(Object e) =>
         WHERE IFNULL(_dirty,0) = 0 AND IFNULL(clinic_id,'') = '' AND data IS NOT NULL
           AND json_valid(data)
           AND TRIM(IFNULL(json_extract(data,'\$.clinic'),'')) <> '';''');
-      db.exec('''UPDATE appointments SET patient_id = TRIM(patient_name)
-        WHERE IFNULL(json_extract(CASE WHEN json_valid(data) THEN data END,'\$.freeBooking'),0)!=1 AND IFNULL(_dirty,0) = 0 AND IFNULL(patient_id,'') = '' AND TRIM(IFNULL(patient_name,'')) <> '';''');
+      db.exec(
+        '''UPDATE appointments SET patient_id = TRIM(patient_name)
+        WHERE IFNULL(json_extract(CASE WHEN json_valid(data) THEN data END,'\$.freeBooking'),0)!=1 AND IFNULL(_dirty,0) = 0 AND IFNULL(patient_id,'') = '' AND TRIM(IFNULL(patient_name,'')) <> '';''',
+      );
       db.exec('''UPDATE appointments SET patient_id = TRIM(json_extract(data,'\$.name'))
         WHERE IFNULL(json_extract(CASE WHEN json_valid(data) THEN data END,'\$.freeBooking'),0)!=1 AND IFNULL(_dirty,0) = 0 AND IFNULL(patient_id,'') = '' AND data IS NOT NULL
           AND json_valid(data)
@@ -560,6 +562,18 @@ bool _isDupCol(Object e) =>
         w('partial covering index: $e');
       }
     }
+  }
+
+  // An explicit booking registration can be visible before its first visit.
+  try {
+    db.exec(
+      "CREATE INDEX IF NOT EXISTS idx_booking_new_files "
+      "ON patients(clinic_id, owner_uid, name) WHERE _deleted=0 "
+      "AND COALESCE(last_visit,'')='' "
+      "AND json_extract(CASE WHEN json_valid(data) THEN data END,'\$.fromBooking')=1",
+    );
+  } catch (e) {
+    w('booking file index: $e');
   }
 
   // ── 7) Phase 4.2: FTS5 patient-name index + triggers + one-time populate ─

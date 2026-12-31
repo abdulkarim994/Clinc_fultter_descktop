@@ -529,6 +529,8 @@ int deletePatientData(
     ...repos.appointments.getByBlobNames({nm}, column: 'patient_name'),
     if (exact.isNotEmpty) ...repos.appointments.getByExactPatientId(exact),
   ]) {
+    // An unrelated reservation with the same name survives patient deletion.
+    if (r['freeBooking'] == 1) continue;
     apptRows['${r['id']}'] = r;
   }
   wipe(apptRows.values.toList(), repos.appointments);

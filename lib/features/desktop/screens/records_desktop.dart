@@ -52,6 +52,8 @@ import '../../patients/patients_logic.dart'
 import '../../patients/patients_tab.dart'
     show
         addVisitDraftProvider,
+        bookingFilesProvider,
+        includeBookingFiles,
         clinicCardsKeyOf,
         clinicCardsProvider,
         clinicQueryTopRowsProvider,
@@ -447,8 +449,13 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
     // نفس دالة الهاتف: بحث ضبابي/هاتف أولاً، وإلا الفرز المختار، مع
     // فلتري الدين والمؤرشفين. عند «كل العيادات» نحافظ على ترتيب الدمج
     // ثم نُعيد الفرز الموحد فوق المجموع (فالنتيجة مرتبة كصفٍّ واحد).
+    final expanded = includeBookingFiles(rows, [
+      for (final c in scope) ...ref.watch(bookingFilesProvider(c)),
+    ]);
+    if (_totalNames != null)
+      _totalNames = _totalNames! + expanded.length - rows.length;
     return filterClinicPatients(
-      rows,
+      expanded,
       query: _query,
       phoneMode: _phoneMode,
       sortBy: _sortBy,
@@ -883,7 +890,7 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
           keyId: 'records-book-appt',
           onTap: () {
             ref.read(apptBookDraftProvider.notifier).state = {
-              'patient_id':patientId,
+              'patient_id': patientId,
               'name': agg.name,
               'phone': agg.phone,
               'clinic': agg.clinic == kNoClinic ? '' : agg.clinic,

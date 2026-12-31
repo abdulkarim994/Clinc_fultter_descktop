@@ -22,7 +22,7 @@ import '../desktop/desktop_gate.dart' show isDesktopUi;
 // م212 — نصُّ تنبيه العيادة المحميّة (المفردةُ الواحدة من م210).
 import '../settings/clinic_write_guard.dart' show kReadOnlyClinicTitle;
 import '../staff/staff_gate.dart' show gateStaff;
-import '../patients/patients_logic.dart' show activityPageNames;
+
 import '../appointments/recent_patient_name_field.dart';
 import 'queue_screen.dart' show queueViewProvider;
 import '../../core/widgets/app_toast.dart' show showAppToast;
@@ -30,14 +30,14 @@ import '../../core/widgets/app_toast.dart' show showAppToast;
 /// فتح نموذج الإضافة: ورقة سفلية (هاتف) أو حوار متمركز (كمبيوتر).
 Future<void> showQueueAddSheet(
   BuildContext context, {
-  String patientId='',
+  String patientId = '',
   String name = '',
   String phone = '',
   String notes = '',
   ValueChanged<String>? onCreated,
 }) {
   final form = QueueAddForm(
-    patientId:patientId,
+    patientId: patientId,
     name: name,
     phone: phone,
     notes: notes,
@@ -101,7 +101,7 @@ String? parseQueueClockInput(String raw) {
 class QueueAddForm extends ConsumerStatefulWidget {
   const QueueAddForm({
     super.key,
-    this.patientId='',
+    this.patientId = '',
     this.name = '',
     this.phone = '',
     this.notes = '',
@@ -119,7 +119,7 @@ class QueueAddForm extends ConsumerStatefulWidget {
 }
 
 class _QueueAddFormState extends ConsumerState<QueueAddForm> {
-  late String selectedId=widget.patientId;
+  late String selectedId = widget.patientId;
   late final TextEditingController _nameCtl = TextEditingController(
     text: widget.name,
   );
@@ -175,10 +175,7 @@ class _QueueAddFormState extends ConsumerState<QueueAddForm> {
     final clinics = clinic.isNotEmpty
         ? <String>[clinic]
         : [for (final c in (cfg['clinics'] as List? ?? const [])) '$c'];
-    final rows = [
-      for (final c in clinics) ...repos.patients.clinicOrderRows(c),
-    ];
-    return activityPageNames(rows, limit: rows.length).take(10).toList();
+    return recentBookingNames(repos, clinics);
   }
 
   /// الحفظ — quickAdd القائمة حرفياً؛ يبقى النموذج مفتوحاً للتالي.
@@ -211,7 +208,7 @@ class _QueueAddFormState extends ConsumerState<QueueAddForm> {
     }
     final notifier = ref.read(queueViewProvider.notifier);
     final added = notifier.quickAdd(
-      patientId:selectedId,
+      patientId: selectedId,
       name: _nameCtl.text,
       phone: _phoneCtl.text,
       status: _status,
@@ -231,6 +228,7 @@ class _QueueAddFormState extends ConsumerState<QueueAddForm> {
       });
       _snack('تمت الإضافة');
     }
+    selectedId = '';
     _nameCtl.clear();
     _phoneCtl.clear();
     _notesCtl.clear();
@@ -333,9 +331,22 @@ class _QueueAddFormState extends ConsumerState<QueueAddForm> {
               focusNode: _nameFocus,
               autofocus: true,
               recentNames: recentNames,
-              onChanged:(_)=>selectedId='',
-              onSelected: (n) {
-                selectedId=selectedRegistryId(ref.read(reposProvider),n);
+              onChanged: (_) => selectedId = '',
+              onSelected: (n) async {
+                selectedId = '';
+                final file = await chooseBookingFile(
+                  context,
+                  ref.read(reposProvider),
+                  n,
+                );
+                if (!mounted) return;
+                if (file == null) {
+                  _nameCtl.clear();
+                  _phoneCtl.clear();
+                  return;
+                }
+                selectedId = file.id;
+                _phoneCtl.text = file.phone;
                 _phoneFocus.requestFocus();
               },
               textInputAction: TextInputAction.next,

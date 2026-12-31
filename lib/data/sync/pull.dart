@@ -509,11 +509,12 @@ void backfillPulledRows(LocalDb db, {Map<String, Set<String>>? onlyIds}) {
     // وأعمدةُ السجلات المالية الساخنة. أمرٌ لا يصحّ على جدولٍ لا يُرسل.
     if (!_hasColumn(db, t, 'patient_id')) continue;
     run(
-        t,
-        'UPDATE $t SET patient_id = TRIM(patient_name) '
-        "WHERE (patient_id IS NULL OR TRIM(patient_id) = '') "
-        "AND COALESCE(json_extract(CASE WHEN json_valid(data) THEN data END,'\$.freeBooking'),0)!=1 "
-        "AND TRIM(COALESCE(patient_name,'')) <> ''");
+      t,
+      'UPDATE $t SET patient_id = TRIM(patient_name) '
+      "WHERE (patient_id IS NULL OR TRIM(patient_id) = '') "
+      "AND COALESCE(json_extract(CASE WHEN json_valid(data) THEN data END,'\$.freeBooking'),0)!=1 "
+      "AND TRIM(COALESCE(patient_name,'')) <> ''",
+    );
   }
   run(
       'patients',

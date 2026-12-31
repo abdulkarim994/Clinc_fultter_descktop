@@ -991,10 +991,15 @@ const ledgerPeriodLabels = <LedgerPeriod, String>{
 int ledgerCreationTime(JMap row) {
   if (row['ledgerPending'] == 1 && row['ledgerUtc'] == null) return 0;
   final raw = '${row['ledgerUtc'] ?? row['created_at'] ?? ''}'.trim();
-  final iso = raw.isEmpty ? null : DateTime.tryParse(
-    RegExp(r'(Z|[+-]\d\d:?\d\d)$',caseSensitive:false).hasMatch(raw) ? raw : '${raw}Z');
+  final iso = raw.length < 16
+      ? null
+      : DateTime.tryParse(
+          RegExp(r'(Z|[+-]\d\d:?\d\d)$', caseSensitive: false).hasMatch(raw)
+              ? raw
+              : '${raw}Z',
+        );
   final legacy = jsNumOr0(row['createdAt']).toInt();
-  final ms = iso?.millisecondsSinceEpoch ?? (legacy > 0 ? legacy : jsNumOr0(row['_activityAt']).toInt());
+  final ms = iso?.millisecondsSinceEpoch ?? legacy;
   if (ms <= 0) return 0;
   // Legacy SQLite datetime('now') was UTC. Libya's default is UTC+2.
   return ms + ((row['ledgerOffset'] as num?)?.toInt() ?? 120) * 60000;
@@ -1002,14 +1007,14 @@ int ledgerCreationTime(JMap row) {
 
 LedgerPeriod ledgerPeriodOf(num ms, {int cutoffHour = 12}) {
   if (ms <= 0) return LedgerPeriod.morning;
-  final h = DateTime.fromMillisecondsSinceEpoch(ms.toInt(),isUtc:true).hour;
+  final h = DateTime.fromMillisecondsSinceEpoch(ms.toInt(), isUtc: true).hour;
   return h < cutoffHour ? LedgerPeriod.morning : LedgerPeriod.evening;
 }
 
 /// «الساعة:الدقيقة» محلياً من زمن ms (— إن غاب).
 String ledgerTimeLabel(num ms) {
   if (ms <= 0) return '—';
-  final d = DateTime.fromMillisecondsSinceEpoch(ms.toInt(),isUtc:true);
+  final d = DateTime.fromMillisecondsSinceEpoch(ms.toInt(), isUtc: true);
   return '${d.hour.toString().padLeft(2, '0')}:'
       '${d.minute.toString().padLeft(2, '0')}';
 }
@@ -1099,8 +1104,7 @@ List<LedgerRow> todayLedgerRows(
     // م356 — اليومُ المطلوب (`YYYY-MM-DD`)؛ `null` = اليومُ الحقيقي كما كان.
     String? day}) {
   final today = day ?? getCurrentDate();
-  num timeOf(JMap r) =>
-      ledgerCreationTime(r);
+  num timeOf(JMap r) => ledgerCreationTime(r);
   num remOf(JMap d) => jsNumOr0(d['remaining']);
   num totOf(JMap d) =>
       jsNumOr0(jsOr(d['totalAmount'], jsOr(d['total'], d['total_amount'])));
@@ -1617,8 +1621,7 @@ Map<String, List<AnalysisLink>> analysisRowMarks(
     final pay = '${r['payment'] ?? ''}'.trim();
     if (payments.isNotEmpty && !payments.contains(pay)) continue;
     if (period != null) {
-      final ms =
-          ledgerCreationTime(r);
+      final ms = ledgerCreationTime(r);
       if (ledgerPeriodOf(ms, cutoffHour: cutoffHour) != period) continue;
     }
     if (by.isNotEmpty && '${r['createdBy'] ?? ''}' != by) continue;

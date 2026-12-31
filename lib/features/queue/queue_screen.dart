@@ -14,6 +14,7 @@
 library;
 
 import '../appointments/booking_identity.dart';
+import '../patients/patients_tab.dart' show patientsRevProvider;
 import '../../core/theme/phone_glass_theme.dart';
 import '../../core/display_prefs.dart'
     show applyDisplayPrefs, formatClockHm, k24Hour;
@@ -285,7 +286,7 @@ class QueueController extends Notifier<QueueView> {
   /// إضافة سريعة — تعيين seq التالي داخل (عيادة، يوم، فترة).
   /// م56 — يعيد الصف المضاف (أو null) ليتمكن استدعاء الواجهة من الإشعار.
   QRow? quickAdd({
-    String patientId="",
+    String patientId = "",
     required String name,
     String phone = '',
     String status = 'new',
@@ -893,7 +894,7 @@ class _QueueBoardScreenState extends ConsumerState<QueueBoardScreen>
         ref.read(queueAddDraftProvider.notifier).state = null;
         showQueueAddSheet(
           context,
-          patientId:'${draft['patient_id']??''}',
+          patientId: '${draft['patient_id'] ?? ''}',
           name: '${draft['name'] ?? ''}',
           phone: '${draft['phone'] ?? ''}',
           notes: '${draft['notes'] ?? ''}',
@@ -2134,7 +2135,7 @@ class _QueueRowState extends ConsumerState<_QueueRow> {
         }
       }
       final fields = <String, Object?>{
-        if(nameCtl.text.trim()!=row['patient_name']) ...bookingLink(''),
+        if (nameCtl.text.trim() != row['patient_name']) ...bookingLink(''),
         'patient_name': nameCtl.text.trim(),
         'phone': phoneCtl.text.trim(),
         'status': status,
@@ -2322,14 +2323,24 @@ class _QueueRowState extends ConsumerState<_QueueRow> {
         icon: Icons.event_note_rounded,
         onTap: _openLinkedAppointment,
       ),
-      if(freeBooking(row)) CtxItem('إضافة في سجلات المرضى',icon:Icons.person_add_outlined,onTap:(){
-        if(!gateStaff(context,'queue.manage')||!gateStaff(context,'records.add'))return;
-        try{
-          registerBooking(ref.read(reposProvider),row,queue:true);
-          ref.read(queueRevProvider.notifier).state++;
-          _snack('تم إنشاء الملف وربطه بالحجز');
-        }catch(_){_snack('تعذّر إنشاء الملف. تأكد من عدم وجود ملف سابق.');}
-      }),
+      if (freeBooking(row))
+        CtxItem(
+          'إضافة في سجلات المرضى',
+          icon: Icons.person_add_outlined,
+          onTap: () {
+            if (!gateStaff(context, 'queue.manage') ||
+                !gateStaff(context, 'records.add'))
+              return;
+            try {
+              registerBooking(ref.read(reposProvider), row, queue: true);
+              ref.read(patientsRevProvider.notifier).state++;
+              ref.read(queueRevProvider.notifier).state++;
+              _snack('تم إنشاء الملف وربطه بالحجز');
+            } catch (_) {
+              _snack('تعذّر إنشاء الملف. تأكد من عدم وجود ملف سابق.');
+            }
+          },
+        ),
       CtxItem(
         'تفاصيل الحجز',
         keyId: 'queue-details-$id',

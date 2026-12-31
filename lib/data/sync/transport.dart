@@ -62,7 +62,8 @@ class ApplyAck {
     this.rejected,
     this.applied,
     this.appliedHlc,
-    this.ledgerUtc, this.ledgerOffset,
+    this.ledgerUtc,
+    this.ledgerOffset,
   });
 
   final String opId;

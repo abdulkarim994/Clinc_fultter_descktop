@@ -849,11 +849,19 @@ class BaseRepository {
     final hlc = db.hlc.tick(db.deviceId);
     var stamped = <String, Object?>{
       ...record0,
-      if (const {'expenses','records','debts','prosthetics'}.contains(tableName)) ...{
+      if (const {
+        'expenses',
+        'records',
+        'debts',
+        'prosthetics',
+      }.contains(tableName)) ...{
         if (raw != null) 'created_at': raw['created_at'],
-        if (raw == null && owner != null) ...{'ledgerPending':1,'created_at': null},
-        for (final key in ['ledgerUtc','ledgerOffset','ledgerPending'])
-          if (storedLive?[key] != null) key:storedLive![key],
+        if (raw == null && owner != null) ...{
+          'ledgerPending': 1,
+          'created_at': null,
+        },
+        for (final key in ['ledgerUtc', 'ledgerOffset', 'ledgerPending'])
+          if (storedLive?[key] != null) key: storedLive![key],
       },
       '_dirty': 1,
       '_hlc': hlc,
@@ -906,7 +914,9 @@ class BaseRepository {
         t(stamped['name']).isNotEmpty) {
       stamped['patient_name'] = t(stamped['name']);
     }
-    if (inferPatientId && stamped['freeBooking'] != 1 && knownColumns.contains('patient_id') &&
+    if (inferPatientId &&
+        stamped['freeBooking'] != 1 &&
+        knownColumns.contains('patient_id') &&
         t(stamped['patient_id']).isEmpty) {
       final link = knownColumns.contains('patient_name')
           ? t(stamped['patient_name'])

@@ -71,7 +71,8 @@ class GlassColors extends ThemeExtension<GlassColors> {
   Color get brandIcon =>
       _enabled ? const Color(0xFF7DDEFF) : BrandColors.brandIcon;
   Color get green => _enabled ? const Color(0xFF6EE7B7) : BrandColors.green;
-  Color get expenseInk => _enabled ? const Color(0xFFE7ADA5) : BrandColors.expenseInk;
+  Color get expenseInk =>
+      _enabled ? const Color(0xFFE7ADA5) : BrandColors.expenseInk;
   Color get red => _enabled ? const Color(0xFFFF9AAB) : BrandColors.red;
   Color get orange => _enabled ? const Color(0xFFFFCC80) : BrandColors.orange;
   LinearGradient get brandGradient => _enabled

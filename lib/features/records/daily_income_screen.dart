@@ -1806,8 +1806,7 @@ class _PeriodActionButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final selectedColor = this.selectedColor ?? GlassColors.of(context).brand;
     final foreground = selected
-        ? (GlassColors.active(context) &&
-                  selectedColor == BrandColors.expense
+        ? (GlassColors.active(context) && selectedColor == BrandColors.expense
               ? GlassColors.of(context).brand900
               : Colors.white)
         : GlassColors.of(context).ink;
@@ -2355,7 +2354,11 @@ class _LedgerRowTile extends StatelessWidget {
     Widget cell(_LedgerColumn column) {
       if (column == _LedgerColumn.number) return txt(seq, column, tnum: true);
       if (column == _LedgerColumn.time) {
-        return txt(formatClockHm(ledgerTimeLabel(row.timeMs)), column, tnum: true);
+        return txt(
+          formatClockHm(ledgerTimeLabel(row.timeMs)),
+          column,
+          tnum: true,
+        );
       }
       if (column == _LedgerColumn.name) {
         if (row.isExtraRevenue) {
@@ -2476,7 +2479,7 @@ class _LedgerRowTile extends StatelessWidget {
       behavior: HitTestBehavior.opaque,
       child: Container(
         decoration: BoxDecoration(
-          color: exp ? BrandColors.expense.withValues(alpha:.055) : null,
+          color: exp ? BrandColors.expense.withValues(alpha: .055) : null,
           border: const Border(
             bottom: BorderSide(color: Color(0x11000000), width: .5),
           ),
@@ -2509,12 +2512,16 @@ class _PayChip extends StatelessWidget {
     final isDebt = payment == 'دين';
     final isDebtPay = payment == 'دفعة دين';
     final isExpense = payment == 'مصروف';
-    final bg = isExpense ? BrandColors.expense.withValues(alpha:.09) : isDebt
+    final bg = isExpense
+        ? BrandColors.expense.withValues(alpha: .09)
+        : isDebt
         ? const Color.fromRGBO(192, 57, 43, .10)
         : isDebtPay
         ? const Color.fromRGBO(184, 134, 11, .12)
         : const Color.fromRGBO(30, 122, 82, .10);
-    final fg = isExpense ? GlassColors.of(context).expenseInk : isDebt
+    final fg = isExpense
+        ? GlassColors.of(context).expenseInk
+        : isDebt
         ? GlassColors.of(context).red
         : isDebtPay
         ? GlassColors.of(context).goldDark

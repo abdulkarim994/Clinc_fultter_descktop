@@ -294,9 +294,14 @@ class LocalDb {
     final updates = updCols.isEmpty
         ? 'DO NOTHING'
         : 'DO UPDATE SET ${updCols.map((c) => '$c = ?').join(', ')}';
+    // Suppress SQLite's datetime('now') default on a cache refill. Missing
+    // creation times stay unknown, and partial updates keep the old value.
+    final unknownClock =
+        const {'expenses', 'records', 'debts', 'prosthetics'}.contains(table) &&
+        !cols.contains('created_at');
     final sql =
-        'INSERT INTO $table (${cols.join(', ')}) '
-        'VALUES ($placeholders) '
+        "INSERT INTO $table (${cols.join(', ')}${unknownClock ? ', created_at' : ''}) "
+        "VALUES ($placeholders${unknownClock ? ', NULL' : ''}) "
         'ON CONFLICT(id) $updates';
     return (sql: sql, updCols: updCols);
   }

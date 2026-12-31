@@ -296,13 +296,15 @@ void main() {
         );
         await settle(tester);
 
-        // القاعدة: موعد pending بمفتاح مريض.
+        // الاسم المكتوب يدوياً يبقى حجزاً حراً حتى طلب إنشاء الملف.
         final c = container();
         final saved = c.read(reposProvider).appointments.getAll().single;
+        expect(c.read(reposProvider).patients.getAll(), isEmpty);
         c.dispose();
         expect(saved['name'], 'سعاد');
         expect(saved['status'], 'pending');
-        expect('${saved['patient_id']}'.isNotEmpty, isTrue);
+        expect(saved['patient_id'], '');
+        expect(saved['freeBooking'], 1);
         final today = getCurrentDate();
         expect(saved['date'], today);
 
@@ -355,6 +357,7 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(find.byKey(Key('appt-row-$id')), warnIfMissed: false);
         await settle(tester);
+        expect(find.text('إضافة في سجلات المرضى'), findsOneWidget);
         // حذف بعداد dcConfirm (النوع appt، الافتراضي 3 ثوانٍ).
         await tester.ensureVisible(find.byKey(Key('appt-del-$id')));
         await tester.pumpAndSettle();

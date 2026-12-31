@@ -190,8 +190,11 @@ class PatientIdentitySelection {
     if (!scoped) {
       patients = (repos.patients.getAll() as List).cast<IdentityMap>();
       for (final table in identityLinkedTables) {
-        tables[table] = (identityRepo(repos, table).getAll() as List)
+        final rows = (identityRepo(repos, table).getAll() as List)
             .cast<IdentityMap>();
+        tables[table] = table == 'appointments' || table == 'queue'
+            ? rows.where((row) => row['freeBooking'] != 1).toList()
+            : rows;
       }
     }
     _scopedMode = scoped;
@@ -272,6 +275,9 @@ class PatientIdentitySelection {
     void absorb(String t, Iterable rows) {
       for (final r in rows) {
         final m = (r as Map).cast<String, Object?>();
+        if ((t == 'appointments' || t == 'queue') && m['freeBooking'] == 1) {
+          continue;
+        }
         final id = _text(m['id']);
         if (id.isEmpty || rowsBy[t]!.containsKey(id)) continue;
         rowsBy[t]![id] = m;
@@ -1145,7 +1151,7 @@ Map<String, int> scanPatientIdentityIntegrity(dynamic repos) {
   var ok = 0, orphaned = 0, legacy = 0;
   for (final t in identityLinkedTables) {
     for (final row in (identityRepo(repos, t).getAll() as List)) {
-      if (row is! Map) continue;
+      if (row is! Map || row['freeBooking'] == 1) continue;
       if (row['_deleted'] == 1 || row['_deleted'] == true) continue;
       final pid = _text(row['patient_id']);
       if (pid.isEmpty) {

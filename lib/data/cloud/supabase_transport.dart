@@ -272,16 +272,18 @@ class SupabaseTransport
               applied == true || skipped == true))) {
         throw const IncompleteAcknowledgement();
       }
-      acks.add(ApplyAck(
-        opId: op.opId,
-        id: r['id'] as String,
-        serverSeq: seq as int?,
-        rejected: rejected as String?,
-        applied: skipped == true ? false : applied as bool?,
-        ledgerUtc: r['ledgerUtc'] as String?,
-        ledgerOffset: (r['ledgerOffset'] as num?)?.toInt(),
-        appliedHlc: r['applied_hlc']?.toString(),
-      ));
+      acks.add(
+        ApplyAck(
+          opId: op.opId,
+          id: r['id'] as String,
+          serverSeq: seq as int?,
+          rejected: rejected as String?,
+          applied: skipped == true ? false : applied as bool?,
+          ledgerUtc: r['ledgerUtc'] as String?,
+          ledgerOffset: (r['ledgerOffset'] as num?)?.toInt(),
+          appliedHlc: r['applied_hlc']?.toString(),
+        ),
+      );
     }
     return acks;
   }

@@ -592,12 +592,26 @@ Future<PushResult> pushOnce(SyncContext ctx, {Duration? requestTimeout}) async {
       }
       issues.remove(key);
       _storeReceipt(ctx, op.entity, res.id, res.serverSeq, local!);
-      if (res.ledgerUtc != null && res.ledgerOffset != null &&
-          const {'expenses','records','prosthetics','debts'}.contains(op.entity)) {
+      if (res.ledgerUtc != null &&
+          res.ledgerOffset != null &&
+          const {
+            'expenses',
+            'records',
+            'prosthetics',
+            'debts',
+          }.contains(op.entity)) {
         stamped.add(op.entity);
-        ctx.db.execute('UPDATE ${op.entity} SET created_at=?, data=json_set('
+        ctx.db.execute(
+          'UPDATE ${op.entity} SET created_at=?, data=json_set('
           "json_remove(COALESCE(data,'{}'), '\$.ledgerPending'), '\$.ledgerUtc', ?, '\$.ledgerOffset', ?) WHERE id=? AND _hlc=?",
-          [res.ledgerUtc,res.ledgerUtc,res.ledgerOffset,res.id,local['_hlc']]);
+          [
+            res.ledgerUtc,
+            res.ledgerUtc,
+            res.ledgerOffset,
+            res.id,
+            local['_hlc'],
+          ],
+        );
       }
       attempts.remove(key);
       pushed++;
@@ -623,7 +637,8 @@ Future<PushResult> pushOnce(SyncContext ctx, {Duration? requestTimeout}) async {
       notApplied: notApplied,
     );
   });
-  if (stamped.isNotEmpty && !ctx.isStaleEpoch) ctx.onLedgerReceipt?.call(stamped);
+  if (stamped.isNotEmpty && !ctx.isStaleEpoch)
+    ctx.onLedgerReceipt?.call(stamped);
   return result;
 }
 

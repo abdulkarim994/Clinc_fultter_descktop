@@ -457,7 +457,9 @@ class _DesktopHomeScreenState extends ConsumerState<DesktopHomeScreen> {
                     style: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w700,
-                      color: r.isExpense ? BrandColors.expenseInk : BrandColors.mut2,
+                      color: r.isExpense
+                          ? BrandColors.expenseInk
+                          : BrandColors.mut2,
                       fontFeatures: const [FontFeature.tabularFigures()],
                     ),
                   ),
@@ -558,7 +560,9 @@ class _DesktopHomeScreenState extends ConsumerState<DesktopHomeScreen> {
                   sortKey: (r) => r.value,
                   cell: (_, r) => _money(
                     r.value,
-                    color: r.isExpense ? BrandColors.expenseInk : BrandColors.ink,
+                    color: r.isExpense
+                        ? BrandColors.expenseInk
+                        : BrandColors.ink,
                   ),
                 ),
                 DeskCol<LedgerRow>(

@@ -130,7 +130,7 @@ class AppointmentsRepository extends BaseRepository {
     final oc = db.ownerClause();
     final rows = db.query(
       'SELECT * FROM appointments WHERE _deleted = 0 '
-      "AND COALESCE(json_extract(data,'\$.freeBooking'),0) != 1 "
+      "AND COALESCE(json_extract(CASE WHEN json_valid(data) THEN data END,'\$.freeBooking'),0) != 1 "
       "AND (patient_id = ? OR (IFNULL(patient_id,'') = '' AND TRIM(IFNULL(patient_name,'')) = ?))${oc.sql} "
       'ORDER BY date DESC',
       [pid, pid, ...oc.params],
@@ -170,16 +170,17 @@ class AppointmentsRepository extends BaseRepository {
             'clinic': clinic,
             'notes': a['notes'],
             'status': jsOr(a['status'], 'pending'),
-            'clinic_id':
-                jsOr(a['clinic_id'], clinicKeyFor(clinic as String?)),
-            'patient_id': a['freeBooking']==1?'':jsOr(
-                  a['patient_id'],
-                  patientKeyFor(
-                    name: patientName as String?,
-                    phone: a['phone'] as String?,
-                  ),
-                ) ??
-                '',
+            'clinic_id': jsOr(a['clinic_id'], clinicKeyFor(clinic as String?)),
+            'patient_id': a['freeBooking'] == 1
+                ? ''
+                : jsOr(
+                        a['patient_id'],
+                        patientKeyFor(
+                          name: patientName as String?,
+                          phone: a['phone'] as String?,
+                        ),
+                      ) ??
+                      '',
             '_mod': jsOr(a['_mod'], jsNow()),
             // store the full original object so no data is lost
             'data': jsonEncode(a),

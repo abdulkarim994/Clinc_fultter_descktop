@@ -39,8 +39,7 @@ import '../../../core/display_prefs.dart' show k24Hour;
 import '../../../core/utils/js_compat.dart';
 import '../../../core/utils/uid.dart';
 import '../../../core/widgets/double_confirm.dart' show confirmDelete;
-import '../../../data/repositories/patients_repository.dart'
-    show clinicKeyFor;
+import '../../../data/repositories/patients_repository.dart' show clinicKeyFor;
 import '../../appointments/appointments_table.dart'
     show appointmentsTableProvider, apptArchivePurgeIds;
 // م-مرحلة6 — شارة «بانتظار الرفع» + جسرُ إقرار الدفع.
@@ -167,7 +166,7 @@ class _DesktopAppointmentsScreenState
           booking: true,
           defaultDate: bookingDate,
           prefill: {
-            'patient_id':draft['patient_id'],
+            'patient_id': draft['patient_id'],
             'name': draft['name'],
             'phone': draft['phone'],
             'clinic': clinic,
@@ -519,14 +518,13 @@ class _DesktopAppointmentsScreenState
     }
     // م169/ب — التعارض والحقول الإلزامية فُحصت قبل الإغلاق
     // (_validateBeforeSave)؛ الحُرّاس هنا دفاعيون فقط.
-    final chosenId=r.selectedId??selectedRegistryId(ref.read(reposProvider),name);
+    final chosenId = r.selectedId;
     if (r.editingId != null) {
       // تعديل موعد واحد فقط (توأم فرع التعديل في saveAppt) — لا يمسّ
       // السلسلة، والحقول الإضافية للدورية تبقى عبر نشر ...prev.
       final repos = ref.read(reposProvider);
       final prev = repos.appointments.getById(r.editingId!);
       if (prev != null) {
-
         repos.appointments.upsertLocal({
           ...prev,
           'name': name,
@@ -539,8 +537,8 @@ class _DesktopAppointmentsScreenState
           // م164 — تعديل العيادة (يُستعمل أيضاً للتعيين السريع للقديم).
           'clinic': r.clinic,
           'clinic_id': r.clinic.isEmpty ? '' : clinicKeyFor(r.clinic),
-          'patient_name':r.isBreak?'':name,
-          ...bookingLink(r.isBreak?'':chosenId),
+          'patient_name': r.isBreak ? '' : name,
+          ...bookingLink(r.isBreak ? '' : chosenId),
           // م: المدة حقلٌ مرن — تُكتب عند تحديدها، وتبقى قيمة سابقة عبر
           // نشر ...prev إن تُركت فارغة.
           if (r.durationMin != null && r.durationMin! > 0)
@@ -565,7 +563,9 @@ class _DesktopAppointmentsScreenState
         notes: r.notes,
         clinic: r.clinic,
         durationMin: r.durationMin,
-        extra: r.isBreak ? const {'isBreak': 1, 'patient_id': ''} : bookingLink(chosenId),
+        extra: r.isBreak
+            ? const {'isBreak': 1, 'patient_id': ''}
+            : bookingLink(chosenId),
       );
       if (!r.isBreak) {
         markOwnerBookingCreated(
@@ -684,12 +684,19 @@ class _DesktopAppointmentsScreenState
   }
 
   void _linkOrOpen(JMap row) {
-          if(!freeBooking(row))return _openPatientInDesktopRecords(row);
-          if(!gateStaff(context,'records.add')||!gateStaff(context,'appointments.manage'))return;
-          try{
-            registerBooking(ref.read(reposProvider),row);
-            _bump();_snack('تم إنشاء الملف وربطه بالحجز');
-          }catch(_){_snack('تعذّر إنشاء الملف. راجع العيادة أو اختر الملف الموجود من تعديل الحجز.');}
+    if (!freeBooking(row)) return _openPatientInDesktopRecords(row);
+    if (!gateStaff(context, 'records.add') ||
+        !gateStaff(context, 'appointments.manage'))
+      return;
+    try {
+      registerBooking(ref.read(reposProvider), row);
+      _bump();
+      _snack('تم إنشاء الملف وربطه بالحجز');
+    } catch (_) {
+      _snack(
+        'تعذّر إنشاء الملف. راجع العيادة أو اختر الملف الموجود من تعديل الحجز.',
+      );
+    }
   }
 
   void _openPatientInDesktopRecords(JMap row) {
@@ -849,7 +856,7 @@ class _DesktopAppointmentsScreenState
         ),
       ),
       CtxItem(
-        freeBooking(row)?'إضافة في سجلات المرضى':'فتح سجل المريض',
+        freeBooking(row) ? 'إضافة في سجلات المرضى' : 'فتح سجل المريض',
         keyId: 'appt-context-patient-$id',
         icon: Icons.folder_shared_rounded,
         onTap: () {
@@ -1323,7 +1330,12 @@ class _DesktopAppointmentsScreenState
                   ? const []
                   : _seriesRows('${selected['repeatGroup']}'),
               onClose: () => setState(() => _selectedId = null),
-              onRegister:freeBooking(selected)&&!isBreakRow(selected)&&selected['_src']!='rec'?()=>_linkOrOpen(selected):null,
+              onRegister:
+                  freeBooking(selected) &&
+                      !isBreakRow(selected) &&
+                      selected['_src'] != 'rec'
+                  ? () => _linkOrOpen(selected)
+                  : null,
               onEdit: () => _openForm(editing: selected),
               onCancel: () => _cancelOne('${selected['id']}'),
               onCancelRest: () =>
@@ -2254,9 +2266,12 @@ class _ApptDetail extends StatelessWidget {
             ),
           ],
 
-          if(onRegister!=null) OutlinedButton.icon(onPressed:onRegister,
-            icon:const Icon(Icons.person_add_outlined),
-            label:const Text('إضافة في سجلات المرضى')),
+          if (onRegister != null)
+            OutlinedButton.icon(
+              onPressed: onRegister,
+              icon: const Icon(Icons.person_add_outlined),
+              label: const Text('إضافة في سجلات المرضى'),
+            ),
           // أفعال إدارة الموعد.
           const SizedBox(height: 18),
           Row(
@@ -2501,7 +2516,7 @@ class _FormResult {
   final String clinic;
 
   final String? editingId;
-  final String? selectedId;
+  final String selectedId;
   final String name;
   final String phone;
   final String service;
@@ -2560,7 +2575,7 @@ class _AppointmentForm extends StatefulWidget {
 }
 
 class _AppointmentFormState extends State<_AppointmentForm> {
-  String? selectedId='';
+  String selectedId = '';
   late final TextEditingController _nameCtl;
   late final TextEditingController _phoneCtl;
   late final TextEditingController _serviceCtl;
@@ -2579,6 +2594,19 @@ class _AppointmentFormState extends State<_AppointmentForm> {
   String? _repeat;
   int _count = 4;
 
+  Future<void> _selectName(String name) async {
+    final file = await widget.nameRows.chooseFile(context, name);
+    if (!mounted || file == null) return;
+    setState(() {
+      _nameCtl.text = name;
+      selectedId = file.id;
+      _suggestions = [];
+      _phoneCtl.text = file.id.isEmpty
+          ? widget.nameRows.phoneOf(name)
+          : file.phone;
+    });
+  }
+
   bool get _isEdit => widget.editing != null;
 
   @override
@@ -2587,7 +2615,7 @@ class _AppointmentFormState extends State<_AppointmentForm> {
     // مصدر التعبئة: صف التعديل، أو (لموعدٍ جديد) خريطة النسخ المسبقة.
     final e =
         widget.editing ?? (widget.editing == null ? widget.prefill : null);
-    selectedId="${e?['patient_id']??''}";
+    selectedId = "${e?['patient_id'] ?? ''}";
     _nameCtl = TextEditingController(text: '${e?['name'] ?? ''}');
     _phoneCtl = TextEditingController(text: '${e?['phone'] ?? ''}');
     _serviceCtl = TextEditingController(text: '${e?['service'] ?? ''}');
@@ -2630,7 +2658,7 @@ class _AppointmentFormState extends State<_AppointmentForm> {
     final durTxt = _durationCtl.text.trim();
     final dur = durTxt.isEmpty ? null : jsNumOr0(durTxt).toInt();
     final result = _FormResult(
-      selectedId:selectedId,
+      selectedId: selectedId,
       editingId: _isEdit ? '${widget.editing!['id']}' : null,
       name: _nameCtl.text,
       phone: _phoneCtl.text,
@@ -2762,12 +2790,31 @@ class _AppointmentFormState extends State<_AppointmentForm> {
                       decoration: InputDecoration(
                         isDense: true,
                         // م169/ب — الاسم اختياري للاستراحة (افتراضه «استراحة»).
+                        suffixIcon: _isBreak
+                            ? null
+                            : PopupMenuButton<String>(
+                                key: const Key('appt-form-recent'),
+                                tooltip: 'اختيار من آخر المرضى',
+                                icon: const Icon(Icons.expand_more_rounded),
+                                itemBuilder: (_) => [
+                                  for (final name in widget.nameRows.recent(
+                                    _clinic.isEmpty
+                                        ? widget.clinics
+                                        : [_clinic],
+                                  ))
+                                    PopupMenuItem(
+                                      value: name,
+                                      child: Text(name),
+                                    ),
+                                ],
+                                onSelected: _selectName,
+                              ),
                         labelText: _isBreak
                             ? 'اسم الاستراحة (اختياري)'
                             : 'اسم المريض *',
                       ),
                       onChanged: (v) => setState(() {
-                        selectedId='';
+                        selectedId = '';
                         // م470 — أقلُّ من حرفين ⇒ لا اقتراح (أوّلُ سطرٍ في
                         // `apptNameSuggestions` نفسِه)، فلا تُمسح البذورُ لها.
                         final seed = v.trim().length < 2
@@ -2820,13 +2867,7 @@ class _AppointmentFormState extends State<_AppointmentForm> {
                           key: Key('appt-form-suggest-$s'),
                           label: Text(s, style: const TextStyle(fontSize: 11)),
                           visualDensity: VisualDensity.compact,
-                          onPressed: () => setState(() {
-                            _nameCtl.text = s;
-                            selectedId=null;
-                            _suggestions = [];
-                            final phone = widget.nameRows.phoneOf(s);
-                            if (phone.isNotEmpty) _phoneCtl.text = phone;
-                          }),
+                          onPressed: () => _selectName(s),
                         ),
                     ],
                   ),

@@ -86,6 +86,51 @@ import '../../core/theme/app_theme.dart' show BrandColors;
   identity: identity,
 );
 
+/// Registry-only files have no contribution to the money/activity aggregates.
+/// Keep them available offline without manufacturing a zero-value visit.
+final bookingFilesProvider = Provider.autoDispose
+    .family<List<ClinicPatientRow>, String>((ref, clinic) {
+      ref.watch(clinicPatientsRevision(clinic));
+      ref.watch(patientsRevProvider);
+      final repos = ref.watch(reposProvider);
+      final oc = repos.db.ownerClause();
+      final rows = repos.db.query(
+        "SELECT name,phone FROM patients WHERE _deleted=0 AND clinic_id=? "
+        "AND COALESCE(last_visit,'')='' "
+        "AND json_extract(CASE WHEN json_valid(data) THEN data END,'\$.fromBooking')=1"
+        "${oc.sql} ORDER BY name",
+        [clinic, ...oc.params],
+      );
+      if (rows.isEmpty) return const [];
+      final archived = PatientArchiveStore(repos.settings).archivedKeys();
+      return rows.map((r) {
+        final phone = '${r['phone'] ?? ''}';
+        final agg = PatientAgg('${r['name']}', clinic, '', phone);
+        return ClinicPatientRow(
+          agg: agg,
+          hasDebt: false,
+          hasPros: false,
+          hasReport: false,
+          phones: phone,
+          searchPhones: [phone],
+          archived: aggArchived(archived, agg),
+        );
+      }).toList();
+    });
+
+List<ClinicPatientRow> includeBookingFiles(
+  List<ClinicPatientRow> rows,
+  List<ClinicPatientRow> files,
+) {
+  if (files.isEmpty) return rows;
+  final seen = {for (final row in rows) (row.agg.clinic, row.agg.name)};
+  return [
+    ...rows,
+    for (final file in files)
+      if (seen.add((file.agg.clinic, file.agg.name))) file,
+  ];
+}
+
 /// نبضة إعادة قراءة بعد كتابات المرضى/السجلات.
 final patientsRevProvider = StateProvider<int>((ref) => 0);
 
@@ -1625,6 +1670,15 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
       rows = ref.watch(clinicRowsProvider(widget.clinicName));
       _totalNames = null;
     }
+    if (!identitySearch) {
+      final expanded = includeBookingFiles(
+        rows,
+        ref.watch(bookingFilesProvider(widget.clinicName)),
+      );
+      if (_totalNames != null)
+        _totalNames = _totalNames! + expanded.length - rows.length;
+      rows = expanded;
+    }
     _hasMore = moreToLoad && directory?.online != true;
     // 🔴 وإن كانت الصفحةُ **أقصرَ من الشاشة** (نافذةٌ عريضةٌ على الكمبيوتر)
     // فلا تمريرَ يقع ⇒ لا مستمعَ يُنادى ⇒ يقف العدُّ عند العشرين إلى الأبد.
@@ -2372,9 +2426,9 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
 
   /// م171 — «حجز موعد» لمريضٍ من السجلات: مسودة {اسم/هاتف/عيادة} ثم فتح
   /// تبويب المواعيد ليفتح معالجه معبأً (والقفز لاحقاً بالنقر على موعده).
-  void _bookAppt(ClinicPatientRow p,String patientId) {
+  void _bookAppt(ClinicPatientRow p, String patientId) {
     ref.read(apptBookDraftProvider.notifier).state = {
-      'patient_id':patientId,
+      'patient_id': patientId,
       'name': p.agg.name,
       'phone': p.agg.phone,
       'clinic': widget.clinicName,
@@ -2451,7 +2505,7 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
                   Key('act-book-$name'),
                   Icons.event_available_rounded,
                   'حجز موعد',
-                  () => _bookAppt(p,patientId),
+                  () => _bookAppt(p, patientId),
                 ),
               action(
                 Key('act-profile-$name'),

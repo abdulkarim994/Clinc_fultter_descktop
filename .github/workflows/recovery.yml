@@ -8,6 +8,8 @@ on:
       - 'tool/agent/*backup*'
       - 'tool/agent/test_single_session.py'
       - 'tool/agent/test_recycle_payroll.py'
+      - 'tool/agent/test_ledger_booking.py'
+      - 'supabase/migrations/*_ledger_booking.sql'
       - 'supabase/migrations/*_recycle_payroll.sql'
       - 'test/clinic_health_recovery_test.dart'
       - 'test/clinic_trash_relations_test.dart'
@@ -63,8 +65,10 @@ jobs:
         with:
           python-version: "3.12"
       - run: python3 -m pip install psycopg2-binary==2.9.10
-      - name: Test recycle and payroll guards in a rolled-back transaction
-        run: python3 tool/agent/test_recycle_payroll.py
+      - name: Test recycle, payroll, creation time and bookings in rolled-back transactions
+        run: |
+          python3 tool/agent/test_recycle_payroll.py
+          python3 tool/agent/test_ledger_booking.py
         env:
           PGHOST: 127.0.0.1
           PGUSER: postgres
