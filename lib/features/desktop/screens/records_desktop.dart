@@ -883,6 +883,7 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
           keyId: 'records-book-appt',
           onTap: () {
             ref.read(apptBookDraftProvider.notifier).state = {
+              'patient_id':patientId,
               'name': agg.name,
               'phone': agg.phone,
               'clinic': agg.clinic == kNoClinic ? '' : agg.clinic,

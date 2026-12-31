@@ -6,6 +6,7 @@
 /// ومحاذاة RTL. الإدخال الجديد انتقل بالكامل إلى زر «+» العائم (ورقة سفلية).
 library;
 
+import '../../core/theme/app_theme.dart' show BrandColors;
 import '../../core/theme/phone_glass_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
@@ -13,7 +14,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
 import '../../core/display_prefs.dart'
-    show appDigits, formatClock, kPeriodCutoffHour;
+    show appDigits, formatClock, formatClockHm, kPeriodCutoffHour;
 import '../../core/money.dart' show fromCents, toCents;
 import '../../core/utils/js_compat.dart' show getCurrentDate, jsNow;
 import '../../core/widgets/double_confirm.dart' show confirmDelete;
@@ -132,6 +133,7 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
     // م303/ي-9 — عند الإطفاء (وهو المشحون) تُراقَب الجداولُ الكاملةُ
     // **مباشرةً كما كان** — لا مزوّدَ وسيطاً (انظر [dayTablesProvider]).
     // م356 — اليومُ المفتوح (نقرتان على البطاقة ثم سحبٌ/أسهم للتنقّل).
+    if (_showExpenses) ref.watch(expensesRefreshProvider);
     final day = ref.watch(ledgerDayProvider);
     final src = ref.watch(scopedDayReadsProvider)
         ? ref.watch(dayTablesForProvider(day))
@@ -232,10 +234,7 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
     final q = query.trim();
     final out = <LedgerRow>[];
     for (final e in repos.expenses.getByDay(today)) {
-      final ms =
-          (e['_mod'] as num?)?.toDouble() ??
-          (e['createdAt'] as num?)?.toDouble() ??
-          0;
+      final ms = ledgerCreationTime(e);
       if (period != null &&
           ledgerPeriodOf(ms, cutoffHour: kPeriodCutoffHour) != period) {
         continue;
@@ -434,7 +433,7 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
                       fontSize: 14,
                       fontWeight: FontWeight.w800,
                       color: row.isExpense
-                          ? GlassColors.of(context).red
+                          ? GlassColors.of(context).expenseInk
                           : GlassColors.of(context).brandText,
                     ),
                   ),
@@ -1043,7 +1042,7 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
                 key: const Key('daily-expenses-toggle'),
                 label: 'المصروفات',
                 selected: _showExpenses,
-                selectedColor: GlassColors.of(context).red,
+                selectedColor: BrandColors.expense,
                 // م454 — بلا شارة صح: اللون الأحمر وحده يوسّع «المصروفات»
                 // داخل المربع ويزيل قص النص.
                 showCheck: false,
@@ -1275,7 +1274,7 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
             if (!r.isExpense)
               [
                 '${++i}',
-                formatClock(r.timeMs),
+                formatClockHm(ledgerTimeLabel(r.timeMs)),
                 r.isExtraRevenue ? '${r.name} · ${r.service}' : r.name,
                 r.clinic,
                 r.kind == 'dp'
@@ -1295,7 +1294,7 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
             if (r.isExpense)
               [
                 '${++j}',
-                formatClock(r.timeMs),
+                formatClockHm(ledgerTimeLabel(r.timeMs)),
                 r.name,
                 r.service,
                 r.effectiveMethod,
@@ -1490,7 +1489,7 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
             if (!r.isExpense)
               [
                 '${++i}',
-                formatClock(r.timeMs),
+                formatClockHm(ledgerTimeLabel(r.timeMs)),
                 r.name,
                 r.clinic,
                 // م115 — دفعة الدين بطريقتها الحقيقية + وسمها.
@@ -1513,7 +1512,7 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
               if (r.isExpense)
                 [
                   '${++j}',
-                  formatClock(r.timeMs),
+                  formatClockHm(ledgerTimeLabel(r.timeMs)),
                   r.name,
                   r.service,
                   r.effectiveMethod,
@@ -1808,7 +1807,7 @@ class _PeriodActionButton extends StatelessWidget {
     final selectedColor = this.selectedColor ?? GlassColors.of(context).brand;
     final foreground = selected
         ? (GlassColors.active(context) &&
-                  selectedColor == GlassColors.of(context).red
+                  selectedColor == BrandColors.expense
               ? GlassColors.of(context).brand900
               : Colors.white)
         : GlassColors.of(context).ink;
@@ -2356,7 +2355,7 @@ class _LedgerRowTile extends StatelessWidget {
     Widget cell(_LedgerColumn column) {
       if (column == _LedgerColumn.number) return txt(seq, column, tnum: true);
       if (column == _LedgerColumn.time) {
-        return txt(formatClock(row.timeMs), column, tnum: true);
+        return txt(formatClockHm(ledgerTimeLabel(row.timeMs)), column, tnum: true);
       }
       if (column == _LedgerColumn.name) {
         if (row.isExtraRevenue) {
@@ -2394,7 +2393,7 @@ class _LedgerRowTile extends StatelessWidget {
                 fontSize: 10.8,
                 height: 1.1,
                 color: exp
-                    ? GlassColors.of(context).red
+                    ? GlassColors.of(context).expenseInk
                     : GlassColors.of(context).brandText,
                 fontWeight: FontWeight.w700,
               ),
@@ -2446,7 +2445,7 @@ class _LedgerRowTile extends StatelessWidget {
         return txt(
           exp ? '- ${n(row.value)}' : n(row.value),
           column,
-          c: exp ? GlassColors.of(context).red : null,
+          c: exp ? GlassColors.of(context).expenseInk : null,
           tnum: true,
         );
       }
@@ -2477,7 +2476,7 @@ class _LedgerRowTile extends StatelessWidget {
       behavior: HitTestBehavior.opaque,
       child: Container(
         decoration: BoxDecoration(
-          color: exp ? const Color.fromRGBO(192, 57, 43, .06) : null,
+          color: exp ? BrandColors.expense.withValues(alpha:.055) : null,
           border: const Border(
             bottom: BorderSide(color: Color(0x11000000), width: .5),
           ),
@@ -2510,12 +2509,12 @@ class _PayChip extends StatelessWidget {
     final isDebt = payment == 'دين';
     final isDebtPay = payment == 'دفعة دين';
     final isExpense = payment == 'مصروف';
-    final bg = (isDebt || isExpense)
+    final bg = isExpense ? BrandColors.expense.withValues(alpha:.09) : isDebt
         ? const Color.fromRGBO(192, 57, 43, .10)
         : isDebtPay
         ? const Color.fromRGBO(184, 134, 11, .12)
         : const Color.fromRGBO(30, 122, 82, .10);
-    final fg = (isDebt || isExpense)
+    final fg = isExpense ? GlassColors.of(context).expenseInk : isDebt
         ? GlassColors.of(context).red
         : isDebtPay
         ? GlassColors.of(context).goldDark

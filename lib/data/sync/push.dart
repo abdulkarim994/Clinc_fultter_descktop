@@ -555,7 +555,8 @@ Future<PushResult> pushOnce(SyncContext ctx, {Duration? requestTimeout}) async {
     throw const IncompleteAcknowledgement();
   }
 
-  return ctx.db.transaction(() {
+  final stamped = <String>{};
+  final result = ctx.db.transaction(() {
     final localRows = _loadOperations(ctx, ops);
     final attempts = _attempts(ctx.db);
     final quarantine = _quarantine(ctx.db);
@@ -591,6 +592,13 @@ Future<PushResult> pushOnce(SyncContext ctx, {Duration? requestTimeout}) async {
       }
       issues.remove(key);
       _storeReceipt(ctx, op.entity, res.id, res.serverSeq, local!);
+      if (res.ledgerUtc != null && res.ledgerOffset != null &&
+          const {'expenses','records','prosthetics','debts'}.contains(op.entity)) {
+        stamped.add(op.entity);
+        ctx.db.execute('UPDATE ${op.entity} SET created_at=?, data=json_set('
+          "json_remove(COALESCE(data,'{}'), '\$.ledgerPending'), '\$.ledgerUtc', ?, '\$.ledgerOffset', ?) WHERE id=? AND _hlc=?",
+          [res.ledgerUtc,res.ledgerUtc,res.ledgerOffset,res.id,local['_hlc']]);
+      }
       attempts.remove(key);
       pushed++;
     }
@@ -615,6 +623,8 @@ Future<PushResult> pushOnce(SyncContext ctx, {Duration? requestTimeout}) async {
       notApplied: notApplied,
     );
   });
+  if (stamped.isNotEmpty && !ctx.isStaleEpoch) ctx.onLedgerReceipt?.call(stamped);
+  return result;
 }
 
 // A read error or malformed queue is not an empty queue. Never replace it with

@@ -36,6 +36,8 @@ class SyncContext {
 
   /// G3 — كياناتُ الصفوف المدموجة منذ آخر إبلاغِ إسقاط (mergePage يملؤها،
   /// والمحرّك يفرغها في حدث الإسقاط) فتنبض الواجهةُ ما يخصّها فقط.
+  void Function(Set<String>)? onLedgerReceipt;
+
   final Set<String> touchedEntities = <String>{};
 
   Set<String> drainTouchedEntities() {

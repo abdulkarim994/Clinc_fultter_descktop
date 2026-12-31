@@ -17,6 +17,7 @@
 /// الكتابة كلها عبر upsertLocal/delete ⇒ مختومة dirty وجاهزة للمزامنة.
 library;
 
+import 'booking_identity.dart';
 import '../../data/audit/recycle_bin.dart';
 import '../../app/payment_revision.dart';
 import 'dart:async' show unawaited;
@@ -43,7 +44,7 @@ import '../../core/utils/js_compat.dart';
 import '../../core/utils/uid.dart';
 import '../../core/widgets/double_confirm.dart';
 import '../../data/repositories/patients_repository.dart'
-    show patientKeyFor, clinicKeyFor;
+    show clinicKeyFor;
 import '../patients/patients_tab.dart'
     show patientSearchProvider, patientsRevProvider;
 import '../patients/patients_logic.dart' show activityPageNames;
@@ -591,6 +592,7 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
     }
     _openWizard(
       preset: {
+        'patient_id':draft['patient_id'],
         'name': draft['name'],
         'phone': draft['phone'],
         'clinic': clinic,
@@ -624,6 +626,7 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
     _openWizard(
       followUp: true,
       preset: {
+        'patient_id':draft['patient_id'],
         'name': draft['name'],
         'phone': draft['phone'],
         'service': draft['service'],
@@ -2563,6 +2566,7 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
                           Navigator.pop(sheetCtx);
                           _openWizard(
                             preset: {
+                              'patient_id':a['patient_id'],
                               'name': a['name'],
                               'phone': a['phone'],
                               'service': a['service'],
@@ -2580,9 +2584,18 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
                   key: Key('appt-patient-$id'),
                   icon: Icons.folder_shared_rounded,
                   color: GlassColors.of(context).goldDark,
-                  label: 'فتح سجل المريض',
+                  label: freeBooking(a)?'إضافة في سجلات المرضى':'فتح سجل المريض',
                   onTap: () {
                     Navigator.pop(sheetCtx);
+                    if(freeBooking(a)){
+                      if(!gateStaff(context,'records.add')||!gateStaff(context,'appointments.manage'))return;
+                      try{
+                        registerBooking(ref.read(reposProvider),a);
+                        _bump();
+                        _snack('تم إنشاء الملف وربطه بالحجز');
+                      }catch(_){_snack('تعذّر إنشاء الملف. راجع العيادة أو اختر الملف الموجود من تعديل الحجز.');}
+                      return;
+                    }
                     _goPatient('${a['name'] ?? ''}');
                   },
                 ),
@@ -2728,6 +2741,7 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
     var wDate = '${src['date'] ?? ''}';
     if (wDate.isEmpty) wDate = selectedDay;
     var wTime = '${src['time'] ?? ''}';
+    var chosenId='${src['patient_id']??''}';
     final nameCtl = TextEditingController(text: '${src['name'] ?? ''}');
     final phoneCtl = TextEditingController(text: '${src['phone'] ?? ''}');
     final serviceCtl = TextEditingController(text: '${src['service'] ?? ''}');
@@ -2858,6 +2872,7 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
             void selectPatientName(String selectedName) {
               setSheet(() {
                 nameCtl.text = selectedName;
+                chosenId=selectedRegistryId(repos,selectedName);
                 suggestions = [];
                 final phone = nameRows.phoneOf(selectedName);
                 if (phone.isNotEmpty) phoneCtl.text = phone;
@@ -2992,10 +3007,6 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
                 if (edit != null) {
                   final prev = repos.appointments.getById('${edit['id']}');
                   if (prev != null) {
-                    final patientId = jsTruthy(prev['patient_id'])
-                        ? prev['patient_id']
-                        : (patientKeyFor(name: name, phone: phoneCtl.text) ??
-                              '');
                     repos.appointments.upsertLocal({
                       ...prev,
                       'name': isBreak
@@ -3010,7 +3021,8 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
                       'clinic_id': wClinic == kNoClinic
                           ? ''
                           : clinicKeyFor(wClinic),
-                      'patient_id': isBreak ? '' : patientId,
+                      'patient_name':isBreak?'':name,
+                      ...bookingLink(isBreak?'':chosenId),
                       if (durMin > 0) 'durationMin': durMin,
                       '_mod': jsNow(),
                     });
@@ -3031,10 +3043,7 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
                     'status': 'pending',
                     'booking_kind': followUp ? 'review' : 'new',
                     if (isBreak) 'isBreak': 1,
-                    'patient_id': isBreak
-                        ? ''
-                        : (patientKeyFor(name: name, phone: phoneCtl.text) ??
-                              ''),
+                    ...bookingLink(isBreak?'':chosenId),
                     'clinic': wClinic == kNoClinic ? '' : wClinic,
                     'clinic_id': wClinic == kNoClinic
                         ? ''
@@ -3315,7 +3324,7 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
                                     labelText: 'اسم المريض *',
                                   ),
                                   onChanged: (v) => setSheet(() {
-                                    suggestions = clinicSuggest(v);
+                                    chosenId='';suggestions = clinicSuggest(v);
                                   }),
                                 ),
                               ),

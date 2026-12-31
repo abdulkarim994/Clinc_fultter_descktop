@@ -374,6 +374,34 @@ void main() {
     expect(historyCalls, 0);
   });
 
+  for (final hide in [false,true]) {
+    testWidgets('patient menu PDF hideRemaining=$hide survives background writes', (tester) async {
+      seedVisits(41);
+      await mount(tester);
+      await tester.tap(find.byKey(const Key('pp-actions')));
+      await tester.pumpAndSettle();
+      final option=find.byKey(Key(hide?'pp-act-print-nodebt':'pp-act-print'));
+      await tester.ensureVisible(option);
+      await tester.tap(option);
+      await tester.pump();
+      await tester.runAsync(() => pdfReady.future.timeout(const Duration(seconds:20)));
+      expect(printedRows,41);
+      fixture.db.execute("INSERT INTO sync_meta(key,value) VALUES ('test.receipt','1')");
+      await finishPdf(tester);
+      expect(exports,1);
+      await tester.pumpAndSettle();
+    });
+  }
+  testWidgets('changed patient transactions cancel a prepared PDF', (tester) async {
+    seedVisits(1);
+    await mount(tester,autoPrint:true);
+    await tester.runAsync(() => pdfReady.future.timeout(const Duration(seconds:20)));
+    fixture.insert('records','added-after',{'id':'added-after','patient_id':'synthetic-target',
+        'name':Phase3PatientFixture.name,'clinic':Phase3PatientFixture.clinic,'amount':77,'date':'2026-12-31'});
+    await finishPdf(tester);
+    expect(exports,0);
+  });
+
   testWidgets('actual 41-row print remains complete with only 20 displayed', (
     tester,
   ) async {

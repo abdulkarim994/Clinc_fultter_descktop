@@ -8,6 +8,7 @@ on:
     paths:
       - '.github/workflows/native-qa.yml'
       - 'tool/native_qa/**'
+      - 'test/clinic_ledger_booking_test.dart'
       - 'test/clinic_workflows_v7_test.dart'
       - 'test/clinic_workspace_ui_test.dart'
       - 'test/clinic_trash_relations_test.dart'

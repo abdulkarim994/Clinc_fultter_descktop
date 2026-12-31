@@ -1071,8 +1071,10 @@ class SalariesSection extends ConsumerWidget {
     }
     if(!context.mounted || epoch!=ref.read(accountEpochProvider) || actor!=staffCreatedBy() || staff!=ref.read(currentStaffProvider)?['id'] || !ref.read(clinicMutationAllowedProvider) || !staffAllowed('expenses.add')) return;
     try {
-      final debt=saveWithdrawal(repos,employeeId:'${emp['id']}',date:date,amount:amt,payment:payment,note:noteC.text);
-      if(debt) showAppToast(context,salaryDebtWarning);
+      final approval=await confirmSalaryLimit(context,repos,'${emp['id']}',date,amt);
+      if(approval==null||!context.mounted||epoch!=ref.read(accountEpochProvider)||actor!=staffCreatedBy()||staff!=ref.read(currentStaffProvider)?['id']||!ref.read(clinicMutationAllowedProvider)||!staffAllowed('expenses.add'))return;
+      saveWithdrawal(repos,approved:approval,employeeId:'${emp['id']}',date:date,amount:amt,payment:payment,note:noteC.text);
+
     } on WithdrawalDenied catch(e){
       showAppToast(context,e.message);return;
     } catch(_){showAppToast(context,'تعذّر حفظ السحب');return;}

@@ -499,6 +499,8 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('تركيبات').last, warnIfMissed: false);
       await tester.pumpAndSettle();
+      await tester.ensureVisible(find.byKey(const Key('rec-analysis-toggle')));
+      await tester.pumpAndSettle();
       await tester.tap(
         find.byKey(const Key('rec-analysis-toggle')),
         warnIfMissed: false,
@@ -528,6 +530,8 @@ void main() {
       tester,
     ) async {
       await bootPhoneForm(tester);
+      await tester.ensureVisible(find.byKey(const Key('rec-analysis-toggle')));
+      await tester.pumpAndSettle();
       await tester.tap(
         find.byKey(const Key('rec-analysis-toggle')),
         warnIfMissed: false,

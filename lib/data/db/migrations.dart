@@ -274,9 +274,9 @@ bool _isDupCol(Object e) =>
           AND json_valid(data)
           AND TRIM(IFNULL(json_extract(data,'\$.clinic'),'')) <> '';''');
       db.exec('''UPDATE appointments SET patient_id = TRIM(patient_name)
-        WHERE IFNULL(_dirty,0) = 0 AND IFNULL(patient_id,'') = '' AND TRIM(IFNULL(patient_name,'')) <> '';''');
+        WHERE IFNULL(json_extract(CASE WHEN json_valid(data) THEN data END,'\$.freeBooking'),0)!=1 AND IFNULL(_dirty,0) = 0 AND IFNULL(patient_id,'') = '' AND TRIM(IFNULL(patient_name,'')) <> '';''');
       db.exec('''UPDATE appointments SET patient_id = TRIM(json_extract(data,'\$.name'))
-        WHERE IFNULL(_dirty,0) = 0 AND IFNULL(patient_id,'') = '' AND data IS NOT NULL
+        WHERE IFNULL(json_extract(CASE WHEN json_valid(data) THEN data END,'\$.freeBooking'),0)!=1 AND IFNULL(_dirty,0) = 0 AND IFNULL(patient_id,'') = '' AND data IS NOT NULL
           AND json_valid(data)
           AND TRIM(IFNULL(json_extract(data,'\$.name'),'')) <> '';''');
       db.exec('''UPDATE xrays SET patient_id = TRIM(patient_name)
@@ -335,6 +335,7 @@ bool _isDupCol(Object e) =>
         db.exec('''UPDATE $t SET patient_id = $pid
           WHERE IFNULL(_dirty,0) = 0
             AND data IS NOT NULL AND json_valid(data)
+            AND COALESCE(json_extract(data,'\$.freeBooking'),0)!=1
             AND TRIM(IFNULL($phoneExpr,'')) <> '' AND $normPhone <> ''
             AND TRIM(IFNULL($nameExpr,'')) <> '';''');
       }

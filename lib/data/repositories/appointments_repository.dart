@@ -130,6 +130,7 @@ class AppointmentsRepository extends BaseRepository {
     final oc = db.ownerClause();
     final rows = db.query(
       'SELECT * FROM appointments WHERE _deleted = 0 '
+      "AND COALESCE(json_extract(data,'\$.freeBooking'),0) != 1 "
       "AND (patient_id = ? OR (IFNULL(patient_id,'') = '' AND TRIM(IFNULL(patient_name,'')) = ?))${oc.sql} "
       'ORDER BY date DESC',
       [pid, pid, ...oc.params],
@@ -171,7 +172,7 @@ class AppointmentsRepository extends BaseRepository {
             'status': jsOr(a['status'], 'pending'),
             'clinic_id':
                 jsOr(a['clinic_id'], clinicKeyFor(clinic as String?)),
-            'patient_id': jsOr(
+            'patient_id': a['freeBooking']==1?'':jsOr(
                   a['patient_id'],
                   patientKeyFor(
                     name: patientName as String?,

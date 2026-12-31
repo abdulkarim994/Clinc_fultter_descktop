@@ -62,11 +62,14 @@ class ApplyAck {
     this.rejected,
     this.applied,
     this.appliedHlc,
+    this.ledgerUtc, this.ledgerOffset,
   });
 
   final String opId;
   final String id;
   final int? serverSeq;
+  final String? ledgerUtc;
+  final int? ledgerOffset;
 
   /// م193 — سبب رفض الخادم لهذه العملية وحدها (مثل 'clinic_readonly')،
   /// وnull حين قُبلت. الرفض لا يُسقط الدفعة — العميل يحجر الصف محلياً.

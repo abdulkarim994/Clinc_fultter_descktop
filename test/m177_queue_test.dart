@@ -589,6 +589,7 @@ void main() {
           queue.openClinic('ع1');
           queue.setDate(target);
           final row = queue.quickAdd(
+            patientId: container.read(reposProvider).patients.getAll().single['id'] as String,
             name: 'هدى',
             phone: '0912345678',
             estimatedTime: '10:20',

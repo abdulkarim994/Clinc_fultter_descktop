@@ -278,6 +278,8 @@ class SupabaseTransport
         serverSeq: seq as int?,
         rejected: rejected as String?,
         applied: skipped == true ? false : applied as bool?,
+        ledgerUtc: r['ledgerUtc'] as String?,
+        ledgerOffset: (r['ledgerOffset'] as num?)?.toInt(),
         appliedHlc: r['applied_hlc']?.toString(),
       ));
     }

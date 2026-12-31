@@ -9,6 +9,7 @@ import '../../core/widgets/money_input.dart';
 import '../../core/money.dart' show formatEditableAmount, fromCents, toCents, shareCents;
 import '../../core/theme/phone_glass_theme.dart';
 import 'dart:async' show unawaited;
+import 'dart:convert' show jsonEncode;
 import 'dart:math' as math;
 import 'dart:typed_data' show Uint8List;
 
@@ -3417,7 +3418,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                               // م171 — المواعيد بعد الديون وقبل الأشعة (طلب المالك).
                               _secTab(
                                 'appts',
-                                'المواعيد',
+                                _appointmentTabLabel(),
                                 Icons.event_note_rounded,
                               ),
                               // م348 — تبويبُ الأشعة يتبع الخطة: `allow_xray=false`
@@ -4599,6 +4600,11 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
 
   /// م171 — مواعيد المريض القادمة (المعلقة) بهويته (الاسم + هاتف الهوية
   /// لاستبعاد السميّ) — مصدر تبويب «المواعيد» وعدّاده.
+  String _appointmentTabLabel() {
+    final count=_pages==null?_patientAppts().length:_pages!.section('appts').count;
+    return (count??0)>0?'المواعيد ($count)':'المواعيد';
+  }
+
   List<JMap> _patientAppts() {
     final repos = ref.read(reposProvider);
     final exact = widget.patientId.trim();
@@ -4610,7 +4616,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     final phone = _medPhone();
     final queueRows = <JMap>[
       for (final q in repos.queue.getByPatient(name).cast<JMap>())
-        if (_inClinic(q) &&
+        if (q["freeBooking"]!=1 && _inClinic(q) &&
             (exact.isEmpty || q['patient_id'] == exact) &&
             (phone.isEmpty ||
                 '${q['phone'] ?? ''}'.isEmpty ||
@@ -4627,7 +4633,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     return patientUpcomingAppointments(
       [
         for (final r in rows)
-          if (_inClinic(r) && (exact.isEmpty || r['patient_id'] == exact)) r,
+          if (r["freeBooking"]!=1 && _inClinic(r) && (exact.isEmpty || r['patient_id'] == exact)) r,
         ...queueRows,
       ],
       name,
@@ -4977,6 +4983,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
         return;
       }
       ref.read(queueAddDraftProvider.notifier).state = {
+        'patient_id':widget.patientId.isNotEmpty?widget.patientId:_patientRow(ref.read(reposProvider))?['id'],
         'name': name,
         'phone': _medPhone(),
       };
@@ -4999,6 +5006,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
 
     if (isDesktopUi(context)) {
       ref.read(apptBookDraftProvider.notifier).state = {
+        'patient_id':widget.patientId.isNotEmpty?widget.patientId:_patientRow(ref.read(reposProvider))?['id'],
         'name': name,
         'phone': _medPhone(),
         'clinic': clinic,
@@ -5012,7 +5020,8 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
         fullscreenDialog: true,
         builder: (_) => BookingFullScreen(
           preset: {
-            'name': name,
+            'patient_id':widget.patientId.isNotEmpty?widget.patientId:_patientRow(ref.read(reposProvider))?['id'],
+        'name': name,
             'phone': _medPhone(),
             'clinic': clinic,
             'date': date,
@@ -6491,7 +6500,25 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
   /// م235 — `hideRemaining` نسخةٌ ثانيةٌ من نفسِ الورقة بلا عمودِ الدين
   /// وبلا صندوقِ «الرصيد المتبقي». لا مسارَ حسابٍ ثانياً: نفسُ الصفوف
   /// ونفسُ المجاميع، والفرقُ في العرض وحدَه.
+  bool _preparingPdf = false;
   Future<void> _printPatientSummary({bool hideRemaining = false}) async {
+    if (_preparingPdf) return;
+    if (!staffAllowed('print')) {
+      _snackMsg('الطباعة والمشاركة تتطلبان صلاحية من الإدارة');
+      return;
+    }
+    _preparingPdf = true;
+    try {
+      _snackMsg('جارٍ إعداد ملف PDF…');
+      await _preparePatientPdf(hideRemaining);
+    } catch (_) {
+      if (mounted) _snackMsg('تعذّر إعداد التقرير أو فتح الطباعة. أعد المحاولة.');
+    } finally {
+      _preparingPdf = false;
+    }
+  }
+
+  Future<void> _preparePatientPdf(bool hideRemaining) async {
     if (ref.read(membershipProvider).membership?.isClinicScoped == true &&
         !ref.read(clinicSectionAllowedProvider(ClinicSection.finance))) {
       _snackMsg('طباعة التقرير المالي تحتاج صلاحية الحسابات');
@@ -6529,10 +6556,45 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
       }
       return;
     }
-    final fence = PatientProfileExportFence(
+    var fence = PatientProfileExportFence(
       repositories: repos, scope: scope, targetKey: _printTargetKey,
     );
-    if (!_permitsPrint(fence, printGeneration)) return;
+    final originEpoch = ref.read(accountEpochProvider);
+    final operatorId = ref.read(currentStaffProvider)?['id'];
+    final medicalAllowed = staffAllowed('patients.medical');
+    final phonesAllowed = staffAllowed('patients.phones');
+    final originalPatient = _patientRow(repos);
+    // SQLite total_changes() also counts unrelated writes such as sync
+    // receipts and audit events. Rebind only to an identical patient report.
+    bool check() {
+      if (!mounted || printGeneration != _printRequestGeneration ||
+          !identical(ref.read(reposProvider), repos) ||
+          originEpoch != ref.read(accountEpochProvider) ||
+          operatorId != ref.read(currentStaffProvider)?['id'] ||
+          phonesAllowed != staffAllowed('patients.phones') ||
+          medicalAllowed != staffAllowed('patients.medical') ||
+          !staffAllowed('print') ||
+          (ref.read(membershipProvider).membership?.isClinicScoped == true &&
+           !ref.read(clinicSectionAllowedProvider(ClinicSection.finance)))) return false;
+      if (_permitsPrint(fence, printGeneration)) return true;
+      final fresh = _patientProfileReadScope(repos);
+      if (!_samePatientReadTarget(scope, fresh) || fence.targetKey != _printTargetKey ||
+          jsonEncode(cfg) != jsonEncode(ref.read(appConfigProvider)) ||
+          jsonEncode(originalPatient) != jsonEncode(repos.patients.getById(scope.patientId))) return false;
+      final now = readProfilePrintTables(repos, fresh);
+      if (jsonEncode([tbPrint.records,tbPrint.prosthetics,tbPrint.debts]) !=
+          jsonEncode([now.records,now.prosthetics,now.debts])) return false;
+      fence = PatientProfileExportFence(repositories: repos,scope: fresh,targetKey: _printTargetKey);
+      return _permitsPrint(fence, printGeneration);
+    }
+    bool verifySource() {
+      try { if (check()) return true; } catch (_) {}
+      if (mounted && printGeneration == _printRequestGeneration) {
+        _snackMsg('تغيّرت بيانات الملف أو صلاحيات الوصول. أعد فتح التقرير.');
+      }
+      return false;
+    }
+    if (!verifySource()) return;
     final printIdentityIndex = _identityIdx();
     final agg =
         patientForClinic(
@@ -6735,10 +6797,10 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
           ..sort((a, b) => b.date.compareTo(a.date));
 
     final fonts = await loadPdfBrand(ref);
-    if (!_permitsPrint(fence, printGeneration)) return;
+    if (!verifySource()) return;
     // v50 — شعار أبيض/أسود في الورقة الرسمية (تحويل رمادية قبل البناء).
     pdfLogoBytes = await grayscalePngBytes(pdfLogoBytes);
-    if (!_permitsPrint(fence, printGeneration)) return;
+    if (!verifySource()) return;
     // v50 — المعلومات الطبية المحفوظة تُطبع فوق الجدول (م96: مفتاح الهوية).
     final med = !staffAllowed('patients.medical') ? null : _medical(cfg);
     final bytes = await patientFilePdf(
@@ -6764,13 +6826,13 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
       hideRemaining: hideRemaining,
       medical: med is Map ? Map<String, Object?>.from(med) : null,
     );
-    if (!_permitsPrint(fence, printGeneration)) return;
+    if (!verifySource()) return;
     final readyHook = ref.read(patientProfilePdfReadyHookProvider);
     if (readyHook != null) await readyHook(rows.length);
-    if (!_permitsPrint(fence, printGeneration)) return;
+    if (!verifySource()) return;
     final exporter = ref.read(patientProfilePdfExporterProvider);
     // No asynchronous gap is allowed between this fresh check and export.
-    if (!mounted || !_permitsPrint(fence, printGeneration)) return;
+    if (!verifySource()) return;
     final msg = await exporter(
       bytes: bytes,
       filename: hideRemaining ? 'patient_${name}_no_debt.pdf' : 'patient_$name.pdf',

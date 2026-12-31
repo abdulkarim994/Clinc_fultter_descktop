@@ -2372,8 +2372,9 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
 
   /// م171 — «حجز موعد» لمريضٍ من السجلات: مسودة {اسم/هاتف/عيادة} ثم فتح
   /// تبويب المواعيد ليفتح معالجه معبأً (والقفز لاحقاً بالنقر على موعده).
-  void _bookAppt(ClinicPatientRow p) {
+  void _bookAppt(ClinicPatientRow p,String patientId) {
     ref.read(apptBookDraftProvider.notifier).state = {
+      'patient_id':patientId,
       'name': p.agg.name,
       'phone': p.agg.phone,
       'clinic': widget.clinicName,
@@ -2450,7 +2451,7 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
                   Key('act-book-$name'),
                   Icons.event_available_rounded,
                   'حجز موعد',
-                  () => _bookAppt(p),
+                  () => _bookAppt(p,patientId),
                 ),
               action(
                 Key('act-profile-$name'),

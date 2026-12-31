@@ -25,7 +25,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../app/providers.dart';
 import '../../../core/display_prefs.dart'
-    show appDigits, formatClock, kPeriodCutoffHour;
+    show appDigits, formatClock, formatClockHm, kPeriodCutoffHour;
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/js_compat.dart' show getCurrentDate, jsTruthy;
 import '../../../core/widgets/double_confirm.dart' show confirmDelete;
@@ -177,10 +177,7 @@ class _DesktopHomeScreenState extends ConsumerState<DesktopHomeScreen> {
     final today = day ?? _day; // م356 — اليومُ المفتوح
     final out = <LedgerRow>[];
     for (final e in repos.expenses.getByDay(today)) {
-      final ms =
-          (e['_mod'] as num?)?.toDouble() ??
-          (e['createdAt'] as num?)?.toDouble() ??
-          0;
+      final ms = ledgerCreationTime(e);
       if (period != null &&
           ledgerPeriodOf(ms, cutoffHour: kPeriodCutoffHour) != period) {
         continue;
@@ -460,7 +457,7 @@ class _DesktopHomeScreenState extends ConsumerState<DesktopHomeScreen> {
                     style: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w700,
-                      color: r.isExpense ? BrandColors.red : BrandColors.mut2,
+                      color: r.isExpense ? BrandColors.expenseInk : BrandColors.mut2,
                       fontFeatures: const [FontFeature.tabularFigures()],
                     ),
                   ),
@@ -473,7 +470,7 @@ class _DesktopHomeScreenState extends ConsumerState<DesktopHomeScreen> {
                   numeric: true,
                   sortKey: (r) => r.timeMs,
                   cell: (_, r) => Text(
-                    formatClock(r.timeMs),
+                    formatClockHm(ledgerTimeLabel(r.timeMs)),
                     key: Key('desk-time-${_rowKey(r)}'),
                     textDirection: TextDirection.ltr,
                     style: TextStyle(
@@ -499,7 +496,7 @@ class _DesktopHomeScreenState extends ConsumerState<DesktopHomeScreen> {
                       fontSize: 12.5,
                       fontWeight: FontWeight.w800,
                       color: r.isExpense
-                          ? BrandColors.red
+                          ? BrandColors.expenseInk
                           : BrandColors.brandText,
                     ),
                   ),
@@ -561,7 +558,7 @@ class _DesktopHomeScreenState extends ConsumerState<DesktopHomeScreen> {
                   sortKey: (r) => r.value,
                   cell: (_, r) => _money(
                     r.value,
-                    color: r.isExpense ? BrandColors.red : BrandColors.ink,
+                    color: r.isExpense ? BrandColors.expenseInk : BrandColors.ink,
                   ),
                 ),
                 DeskCol<LedgerRow>(
@@ -796,7 +793,7 @@ class _DesktopHomeScreenState extends ConsumerState<DesktopHomeScreen> {
               ),
               label: const Text('المصروفات', style: TextStyle(fontSize: 11)),
               selected: _showExpenses,
-              selectedColor: BrandColors.red,
+              selectedColor: BrandColors.expense,
               labelStyle: TextStyle(
                 color: _showExpenses ? Colors.white : BrandColors.ink,
                 fontWeight: FontWeight.w700,
@@ -1411,7 +1408,7 @@ class _DesktopHomeScreenState extends ConsumerState<DesktopHomeScreen> {
             if (!r.isExpense)
               [
                 '${++i}',
-                formatClock(r.timeMs),
+                formatClockHm(ledgerTimeLabel(r.timeMs)),
                 r.isExtraRevenue ? '${r.name} · ${r.service}' : r.name,
                 r.clinic,
                 r.kind == 'dp'
@@ -1431,7 +1428,7 @@ class _DesktopHomeScreenState extends ConsumerState<DesktopHomeScreen> {
             if (r.isExpense)
               [
                 '${++j}',
-                formatClock(r.timeMs),
+                formatClockHm(ledgerTimeLabel(r.timeMs)),
                 r.name,
                 r.service,
                 r.effectiveMethod,
@@ -1605,7 +1602,7 @@ class _DesktopHomeScreenState extends ConsumerState<DesktopHomeScreen> {
             if (!r.isExpense)
               [
                 '${++i}',
-                formatClock(r.timeMs),
+                formatClockHm(ledgerTimeLabel(r.timeMs)),
                 r.isExtraRevenue ? '${r.name} · ${r.service}' : r.name,
                 r.clinic,
                 r.kind == 'dp'
@@ -1627,7 +1624,7 @@ class _DesktopHomeScreenState extends ConsumerState<DesktopHomeScreen> {
               if (r.isExpense)
                 [
                   '${++j}',
-                  formatClock(r.timeMs),
+                  formatClockHm(ledgerTimeLabel(r.timeMs)),
                   r.name,
                   r.service,
                   r.effectiveMethod,
@@ -1682,7 +1679,7 @@ class _PayChip extends StatelessWidget {
       // (قرار المالك) «دين» بأصفر غامق من هوية التطبيق (لا أحمر) —
       // ويبقى «مصروف» أحمر تمييزاً، و«دفعة دين» ذهبيّاً كما هو.
       'دين' => (const Color(0x22B8860B), const Color(0xFF8A6D1B)),
-      'مصروف' => (const Color(0x1AC0392B), BrandColors.red),
+      'مصروف' => (const Color(0x1A97534D), BrandColors.expenseInk),
       _ => (const Color(0x14C9A24B), BrandColors.goldDark),
     };
     return Container(

@@ -8,6 +8,7 @@
 /// التالي فوراً، مع عدّاد المضافين بالجلسة.
 library;
 
+import '../appointments/booking_identity.dart';
 import '../../core/theme/phone_glass_theme.dart';
 import '../../core/display_prefs.dart'
     show applyDisplayPrefs, formatClockHm, k24Hour;
@@ -29,12 +30,14 @@ import '../../core/widgets/app_toast.dart' show showAppToast;
 /// فتح نموذج الإضافة: ورقة سفلية (هاتف) أو حوار متمركز (كمبيوتر).
 Future<void> showQueueAddSheet(
   BuildContext context, {
+  String patientId='',
   String name = '',
   String phone = '',
   String notes = '',
   ValueChanged<String>? onCreated,
 }) {
   final form = QueueAddForm(
+    patientId:patientId,
     name: name,
     phone: phone,
     notes: notes,
@@ -98,12 +101,14 @@ String? parseQueueClockInput(String raw) {
 class QueueAddForm extends ConsumerStatefulWidget {
   const QueueAddForm({
     super.key,
+    this.patientId='',
     this.name = '',
     this.phone = '',
     this.notes = '',
     this.onCreated,
   });
 
+  final String patientId;
   final String name;
   final String phone;
   final String notes;
@@ -114,6 +119,7 @@ class QueueAddForm extends ConsumerStatefulWidget {
 }
 
 class _QueueAddFormState extends ConsumerState<QueueAddForm> {
+  late String selectedId=widget.patientId;
   late final TextEditingController _nameCtl = TextEditingController(
     text: widget.name,
   );
@@ -205,6 +211,7 @@ class _QueueAddFormState extends ConsumerState<QueueAddForm> {
     }
     final notifier = ref.read(queueViewProvider.notifier);
     final added = notifier.quickAdd(
+      patientId:selectedId,
       name: _nameCtl.text,
       phone: _phoneCtl.text,
       status: _status,
@@ -326,7 +333,11 @@ class _QueueAddFormState extends ConsumerState<QueueAddForm> {
               focusNode: _nameFocus,
               autofocus: true,
               recentNames: recentNames,
-              onSelected: (_) => _phoneFocus.requestFocus(),
+              onChanged:(_)=>selectedId='',
+              onSelected: (n) {
+                selectedId=selectedRegistryId(ref.read(reposProvider),n);
+                _phoneFocus.requestFocus();
+              },
               textInputAction: TextInputAction.next,
               onSubmitted: (_) => _phoneFocus.requestFocus(),
               style: const TextStyle(fontSize: 16),

@@ -11,7 +11,7 @@ import '../staff/staff_gate.dart';
 import '../staff/staff_session.dart';
 import 'expense_list_section.dart';
 import 'withdrawal.dart';
-import '../../core/widgets/app_toast.dart';
+
 
 class QuickExpense extends ConsumerStatefulWidget {
   const QuickExpense({
@@ -119,11 +119,14 @@ class _QuickExpenseState extends ConsumerState<QuickExpense> {
         return fail('لم يتم الحفظ في اليوم المغلق');
       }
       if (!current()) return fail('تغيّرت صلاحيات الحساب. أعد فتح النافذة');
-      var debt = false;
+      final approval=salary?await confirmSalaryLimit(context,repos,employeeId!,day,value):WithdrawalLimit.below;
+      if(!current())return fail('تغيّرت صلاحيات الحساب. أعد فتح النافذة');
+      if(approval==null)return fail('لم يتم تنفيذ السحب');
       repos.db.transaction(() {
         draft.consume();
         if (salary) {
-          debt = saveWithdrawal(
+          saveWithdrawal(
+            approved: approval,
             repos,
             employeeId: employeeId!,
             date: day,
@@ -143,7 +146,7 @@ class _QuickExpenseState extends ConsumerState<QuickExpense> {
           note: note.text,
         );
       });
-      if (debt && mounted) showAppToast(context, salaryDebtWarning);
+
     } on WithdrawalDenied catch (e) {
       return fail(e.message);
     } catch (_) {

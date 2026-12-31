@@ -1434,6 +1434,9 @@ final syncEngineProvider = Provider<SyncEngine>((ref) {
   // G3 — نبضاتٌ موجَّهةٌ بالكيان + مدموجةٌ (250ms): عدّةُ صفحاتٍ/دوراتٍ
   // متقاربةٌ ⇒ إعادةُ حسابٍ واحدة، وجدولٌ لا يخصّ الشاشةَ لا يُعيد رسمها.
   final pulses = ref.read(syncPulseCoalescerProvider);
+  engine.ctx.onLedgerReceipt = (entities) {
+    if (ref.mounted && !engine.ctx.isStaleEpoch) pulses.add(entities);
+  };
   engine.projectionListeners.add((info) {
     if (isConfigClassPulse(info.entities)) {
       applyConfigPulse((p) => ref.read(p.notifier).state++);

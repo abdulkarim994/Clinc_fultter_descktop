@@ -35,13 +35,15 @@ void main() {
         repos.expenses.upsertLocal({
           'id': 'item$i',
           'title': 'fee$i',
+          'ledgerUtc': DateTime.utc(2026,12,31,9,i).toIso8601String(),
+          'ledgerOffset':120,
           'category': 'other',
           'amount': 12.75,
           'date': getCurrentDate(),
           'payment': 'كاش',
         });
         repos.db.execute("UPDATE expenses SET _mod=? WHERE id=?", [
-          DateTime.now().millisecondsSinceEpoch + i * 1000,
+          DateTime.now().millisecondsSinceEpoch - i * 1000,
           'item$i',
         ]);
       }

@@ -125,7 +125,7 @@ class _EntryWorkspaceState extends ConsumerState<EntryWorkspace> {
     ];
     final active = modes.contains(mode) ? mode : _Entry.visit;
     final base = Theme.of(context);
-    final red = base.colorScheme.error;
+    const red = BrandColors.expense;
     return Theme(
       data: active != _Entry.expense
           ? base
@@ -187,7 +187,7 @@ class _EntryWorkspaceState extends ConsumerState<EntryWorkspace> {
   Widget header(BuildContext context, _Entry active, List<_Entry> modes) {
     final desktop = widget.desktop;
     final green = active == _Entry.expense
-        ? Theme.of(context).colorScheme.error
+        ? BrandColors.expense
         : Theme.of(context).colorScheme.primary;
     final title = widget.editing ? 'تعديل السجل' : active.title;
     final bar = Container(

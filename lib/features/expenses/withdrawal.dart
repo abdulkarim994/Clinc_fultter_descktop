@@ -1,3 +1,4 @@
+import 'package:flutter/material.dart';
 import '../../core/money.dart';
 import '../../core/utils/js_compat.dart';
 import '../../core/utils/uid.dart';
@@ -66,6 +67,69 @@ SalaryView salaryView(
   );
 }
 
+enum WithdrawalLimit { below, full, debt }
+
+WithdrawalLimit withdrawalLimit(double amount, double balance) {
+  final diff = toCents(amount) - toCents(balance);
+  return diff < 0
+      ? WithdrawalLimit.below
+      : diff == 0
+      ? WithdrawalLimit.full
+      : WithdrawalLimit.debt;
+}
+
+Future<WithdrawalLimit?> confirmSalaryLimit(
+  BuildContext context,
+  Repositories repos,
+  String employeeId,
+  String date,
+  double amount,
+) async {
+  final emp = repos.employees.getById(employeeId);
+  if (emp == null) throw const WithdrawalDenied('اختر موظفًا نشطًا');
+  final cfg = repos.settings.get('app.config') as Map?;
+  final balance = salaryView(
+    repos,
+    cfg?['salaryCarryover'] == true,
+    date.substring(0, 7),
+    emp,
+  ).remaining;
+  final level = withdrawalLimit(amount, balance);
+  if (level == WithdrawalLimit.below) return level;
+  final debt = level == WithdrawalLimit.debt;
+  final allowed = !debt || cfg?['salaryOverdraft'] == true;
+  final ok = await showDialog<bool>(
+    context: context,
+    barrierDismissible: false,
+    builder: (ctx) => AlertDialog(
+      key: const Key('salary-limit-dialog'),
+      icon: const Icon(Icons.account_balance_wallet_outlined),
+      title: Text(debt ? 'تجاوز حد الراتب' : 'سحب كامل الراتب المتبقي'),
+      content: Text(
+        !allowed
+            ? (balance <= 0
+                  ? 'تم سحب الراتب بالكامل'
+                  : 'المبلغ يتجاوز المتبقّي من الراتب')
+            : debt
+            ? 'سيُسجّل المبلغ الزائد دينًا على الموظف. هل توافق على السحب؟'
+            : 'لن يتبقّى رصيد من الراتب بعد هذه العملية. هل توافق على السحب؟',
+      ),
+      actions: [
+        if (allowed)
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('إلغاء'),
+          ),
+        FilledButton(
+          onPressed: () => Navigator.pop(ctx, allowed),
+          child: const Text('موافق'),
+        ),
+      ],
+    ),
+  );
+  return ok == true ? level : null;
+}
+
 /// The expense IS the withdrawal. Validate inside the same write transaction,
 /// including on a second save after the closed-day prompt.
 bool saveWithdrawal(
@@ -75,6 +139,7 @@ bool saveWithdrawal(
   required double amount,
   required String payment,
   required String note,
+  WithdrawalLimit? approved,
 }) {
   var debt = false;
   repos.db.transaction(() {
@@ -100,6 +165,9 @@ bool saveWithdrawal(
       allowDebt: cfg?['salaryOverdraft'] == true,
     );
     if (!check.ok) throw WithdrawalDenied(check.error!);
+    if (approved != null && approved != withdrawalLimit(amount, balance)) {
+      throw const WithdrawalDenied('تغيّر الرصيد. راجع السحب مرة أخرى');
+    }
     debt = toCents(amount) > toCents(balance);
     final id = genId();
     repos.expenses.upsertLocal({

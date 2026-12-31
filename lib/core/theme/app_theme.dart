@@ -77,6 +77,8 @@ abstract final class BrandColors {
   static Color get redText => darkMode ? const Color(0xFFFF8A80) : red;
 
   static const green = Color(0xFF1E7A52); // --green
+  static const expense = Color(0xFF97534D);
+  static Color get expenseInk => darkMode ? const Color(0xFFE7ADA5) : const Color(0xFF894C48);
   static const red = Color(0xFFC0392B); // --red
   static const orange = Color(0xFFB8860B); // --orange
 

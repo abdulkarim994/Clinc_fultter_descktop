@@ -60,7 +60,9 @@ Row normalizeServerRow(String entity, Row rec) {
       rec['patient_name'] = name;
     }
     final link = t(rec['patient_name']);
-    if (t(rec['patient_id']).isEmpty && link.isNotEmpty) {
+    if ((entity=='appointments'||entity=='queue_patients') && rec['freeBooking']==1) {
+      rec['patient_id']='';
+    } else if (t(rec['patient_id']).isEmpty && link.isNotEmpty) {
       rec['patient_id'] = link;
     }
   } else if (entity == 'patients') {
