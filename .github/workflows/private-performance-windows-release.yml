@@ -1,7 +1,7 @@
 name: Private performance Windows x64 Release
 on:
   push:
-    branches: ['dot/build-windows-20261231-36d836d']
+    branches: ['dot/build-windows-20261231-249773a']
     paths: ['.github/workflows/private-performance-windows-release.yml']
 permissions:
   contents: read
@@ -9,10 +9,10 @@ concurrency:
   group: private-performance-windows-${{ github.ref }}
   cancel-in-progress: false
 env:
-  SOURCE_SHA: '36d836d390105194838a71d09a085746923a594b'
+  SOURCE_SHA: '249773a360d59d7c5c58d2b575860815a3f6e082'
 jobs:
   release:
-    if: github.repository == 'abdulkarim994/Clinc_fultter_descktop' && github.ref == 'refs/heads/dot/build-windows-20261231-36d836d'
+    if: github.repository == 'abdulkarim994/Clinc_fultter_descktop' && github.ref == 'refs/heads/dot/build-windows-20261231-249773a'
     runs-on: windows-latest
     timeout-minutes: 55
     steps:
@@ -22,7 +22,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: '36d836d390105194838a71d09a085746923a594b'
+          ref: '249773a360d59d7c5c58d2b575860815a3f6e082'
           path: source
           persist-credentials: false
       - name: Verify pinned unmodified source
@@ -104,7 +104,7 @@ jobs:
       - name: Upload encrypted Windows artifact only
         uses: actions/upload-artifact@v4
         with:
-          name: encrypted-performance-windows-x64-36d836d
+          name: encrypted-performance-windows-x64-249773a
           path: ${{ runner.temp }}/clinic-windows-private.zip.cms
           if-no-files-found: error
           compression-level: 0
