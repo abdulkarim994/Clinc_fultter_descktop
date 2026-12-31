@@ -1,37 +1,33 @@
 /// منطق الرواتب — دوالٌّ نقيّة قابلة للاختبار بلا واجهة ولا قاعدة.
 library;
 
+import '../../core/money.dart';
+
 /// المتبقّي من راتب موظفٍ في شهر = الراتب الأساسي − مجموع سحوبات الشهر.
-///
-///  يُحسب من سحوبات الشهر وحده، فيصفّر تلقائياً مطلع كل شهر. لا يُقصد أن
-///  يكون سالباً (السحب فوق المتبقّي ممنوع في [validateWithdrawal])، لكنه
-///  يُحسب رياضياً كما هو ليكشف أي بيانات قديمة غير متّسقة.
+/// القيمة السالبة تمثّل دين الموظف عند تفعيل السحب الزائد.
 double salaryRemaining({
   required double baseSalary,
   required double withdrawnThisMonth,
-}) =>
-    baseSalary - withdrawnThisMonth;
+}) => fromCents(toCents(baseSalary) - toCents(withdrawnThisMonth)).toDouble();
 
 /// نتيجة التحقّق من سحبٍ مقترح.
 typedef WithdrawalCheck = ({bool ok, String? error});
 
 /// هل يُسمح بسحب [amount] من راتبٍ متبقّيه هذا الشهر [remaining]؟
-///
-///  القرار المثبَّت (المالك): تُسمح عدّة سحوبات خلال الشهر ما دام مجموعها
-///  لا يتجاوز راتب الشهر — أي لا يتجاوز السحبُ الواحد المتبقّي الحالي. وأي
-///  تجاوز **يُمنع** (السقف = راتب الشهر).
 WithdrawalCheck validateWithdrawal({
   required double amount,
   required double remaining,
+  bool allowDebt = false,
 }) {
   if (!amount.isFinite || amount <= 0) {
     return (ok: false, error: 'أدخل مبلغاً أكبر من صفر');
   }
-  if (amount > remaining + 1e-6) {
+  if (!allowDebt && toCents(amount) > toCents(remaining)) {
     return (
       ok: false,
-      error:
-          'المبلغ يتجاوز المتبقّي المتاح (${remaining.toStringAsFixed(2)})',
+      error: remaining <= 0
+          ? 'تم سحب الراتب بالكامل'
+          : 'المبلغ يتجاوز المتبقّي من الراتب',
     );
   }
   return (ok: true, error: null);
@@ -59,7 +55,7 @@ double salaryRemainingPolicy({
   required double withdrawnThisMonth,
   required int monthsElapsed,
   required double cumulativeWithdrawn,
-}) =>
-    carryover
-        ? baseSalary * monthsElapsed - cumulativeWithdrawn
-        : baseSalary - withdrawnThisMonth;
+}) => fromCents(
+  toCents(baseSalary) * (carryover ? monthsElapsed : 1) -
+      toCents(carryover ? cumulativeWithdrawn : withdrawnThisMonth),
+).toDouble();

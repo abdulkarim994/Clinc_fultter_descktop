@@ -96,6 +96,15 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(Key('group-$id')), warnIfMissed: false);
     await settle(tester);
+    if(id=='extraRevenue'){
+      await tester.ensureVisible(find.byKey(const Key('group-analysis')));
+      await tester.tap(find.byKey(const Key('group-analysis')));
+      await settle(tester);
+      final editor=find.text('تعديل السعر وفترة التكرار');
+      await tester.ensureVisible(editor);
+      await tester.tap(editor);
+      await settle(tester);
+    }
   }
 
   group('م179 — الخيارات المحذوفة', () {

@@ -21,8 +21,10 @@ Map<String, Object?> _tri(Map<String, Object?> cfg) =>
 
 /// هل الميزة مفعّلة؟ الافتراضي معطّلة حتى يفعّلها المالك من الإعدادات —
 /// فلا يظهر الخيار في نموذجَي الإضافة قبل قرارٍ صريح.
+bool triArchived(Map<String,Object?> cfg)=>_tri(cfg)['archived']==true;
+
 bool triAnalysesEnabled(Map<String, Object?> cfg) =>
-    _tri(cfg)['enabled'] == true;
+    !triArchived(cfg)&&_tri(cfg)['enabled'] == true;
 
 /// السعر الافتراضي الثابت. صفرٌ إن لم يُضبط بعد — ومسار الحفظ يرفض
 /// أي تحليلٍ بسعرٍ ≤ 0 أصلاً (حارس record_saver القائم)، فلا صفوف شبح.

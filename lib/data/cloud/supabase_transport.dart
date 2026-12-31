@@ -16,6 +16,7 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 
+import '../audit/recycle_bin.dart' show RecycleApi;
 import '../sync/archive/cold_archive.dart' show ArchiveTransport;
 import '../sync/audit_push.dart' show AuditTransport;
 import '../sync/error_push.dart' show ErrorTransport;
@@ -50,6 +51,7 @@ bool isMissingRpcFunction(Object e) {
 
 class SupabaseTransport
     implements
+        RecycleApi,
         BootstrapWindowTransport,
         MoneySnapshotTransport,
         MoneyComputeTransport,
@@ -128,6 +130,8 @@ class SupabaseTransport
 
   final http.Client _http;
   final Duration timeout;
+
+  @override Future<Object?> recycle(Map<String,Object?> request)=>_rpc('recycle_v7',{'request':request});
 
   Future<Map<String, Object?>> ownerHealth() async {
     final data = await _rpc('owner_health_v6', const {});

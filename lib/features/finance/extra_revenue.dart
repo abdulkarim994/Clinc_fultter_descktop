@@ -72,13 +72,29 @@ String revenueId(RevenueRow row) {
 class RevenueType {
   final String id, name;
   final num price;
-  final bool enabled, pharmacy;
+  final bool enabled, pharmacy, analysis, archived;
+  String get group => pharmacy
+      ? 'pharmacy'
+      : (id == triRevenueId || analysis)
+      ? 'analysis'
+      : 'imaging';
+  RevenueType status(bool active, {bool remove = false}) => RevenueType(
+    id,
+    name,
+    price,
+    active,
+    pharmacy: pharmacy,
+    analysis: analysis,
+    archived: remove,
+  );
   const RevenueType(
     this.id,
     this.name,
     this.price,
     this.enabled, {
     this.pharmacy = false,
+    this.analysis = false,
+    this.archived = false,
   });
 
   RevenueRow toJson() => {
@@ -86,18 +102,21 @@ class RevenueType {
     'price': price,
     'enabled': enabled,
     if (pharmacy) 'kind': 'pharmacy',
+    if (analysis) 'kind': 'analysis',
+    if (archived) 'archived': true,
   };
 }
 
 Map<String, RevenueType> revenueTypes(RevenueRow cfg) {
   final raw = cfg[revenueTypesKey];
   final out = {
-    triRevenueId: RevenueType(
-      triRevenueId,
-      kTriAnalysesName,
-      triAnalysesPrice(cfg),
-      triAnalysesEnabled(cfg),
-    ),
+    if (!triArchived(cfg))
+      triRevenueId: RevenueType(
+        triRevenueId,
+        kTriAnalysesName,
+        triAnalysesPrice(cfg),
+        triAnalysesEnabled(cfg),
+      ),
   };
   if (raw is Map) {
     for (final e in raw.entries) {
@@ -106,6 +125,7 @@ Map<String, RevenueType> revenueTypes(RevenueRow cfg) {
       if (id is! String || id == triRevenueId || id.isEmpty || value is! Map) {
         continue;
       }
+      if (value['archived'] == true) continue;
       final name = '${value['name'] ?? ''}'.trim();
       if (name.isNotEmpty) {
         out[id] = RevenueType(
@@ -114,6 +134,7 @@ Map<String, RevenueType> revenueTypes(RevenueRow cfg) {
           jsNumOr0(value['price']),
           value['enabled'] == true,
           pharmacy: value['kind'] == 'pharmacy',
+          analysis: value['kind'] == 'analysis',
         );
       }
     }
@@ -139,6 +160,21 @@ String? revenueTypeError(RevenueRow cfg, RevenueType type) {
 }
 
 RevenueRow withRevenueType(RevenueRow cfg, RevenueType type) {
+  if (type.id == triRevenueId) {
+    return {
+      ...cfg,
+      kTriAnalysesCfgKey: {
+        ...triCfgWrite(
+          cfg,
+          price: type.price,
+          enabled: type.enabled && !type.archived,
+          repeatMonths: triRepeatMonths(cfg),
+          today: getCurrentDate(),
+        ),
+        'archived': type.archived,
+      },
+    };
+  }
   final error = revenueTypeError(cfg, type);
   if (error != null) throw ArgumentError(error);
   return {
@@ -210,6 +246,7 @@ RevenueRow revenueRecord({
     'isAnalysis': 1,
     'payment': payment,
     'amount': total,
+    if (!type.pharmacy && !same) 'extraRevenueKind': type.group,
     if (type.pharmacy) ...{
       'extraRevenueKind': 'pharmacy',
       'extraRevenueQuantity': quantity,

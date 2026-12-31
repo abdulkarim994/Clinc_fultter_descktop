@@ -3076,22 +3076,12 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                                           isDesktopUi(context) && w >= 560;
                                       // أعمدةُ بطاقات المعالجات تتبع العرض المتاح
                                       // فعلاً — «استغلال مساحة الشاشة بشكل أفضل».
-                                      final cols = w >= 900
-                                          ? 5
-                                          : w >= 700
-                                          ? 4
-                                          : 3;
-                                      // ونسبةُ الخلية أعرض على الكمبيوتر ⇒ أقصر.
-                                      final ratio =
-                                          (wide ? 2.1 : 1.7) /
-                                          math.pow(
-                                            MediaQuery.textScalerOf(
-                                                  ctx,
-                                                ).scale(10) /
-                                                10,
-                                            1.3,
-                                          );
-                                      final debtColor = agg.debtRemaining > 0
+                                      final scale=MediaQuery.textScalerOf(ctx).scale(12)/12;
+                                          final maxCols=((w-22)/(110*scale.clamp(1,1.5))).floor().clamp(2,6);
+                                          final rows=(cards.length/maxCols).ceil();
+                                          final cols=rows==0?1:(cards.length/rows).ceil();
+                                          final cellHeight=(26+40*scale).ceilToDouble();
+                                          final debtColor = agg.debtRemaining > 0
                                           ? GlassColors.of(context).red
                                           : (GlassColors.active(context)
                                                 ? GlassColors.of(context).green
@@ -3336,7 +3326,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                                                 crossAxisSpacing: 6,
                                                 // م41 — الخلية تطول مع تكبير الخط:
                                                 // لا قص.
-                                                childAspectRatio: ratio,
+                                                mainAxisExtent: cellHeight,
                                                 children: [
                                                   for (final c in cards)
                                                     _tcCard(c, n),
@@ -5439,8 +5429,9 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
           // م202 — علمُ الإبراز في المفتاح: عقدٌ ظاهرٌ يُختبَر بلا تنقيبٍ
           // في شجرة الديكور (الحاويةُ الداخلية قد تتغير بإعادة تصميم).
           key: emphasize ? const Key('pp-emph') : null,
+          height:22+MediaQuery.textScalerOf(context).scale(22),
           margin: const EdgeInsets.symmetric(horizontal: 3),
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
           decoration: BoxDecoration(
             color: color.withValues(alpha: emphasize ? .11 : .06),
             borderRadius: BorderRadius.circular(10),
@@ -5466,11 +5457,11 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                 ),
               ),
               const SizedBox(width: 6),
-              const Spacer(),
+
               // الأرقام بأرقامٍ جدولية: أعمدةُ المبالغ تتراصف عمودياً فتُقرأ
               // مقارنةً لا قراءةً منفردة — وهو ما يعني «ترتيب الأرقام
               // والمبالغ بشكل احترافي».
-              Flexible(
+              Expanded(
                 child: FittedBox(
                   fit: BoxFit.scaleDown,
                   alignment: AlignmentDirectional.centerEnd,
@@ -5523,7 +5514,8 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
         borderRadius: BorderRadius.circular(12),
         onTap: onTap,
         child: Container(
-          margin: const EdgeInsets.symmetric(horizontal: 2),
+          height:24+MediaQuery.textScalerOf(context).scale(42),
+          margin: const EdgeInsets.symmetric(horizontal: 3),
           padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 4),
           decoration: BoxDecoration(
             color: color.withValues(alpha: .07),
@@ -5534,7 +5526,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
           // أسطرٍ في بطاقةٍ لثلاث كلمات كان إهداراً للشاشة العمودية —
           // والمالك طلب «بطاقات أصغر ومعلومات مرتبة بشكل مختصر».
           child: Column(
-            mainAxisSize: MainAxisSize.min,
+            mainAxisAlignment:MainAxisAlignment.center,
             children: [
               Text(
                 label,
@@ -5608,14 +5600,14 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                 color: colors.$3,
               ),
             ),
-            Text(
+            FittedBox(fit:BoxFit.scaleDown,child:Text(
               n(c.paidTotal),
               style: TextStyle(
                 fontSize: 13,
                 fontWeight: FontWeight.w900,
                 color: colors.$3,
               ),
-            ),
+            )),
           ],
         ),
       ),

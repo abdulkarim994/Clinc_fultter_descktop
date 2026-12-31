@@ -17,6 +17,7 @@ import '../../core/display_prefs.dart'
 import '../../core/money.dart' show fromCents, toCents;
 import '../../core/utils/js_compat.dart' show getCurrentDate, jsNow;
 import '../../core/widgets/double_confirm.dart' show confirmDelete;
+import '../../data/audit/recycle_bin.dart' show recycleSingle;
 import '../../data/audit/audit_trail.dart' show recordAudit;
 import '../../data/license/clinic_access.dart'
     show ClinicReadonlyException, SubscriptionReadOnlyException;
@@ -75,6 +76,10 @@ const _fxNum = 6,
     _fxPaid = 17,
     _fxRem = 17;
 
+class LedgerChrome extends Notification {
+  const LedgerChrome(this.hidden);
+  final bool hidden;
+}
 class DailyIncomeScreen extends ConsumerStatefulWidget {
   const DailyIncomeScreen({super.key});
 
@@ -86,6 +91,7 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
   final _searchCtl = TextEditingController();
   String _query = '';
   final Set<String> _clinics = {};
+  final _revenueGroups=<String>{};
   final Set<String> _payments = {};
   bool _onlyRemaining = false;
   // م113 — الافتراضي: الأحدث أولاً (خيارات الفرز باقية كاملة).
@@ -112,7 +118,7 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
   }
 
   int get _activeFilters =>
-      _clinics.length + _payments.length + (_onlyRemaining ? 1 : 0);
+      _revenueGroups.length + _clinics.length + _payments.length + (_onlyRemaining ? 1 : 0);
 
   @override
   Widget build(BuildContext context) {
@@ -148,7 +154,7 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
       filterLedgerRows(
         all,
         nameQuery: _query,
-        clinics: _clinics,
+        clinics: _clinics,revenueGroups:_revenueGroups,
         payments: _payments,
         onlyRemaining: _onlyRemaining,
         period: _period,
@@ -156,7 +162,7 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
       ),
       _sort,
     );
-    final expenseRows = _showExpenses
+    final expenseRows = _revenueGroups.isEmpty && _showExpenses
         ? _todayExpenseRows(_period, _query, day)
         : const <LedgerRow>[];
     final rows = [...income, ...expenseRows];
@@ -169,9 +175,7 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
     // المنتصف»): منطقةُ السحب تغلّف **البطاقةَ والجدولَ معاً** — منطقةَ
     // المحتوى كاملةً. خاملةٌ تماماً حتى التسليح، والتمريرُ العموديُّ
     // والبحثُ والفلاترُ والأزرارُ لا تُمسّ في الحالَين.
-    return LedgerSwipeArea(
-      child: Column(
-        children: [
+    final controls=Column(mainAxisSize:MainAxisSize.min,children:[
           LedgerDayGestures(
             child: _Header(
               date: day,
@@ -187,31 +191,26 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
           _periodBar(compact: mobileDailyCompactTable),
           if (_activeFilters > 0) _activeChips(),
           // م357 — منطقةُ السحب تشمل الجدولَ أيضاً (وسطُ الشاشة).
-          Expanded(
-            child: (all.isEmpty && expenseRows.isEmpty)
-                ? _empty(
-                    day == getCurrentDate()
-                        ? 'لا دخل مسجّل اليوم'
-                        : 'لا دخل مسجّل في هذا اليوم',
-                    'اضغط زر «+» لإضافة زيارة أو دفعة.',
-                  )
-                : (rows.isEmpty
-                      ? _empty('لا نتائج', 'جرّب تعديل البحث أو الفلاتر.')
-                      : _LedgerTable(
-                          rows: rows,
-                          onRowMenu: _openRowMenu,
-                          compact: mobileDailyCompactTable,
-                          showRemaining: _showRemainingColumn,
-                          // م444/ج — الاسم المختصر يملك مرساة الإشعار بنفسه
-                          // داخل _LedgerRowTile، لا من سياق الجدول الخارجي.
-                        )),
-          ),
-        ],
-      ),
-    );
+    ]);
+    return LedgerSwipeArea(child:NotificationListener<ScrollUpdateNotification>(
+      onNotification:(e){
+        if(e.depth!=0||e.metrics.axis!=Axis.vertical||e.metrics.outOfRange)return false;
+        final delta=e.scrollDelta??0;
+        if(delta.sign!=_distance.sign)_distance=0;
+        _distance+=delta;
+        if(e.metrics.pixels<=4 || _distance.abs()>12){
+          LedgerChrome(_distance>0&&e.metrics.pixels>4).dispatch(context);_distance=0;
+        }
+        return false;
+      },
+      child:_LedgerTable(rows:rows,onRowMenu:_openRowMenu,compact:mobileDailyCompactTable,
+        controls:controls,showRemaining:_showRemainingColumn,
+        empty:rows.isNotEmpty?null:(all.isEmpty && expenseRows.isEmpty)?
+          _empty(day == getCurrentDate()?'لا دخل مسجّل اليوم':'لا دخل مسجّل في هذا اليوم','اضغط زر «+» لإضافة زيارة أو دفعة.'):
+          _empty('لا نتائج','جرّب تعديل البحث أو الفلاتر.'))));
   }
+  double _distance=0;
 
-  /// صفوف مصروفات اليوم (خصمٌ من الدخل) — تُلحَق بالجدول حين تُفعّل.
   List<LedgerRow> _todayExpenseRows(
     LedgerPeriod? period,
     String query, [
@@ -962,7 +961,7 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
         reason: 'حذف مصروف «${row.name}» بمبلغ ${formatNumber(row.value)}',
       );
       if (signer == null || !mounted) return;
-      repos.expenses.delete(row.id);
+      recycleSingle(repos.expenses,row.id);
       recordAudit(
         repos.db,
         action: 'expense.delete',
@@ -1552,6 +1551,7 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
         scrollDirection: Axis.horizontal,
         padding: const EdgeInsets.symmetric(horizontal: 12),
         children: [
+          for(final g in _revenueGroups)chip(g,()=>setState(()=>_revenueGroups.remove(g))),
           for (final c in _clinics)
             chip(c, () => setState(() => _clinics.remove(c))),
           for (final p in _payments)
@@ -1562,7 +1562,7 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
             padding: const EdgeInsets.only(left: 6),
             child: TextButton(
               onPressed: () => setState(() {
-                _clinics.clear();
+                _clinics.clear();_revenueGroups.clear();
                 _payments.clear();
                 _onlyRemaining = false;
               }),
@@ -1579,10 +1579,10 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
     List<String> payOpts,
   ) async {
     // نسخ محلية تُطبَّق عند الضغط.
-    final clinics = {..._clinics};
+    final clinics = {..._clinics}; final groups={..._revenueGroups};
     final payments = {..._payments};
     var onlyRem = _onlyRemaining;
-    await showModalBottomSheet<void>(
+    final applied=await showModalBottomSheet<bool>(isScrollControlled:true,useSafeArea:true,
       context: context,
       backgroundColor: GlassColors.of(context).surface,
       shape: const RoundedRectangleBorder(
@@ -1620,7 +1620,7 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
                   ),
                 ],
               );
-          return Padding(
+          return SingleChildScrollView(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -1638,6 +1638,7 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
                 ),
                 if (clinicOpts.isNotEmpty)
                   section('العيادة', clinicOpts, clinics),
+                section('الإيرادات الإضافية',revenueFilters,groups),
                 if (payOpts.isNotEmpty)
                   section('طريقة الدفع', payOpts, payments),
                 SwitchListTile(
@@ -1656,7 +1657,7 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
                     Expanded(
                       child: OutlinedButton(
                         onPressed: () => setLocal(() {
-                          clinics.clear();
+                          clinics.clear();groups.clear();
                           payments.clear();
                           onlyRem = false;
                         }),
@@ -1667,7 +1668,7 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
                     Expanded(
                       child: FilledButton(
                         key: const Key('daily-filter-apply'),
-                        onPressed: () => Navigator.pop(sheetCtx),
+                        onPressed: () => Navigator.pop(sheetCtx,true),
                         child: const Text('تطبيق'),
                       ),
                     ),
@@ -1679,7 +1680,9 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
         },
       ),
     );
+    if(!mounted||applied!=true)return;
     setState(() {
+      _revenueGroups..clear()..addAll(groups);
       _clinics
         ..clear()
         ..addAll(clinics);
@@ -2191,11 +2194,12 @@ String _ledgerColumnLabel(_LedgerColumn column, {required bool compact}) {
 
 class _LedgerTable extends StatelessWidget {
   const _LedgerTable({
-    required this.rows,
+    required this.rows,required this.controls,required this.empty,
     required this.compact,
     required this.showRemaining,
     this.onRowMenu,
   });
+  final Widget controls;final Widget? empty;
   final List<LedgerRow> rows;
   final bool compact;
   final bool showRemaining;
@@ -2220,15 +2224,14 @@ class _LedgerTable extends StatelessWidget {
         seqs.add('$s');
       }
     }
-    return Column(
+    return CustomScrollView(
       key: Key(compact ? 'daily-table-compact' : 'daily-table-old'),
-      children: [
-        _HeaderRow(columns: columns, compact: compact),
-        Expanded(
-          child: ListView.builder(
-            padding: EdgeInsets.only(
-              bottom: GlassColors.active(context) ? 88 : 24,
-            ),
+      slivers:[
+        SliverFloatingHeader(child:DecoratedBox(decoration:BoxDecoration(color:Theme.of(context).scaffoldBackgroundColor),child:controls)),
+        if(empty!=null)SliverFillRemaining(hasScrollBody:false,child:empty) else ...[
+        PinnedHeaderSliver(child:_HeaderRow(columns: columns, compact: compact)),
+        SliverPadding(padding:EdgeInsets.only(bottom:184+MediaQuery.paddingOf(context).bottom),
+          sliver:SliverList.builder(
             itemCount: rows.length,
             itemBuilder: (_, i) => _LedgerRowTile(
               row: rows[i],
@@ -2240,7 +2243,7 @@ class _LedgerTable extends StatelessWidget {
             ),
           ),
         ),
-      ],
+      ]],
     );
   }
 }

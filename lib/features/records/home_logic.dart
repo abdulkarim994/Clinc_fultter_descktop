@@ -911,6 +911,7 @@ bool medicalHasData(Object? m) {
 //  بالدين المرتبط (القيمة=الإجمالي، المدفوع=المسدَّد، المتبقي=المتبقي)؛ دفعةُ
 //  دينٍ ⇒ القيمة=المدفوع=مبلغ الدفعة والمتبقي=متبقي دينها بعدها.
 
+const revenueFilters=['الصور والأشعة','الصيدلية','التحاليل الثلاثية'];
 class LedgerRow {
   const LedgerRow({
     required this.name,
@@ -924,7 +925,7 @@ class LedgerRow {
     this.isExpense = false,
     this.method = '',
     this.id = '',
-    this.kind = '',
+    this.kind = '',this.revenueGroup='',
     this.phone = '',
     this.patientId = '',
     this.by = '',
@@ -945,7 +946,7 @@ class LedgerRow {
   /// [id] معرف الكيان، [kind] نوعه: r سجل، p تركيبة، dp دفعة دين،
   /// e مصروف، و[phone] هاتف السجل إن وُجد (للزيارة السريعة).
   final String id;
-  final String kind;
+  final String kind,revenueGroup;
   bool get isExtraRevenue => kind == 'revenue';
   final String phone;
   final String patientId;
@@ -1224,6 +1225,7 @@ List<LedgerRow> todayLedgerRows(
       rows.add(LedgerRow(
         id: id,
         kind: 'revenue',
+        revenueGroup:pharmacyReceipt(r)?revenueFilters[1]:(revenueId(r)==triRevenueId||r['extraRevenueKind']=='analysis')?revenueFilters[2]:revenueFilters[0],
         name: patient.isEmpty ? 'إيراد إضافي' : patient,
         service: receiptDescription(r),
         clinic: revenueClinic(r).isEmpty ? 'المركز' : revenueClinic(r),
@@ -1696,6 +1698,7 @@ List<LedgerRow> filterLedgerRows(
   List<LedgerRow> rows, {
   String nameQuery = '',
   Set<String> clinics = const {},
+  Set<String> revenueGroups=const {},
   Set<String> payments = const {},
   bool onlyRemaining = false,
   LedgerPeriod? period,
@@ -1723,7 +1726,7 @@ List<LedgerRow> filterLedgerRows(
       method: sub.length == 1 ? sub.keys.first : r.method,
       payParts: sub.length > 1 ? sub : const {},
       id: r.id,
-      kind: r.kind,
+      kind: r.kind,revenueGroup:r.revenueGroup,
       phone: r.phone,
       patientId: r.patientId,
       by: r.by,
@@ -1744,6 +1747,7 @@ List<LedgerRow> filterLedgerRows(
     for (final r in rows)
       if ((q.isEmpty || r.name.contains(q) || (r.isExtraRevenue && r.service.contains(q))) &&
           (clinics.isEmpty || clinics.contains(r.clinic)) &&
+          (revenueGroups.isEmpty || revenueGroups.contains(r.revenueGroup)) &&
           payMatch(r) &&
           (!onlyRemaining || r.remaining > 0) &&
           (period == null ||

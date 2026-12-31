@@ -498,6 +498,7 @@ void main() {
           },
         ),
       );
+      await tap('group-imaging');
       await tap('add-revenue-type');
       await t.enterText(key('revenue-type-name'), opg.name);
       await t.enterText(key('revenue-type-price'), '١٢٠٫٣٥');
@@ -505,6 +506,8 @@ void main() {
       final type = revenueTypes(c.read(appConfigProvider)).values.last;
       expect(type.name, opg.name);
       expect(type.price, 120.35);
+      await tap('revenue-groups');
+      await tap('group-pharmacy');
       await tap('add-pharmacy-item');
       await t.enterText(key('revenue-type-name'), pharmacy.name);
       await t.enterText(key('revenue-type-price'), '12.35');

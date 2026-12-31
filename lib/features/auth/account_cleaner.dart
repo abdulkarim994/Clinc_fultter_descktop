@@ -28,6 +28,7 @@ library;
 
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:path/path.dart' as p;
 
@@ -322,6 +323,10 @@ PendingCounts _count(LocalDb db, bool Function(Row row) include) {
       }
     }
   }
+  for(final row in db.query(
+    "SELECT user_id AS owner_uid FROM sync_meta g WHERE key GLOB 'local.trash.v1.*' AND NOT EXISTS(SELECT 1 FROM sync_meta r WHERE r.key='local.trash.ack.'||g.key AND r.user_id=g.user_id)")){
+    if(include(row))dirty++;
+  }
   // Older clients also left queued work without a live dirty row.
   // A placeholder row without a payload or identifier is not a mutation.
   for (final item in db.query(
@@ -441,7 +446,7 @@ List<String> accountTablesOf(LocalDb db) {
 }
 
 bool _isAccountTable(String name, Set<String> virtuals) {
-  if (name.isEmpty || name == 'metadata') return false;
+  if (name.isEmpty || name == 'metadata'||name==_sealed) return false;
   if (name.startsWith('sqlite_')) return false;
   for (final v in virtuals) {
     if (name != v && name.startsWith('${v}_')) return false; // جدول ظلّ
@@ -568,4 +573,91 @@ AccountWipeReport? resumePendingAccountWipe(
   final report = wipeAccountLocalData(db, dataDir: dataDir);
   if (report.blocked) clearAccountWipeMarker(db);
   return report;
+}
+
+
+// Stored in the same SQLCipher database, outside every active sync query.
+// Only an explicit logout can arm a switch. An ambiguous legacy owner, an I/O
+// error or an unknown schema fails closed without dropping the original work.
+const _sealed='signed_out_outbox_v1';
+const signOutOwnerKey='local.signed_out_actor';
+void _ensureVault(LocalDb db)=>db.execute('CREATE TABLE IF NOT EXISTS $_sealed(actor TEXT NOT NULL,kind TEXT NOT NULL, payload BLOB NOT NULL)');
+
+void parkSignedOutWork(LocalDb db,String actor,String dataDir){
+  if(actor.isEmpty||db.queryFirst('SELECT value FROM sync_meta WHERE key=?',[signOutOwnerKey])?['value']!=actor)throw StateError('invalid session');
+  db.transaction((){
+    _ensureVault(db);
+    if(db.queryFirst('SELECT 1 FROM $_sealed WHERE actor=?',[actor])!=null) throw StateError('unfinished recovery');
+    void put(String kind,Object data)=>db.execute('INSERT INTO $_sealed VALUES(?,?,?)',[actor,kind,data]);
+    void save(String table,Row row){
+      put(table,jsonEncode(row.map((k,v)=>MapEntry(k,v is Uint8List?{'bytes':base64Encode(v)}:v))));
+    }
+    final uploads=countAccountPending(db).uploads;
+    for(final table in syncEntities){
+      final predicate='(${pendingWhere(db,table)})'+(table=='xrays'?" OR (upload_status='pending' AND IFNULL(_deleted,0)=0)":'');
+      for(final row in db.query('SELECT * FROM "$table" WHERE $predicate')){
+        if(row['owner_uid']!=actor)throw StateError('owner mismatch');
+        save(table,row);
+        final shadow=db.queryFirst('SELECT * FROM sync_meta WHERE key=?',['shadow:$table:${row['id']}']);
+        if(shadow!=null)save('sync_meta',shadow);
+      }
+      db.execute('DELETE FROM "$table" WHERE $predicate');
+    }
+    for(final table in ['sync_queue','pending_uploads','audit_events']){
+      final filter=table=='audit_events'?'pushed=0':"COALESCE(status,'pending') NOT IN ('done','synced','uploaded')";
+      for(final row in db.query('SELECT * FROM $table WHERE $filter')){
+        final owner=row['user_id']??row['actor_uid'];
+        if(owner!=null && owner!=''&&owner!=actor)throw StateError('queue mismatch');
+        save(table,row);
+      }
+      db.execute('DELETE FROM $table WHERE $filter');
+    }
+    const filter="key IN ('sync.attempts','sync.attemptVersions','sync.quarantine','sync.failures.v2') OR key GLOB 'local.trash.*' OR key GLOB 'local.form.*' OR key GLOB 'local.visit.*' OR key GLOB 'local.revenue.*' OR key GLOB 'xray.upload.*' OR key IN ('dental_deleted_xray_keys','dental_xray_pending_deletes')";
+    for(final row in db.query("SELECT * FROM sync_meta WHERE $filter")){
+      if(row['user_id']!=''&&row['user_id']!=null&&row['user_id']!=actor)throw StateError('metadata owner mismatch');
+      save('sync_meta',row);
+    }
+    db.execute('DELETE FROM sync_meta WHERE $filter');
+    if(uploads>0){
+      final dir=Directory(p.join(dataDir,'xray_images'));
+      closeVaultsIn(dir.path);
+      if(!dir.existsSync())throw StateError('missing image directory');
+      for(final file in dir.listSync(followLinks:false)){
+        if(file is! File)throw StateError('unrecognized image path');
+        put('file:${p.basename(file.path)}',base64Encode(file.readAsBytesSync()));
+      }
+    }
+    markAccountWipePending(db);
+  });
+}
+
+void resumeSignedOutWork(LocalDb db,String actor,String dataDir){
+  if(actor.isEmpty||db.getOwnerUid()!=actor)throw StateError('session mismatch');
+  db.transaction((){
+    db.execute('DELETE FROM sync_meta WHERE key=?',[signOutOwnerKey]);
+    if(db.queryFirst("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",[_sealed])==null)return;
+    final allowed={...syncEntities,'sync_queue','pending_uploads','sync_meta','audit_events'};
+    final columns=<String,Set<String>>{};
+    for(final entry in db.query('SELECT rowid,kind FROM $_sealed WHERE actor=? ORDER BY rowid',[actor])){
+      final table=entry['kind'] as String;
+      final raw=db.queryFirst('SELECT payload FROM $_sealed WHERE rowid=? AND actor=?',[entry['rowid'],actor])!['payload'];
+      if(table.startsWith('file:')){
+        final name=table.substring(5);
+        if(name!=p.basename(name)||name=='.'||name=='..'||name.isEmpty)throw StateError('invalid image');
+        final dir=Directory(p.join(dataDir,'xray_images'))..createSync(recursive:true);
+        File(p.join(dir.path,name)).writeAsBytesSync(base64Decode(raw as String),flush:true);
+        continue;
+      }
+      if(!allowed.contains(table))throw StateError('unsupported table');
+      final row=(jsonDecode(raw as String) as Map).cast<String,Object?>();
+      if(syncEntities.contains(table)&&row['owner_uid']!=actor)throw StateError('foreign edit');
+      final schema=columns.putIfAbsent(table,()=>db.query('PRAGMA table_info("$table")').map((r)=>r['name'] as String).toSet());
+      if(!schema.containsAll(row.keys))throw StateError('schema mismatch');
+      final names=row.keys.map((name)=>'"$name"').join(',');
+      db.execute('INSERT INTO "$table" ($names) VALUES (${List.filled(row.length,'?').join(',')})',
+        [for(final v in row.values)v is Map?base64Decode(v['bytes'] as String):v]);
+      if(db.db.updatedRows!=1)throw StateError('restore failed');
+    }
+    db.execute('DELETE FROM $_sealed WHERE actor=?',[actor]);
+  });
 }

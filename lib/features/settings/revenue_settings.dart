@@ -7,13 +7,37 @@ import '../../core/utils/js_compat.dart';
 import '../../core/utils/uid.dart';
 import '../finance/extra_revenue.dart';
 import '../staff/staff_session.dart';
+import 'analyses3.dart';
 
-class RevenueSettings extends ConsumerWidget {
-  const RevenueSettings({super.key, required this.onSave});
+class RevenueSettings extends ConsumerStatefulWidget {
+  const RevenueSettings({
+    super.key,
+    this.analysisOptions,
+    required this.onSave,
+  });
   final ValueChanged<RevenueType> onSave;
 
+  final Widget Function()? analysisOptions;
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<RevenueSettings> createState() => _SettingsState();
+}
+
+class _SettingsState extends ConsumerState<RevenueSettings> {
+  static const groups = {
+    'imaging': ('الصور والأشعة', Icons.image_search_rounded),
+    'pharmacy': ('الصيدلية', Icons.medication_outlined),
+    'analysis': ('التحاليل الثلاثية', Icons.science_outlined),
+  };
+  String? section;
+  String query = '';
+  int limit = 20;
+  void open(String? next) => setState(() {
+    section = next;
+    query = '';
+    limit = 20;
+  });
+  @override
+  Widget build(BuildContext context) {
     final types = revenueTypes(ref.watch(appConfigProvider));
     final currency = ref.watch(currencyProvider);
     final epoch = ref.watch(accountEpochProvider);
@@ -40,6 +64,7 @@ class RevenueSettings extends ConsumerWidget {
           type: type,
           pharmacy: type?.pharmacy ?? pharmacy,
           suggestion: suggestion,
+          analysis: section == "analysis",
         ),
       );
       if (result == null || !context.mounted || !current()) return;
@@ -59,87 +84,216 @@ class RevenueSettings extends ConsumerWidget {
       }
       ref.read(reposProvider).db.transaction(() {
         draft?.consume();
-        onSave(result);
+        widget.onSave(result);
       });
     }
 
+    void change(RevenueType type, RevenueType next) {
+      if (!current() || !canWrite) return;
+      final latest = revenueTypes(ref.read(appConfigProvider))[type.id];
+      if (latest == null ||
+          latest.name != type.name ||
+          latest.price != type.price ||
+          latest.enabled != type.enabled ||
+          latest.group != type.group) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('تغيّرت القائمة، راجع الصنف مجددًا')),
+        );
+        return;
+      }
+      widget.onSave(next);
+    }
+
+    Future<void> remove(RevenueType type) async {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text('حذف «${type.name}»؟'),
+          content: const Text(
+            'سيختفي الصنف من الإدخال الجديد وتبقى الحركات السابقة وأسعارها كما هي.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('إلغاء'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('حذف'),
+            ),
+          ],
+        ),
+      );
+      if (ok == true) change(type, type.status(false, remove: true));
+    }
+
+    final colors = Theme.of(context).colorScheme;
+    final group = section;
+    if (group == null)
+      return Column(
+        children: [
+          for (final e in groups.entries)
+            Builder(
+              builder: (_) {
+                final rows = types.values.where((t) => t.group == e.key);
+                return Card(
+                  clipBehavior: Clip.antiAlias,
+                  margin: const EdgeInsets.only(bottom: 10),
+                  child: ListTile(
+                    key: Key('group-${e.key}'),
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 6,
+                    ),
+                    leading: CircleAvatar(
+                      backgroundColor: colors.primary.withValues(alpha: .09),
+                      child: Icon(e.value.$2, color: colors.primary),
+                    ),
+                    title: Text(
+                      e.value.$1,
+                      style: const TextStyle(fontWeight: FontWeight.w800),
+                    ),
+                    subtitle: Text(
+                      '${rows.length} صنف  ·  ${rows.where((t) => t.enabled).length} نشط',
+                    ),
+                    trailing: const Icon(Icons.chevron_right_rounded),
+                    onTap: () => open(e.key),
+                  ),
+                );
+              },
+            ),
+        ],
+      );
+    final rows = types.values
+        .where((t) => t.group == group && typeNameKey(t.name).contains(query))
+        .toList();
+    final pharmacy = group == 'pharmacy';
+    final cfg = ref.watch(appConfigProvider);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        for (final pharmacy in [false, true]) ...[
-          if (pharmacy) const Divider(height: 32),
-          Text(
-            pharmacy ? 'الصيدلية' : 'أنواع الإيرادات',
-            style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
+        Row(
+          children: [
+            IconButton(
+              key: const Key('revenue-groups'),
+              onPressed: () => open(null),
+              icon: const Icon(Icons.arrow_back),
+              tooltip: 'الأقسام',
+            ),
+            Expanded(
+              child: Text(
+                groups[group]!.$1,
+                style: const TextStyle(fontWeight: FontWeight.bold),
+              ),
+            ),
+            if (canWrite)
+              FilledButton.icon(
+                key: Key(pharmacy ? 'add-pharmacy-item' : 'add-revenue-type'),
+                onPressed: () => edit(null, pharmacy),
+                icon: const Icon(Icons.add),
+                label: const Text('صنف جديد'),
+              ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        TextField(
+          onChanged: (v) => setState(() {
+            query = typeNameKey(v);
+            limit = 20;
+          }),
+          decoration: const InputDecoration(
+            hintText: 'بحث عن صنف',
+            prefixIcon: Icon(Icons.search),
           ),
-          const SizedBox(height: 4),
-          Text(
-            pharmacy
-                ? 'أضف أصناف البيع وسعر الوحدة. تظهر المبيعات في إيرادات المركز.'
-                : 'يظهر كل نوع في السجلات. إيقافه يمنع الإضافة الجديدة ويحفظ الحركات السابقة وأسعارها.',
-            style: TextStyle(fontSize: 13),
+        ),
+        if (group == 'imaging' && canWrite && query.isEmpty)
+          Wrap(
+            spacing: 8,
+            children: [
+              for (final template in ['صور OPG', 'صور CBCT'])
+                if (!types.values.any(
+                  (t) => typeNameKey(t.name) == typeNameKey(template),
+                ))
+                  ActionChip(
+                    avatar: const Icon(Icons.add, size: 16),
+                    label: Text(template),
+                    onPressed: () => edit(null, false, template),
+                  ),
+            ],
           ),
-          const SizedBox(height: 12),
-          if (!pharmacy && canWrite)
-            Wrap(
-              spacing: 8,
+        if (group == 'analysis' && triArchived(cfg) && canWrite)
+          TextButton.icon(
+            onPressed: () {
+              if (current())
+                widget.onSave(
+                  RevenueType(
+                    triRevenueId,
+                    kTriAnalysesName,
+                    triAnalysesPrice(cfg),
+                    false,
+                  ),
+                );
+            },
+            icon: const Icon(Icons.restore),
+            label: const Text('إعادة صنف التحليل الأساسي'),
+          ),
+        if (rows.isEmpty)
+          const Padding(
+            padding: EdgeInsets.all(20),
+            child: Center(child: Text('لا توجد أصناف مطابقة')),
+          ),
+        for (final type in rows.take(limit))
+          Card(
+            child: Column(
               children: [
-                for (final template in ['صور OPG', 'صور CBCT'])
-                  if (!types.values.any(
-                    (t) => typeNameKey(t.name) == typeNameKey(template),
-                  ))
-                    ActionChip(
-                      avatar: const Icon(Icons.add, size: 16),
-                      label: Text(template),
-                      onPressed: () => edit(null, false, template),
-                    ),
+                ListTile(
+                  key: Key('revenue-type-${type.id}'),
+                  contentPadding: const EdgeInsetsDirectional.only(start: 12),
+                  title: Text(type.name),
+                  subtitle: Text(
+                    '${type.enabled ? "نشط" : "متوقف"} · ${type.price == 0 ? "السعر عند الإدخال" : "${formatEditableAmount(type.price)} $currency"}',
+                  ),
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Switch.adaptive(
+                        value: type.enabled,
+                        onChanged: !canWrite
+                            ? null
+                            : (v) => change(type, type.status(v)),
+                      ),
+                      PopupMenuButton<String>(
+                        enabled: canWrite,
+                        onSelected: (v) =>
+                            v == 'delete' ? remove(type) : edit(type),
+                        itemBuilder: (_) => [
+                          if (type.id != triRevenueId)
+                            const PopupMenuItem(
+                              value: 'edit',
+                              child: Text('تعديل'),
+                            ),
+                          const PopupMenuItem(
+                            value: 'delete',
+                            child: Text('حذف'),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+                if (type.id == triRevenueId && widget.analysisOptions != null)
+                  ExpansionTile(
+                    title: const Text('تعديل السعر وفترة التكرار'),
+                    children: [widget.analysisOptions!()],
+                  ),
               ],
             ),
-          for (final type in types.values.where(
-            (e) => e.id != triRevenueId && e.pharmacy == pharmacy,
-          ))
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              key: ValueKey('revenue-type-${type.id}'),
-              title: Text(type.name),
-              subtitle: Text(
-                !type.enabled
-                    ? 'متوقف'
-                    : type.price == 0
-                    ? 'السعر عند الإدخال'
-                    : '${formatEditableAmount(type.price)} $currency',
-              ),
-              leading: IconButton(
-                tooltip: 'تعديل النوع',
-                icon: const Icon(Icons.edit_outlined),
-                onPressed: canWrite ? () => edit(type) : null,
-              ),
-              trailing: Switch.adaptive(
-                value: type.enabled,
-                onChanged: canWrite
-                    ? (v) {
-                        if (current()) {
-                          onSave(
-                            RevenueType(
-                              type.id,
-                              type.name,
-                              type.price,
-                              v,
-                              pharmacy: type.pharmacy,
-                            ),
-                          );
-                        }
-                      }
-                    : null,
-              ),
-            ),
-          FilledButton.icon(
-            key: Key(pharmacy ? 'add-pharmacy-item' : 'add-revenue-type'),
-            onPressed: canWrite ? () => edit(null, pharmacy) : null,
-            icon: const Icon(Icons.add_rounded),
-            label: Text(pharmacy ? 'إضافة صنف للصيدلية' : 'إضافة نوع إيراد'),
           ),
-        ],
+        if (rows.length > limit)
+          TextButton(
+            onPressed: () => setState(() => limit += 20),
+            child: const Text('عرض المزيد'),
+          ),
       ],
     );
   }
@@ -147,13 +301,14 @@ class RevenueSettings extends ConsumerWidget {
 
 class _RevenueTypeForm extends ConsumerStatefulWidget {
   final RevenueType? type;
-  final bool pharmacy;
+  final bool pharmacy, analysis;
   final String? suggestion;
   final ValueChanged<FormDraft> bind;
   const _RevenueTypeForm({
     required this.bind,
     this.type,
     required this.pharmacy,
+    required this.analysis,
     this.suggestion,
   });
   @override
@@ -176,7 +331,7 @@ class _TypeFormState extends ConsumerState<_RevenueTypeForm> {
     super.initState();
     draft = FormDraft(
       ref,
-      'type/${widget.pharmacy}/${widget.type?.id ?? widget.suggestion ?? "new"}',
+      'type/${widget.analysis ? 'analysis' : widget.pharmacy}/${widget.type?.id ?? widget.suggestion ?? "new"}',
       {'name': name, 'price': price},
       onError: () => setState(() => error = 'تعذّر حفظ المسودة تلقائيًا'),
     )..attach();
@@ -199,6 +354,7 @@ class _TypeFormState extends ConsumerState<_RevenueTypeForm> {
       jsNumOr0(price.text),
       widget.type?.enabled ?? true,
       pharmacy: widget.pharmacy,
+      analysis: widget.analysis,
     );
     final e = !validMoneyInput(price.text)
         ? moneyInputError

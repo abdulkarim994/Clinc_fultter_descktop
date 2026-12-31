@@ -30,17 +30,18 @@ import '../staff/staff_gate.dart'
 // م201 — العمليات المالية الحسّاسة للإدارة وحدها (قرار المالك). والقاعدة
 // المتبعة في التطبيق: `staffIsAdmin(u) || u == null` — والغياب هو الوضع
 // الفردي أي المالك نفسه.
-import '../staff/staff_session.dart' show kCurrentStaff, staffIsAdmin;
+import '../staff/staff_session.dart' show kCurrentStaff, staffIsAdmin, currentStaffProvider;
 import '../staff/staff_store.dart' show StaffStore;
 // م209 — الربطُ الصريح بين موظف الرواتب وحساب الدخول: منطقٌ واحد يقرؤه
 // الهاتفُ والكمبيوتر، والمطابقةُ بالاسم نزلت إلى رتبة الاقتراح.
 import '../staff/staff_employee_link.dart'
     show StaffEmployeeLink, StaffLinkStatus;
+import '../../data/audit/recycle_bin.dart';
 import '../../data/audit/audit_trail.dart' show recordAudit;
-import '../../data/repositories/repositories.dart' show Repositories;
 import 'expenses_screen.dart' show expensesRefreshProvider;
 import 'payment_picker.dart';
 import 'salaries_logic.dart';
+import 'withdrawal.dart';
 import '../staff/staff_session.dart' show staffCreatedBy;
 import '../../core/widgets/app_toast.dart' show showAppToast;
 import '../settings/readonly_notice.dart' show blockedByReadOnly;
@@ -49,54 +50,6 @@ String _money(num v) => v.toStringAsFixed(2);
 double _numOf(Object? v) => jsNumOr0(v);
 
 /// لقطةُ راتبٍ محسوبة وفق السياسة النشطة (تصفير شهري / ترحيل).
-class _SalaryView {
-  const _SalaryView({
-    required this.base,
-    required this.accrued,
-    required this.withdrawnThisMonth,
-    required this.shownWithdrawn,
-    required this.remaining,
-    required this.months,
-    required this.startMonth,
-  });
-
-  final double base; // الراتب الشهري الأساسي
-  final double accrued; // المستحقّ (base في التصفير، base×أشهر في الترحيل)
-  final double withdrawnThisMonth; // مسحوب الشهر الحالي
-  final double shownWithdrawn; // المعروض (شهري/تراكمي حسب السياسة)
-  final double remaining; // المتبقّي وفق السياسة
-  final int months; // أشهر الاستحقاق منذ الانضمام
-  final String startMonth; // شهر انضمام الموظف (YYYY-MM)
-}
-
-/// يحسب لقطة راتب موظفٍ للشهر [month] وفق سياسة [carryover].
-_SalaryView _salaryView(
-    Repositories repos, bool carryover, String month, Map<String, Object?> e) {
-  final base = _numOf(e['base_salary']);
-  final id = '${e['id']}';
-  final created = '${e['created_at'] ?? ''}';
-  final startMonth = created.length >= 7 ? created.substring(0, 7) : month;
-  final months = monthsInclusive(startMonth, month);
-  final withdrawnThisMonth = repos.expenses.salaryWithdrawn(month, id);
-  final cumulative = repos.expenses.salaryWithdrawnThrough(month, id);
-  final remaining = salaryRemainingPolicy(
-    carryover: carryover,
-    baseSalary: base,
-    withdrawnThisMonth: withdrawnThisMonth,
-    monthsElapsed: months,
-    cumulativeWithdrawn: cumulative,
-  );
-  return _SalaryView(
-    base: base,
-    accrued: carryover ? base * months : base,
-    withdrawnThisMonth: withdrawnThisMonth,
-    shownWithdrawn: carryover ? cumulative : withdrawnThisMonth,
-    remaining: remaining,
-    months: months,
-    startMonth: startMonth,
-  );
-}
-
 /// م201 — «إظهار الموقوفين» — حالةُ عرضٍ محلية للجلسة (لا تُخزَّن ولا
 /// تُزامَن: قرارُ عرضٍ لحظي كنظير «إظهار المؤرشفين» في المرضى).
 final showSuspendedEmployeesProvider = StateProvider<bool>((ref) => false);
@@ -178,7 +131,7 @@ class SalariesSection extends ConsumerWidget {
                   itemCount: employees.length,
                   itemBuilder: (_, i) {
                     final e = employees[i];
-                    final v = _salaryView(repos, carryover, month, e);
+                    final v = salaryView(repos, carryover, month, e);
                     return _EmployeeCard(
                       suspended: repos.employees.isSuspended(e),
                       name: '${e['name'] ?? '—'}',
@@ -234,7 +187,9 @@ class SalariesSection extends ConsumerWidget {
           final repos = ref2.watch(reposProvider);
           final carryover =
               ref2.watch(appConfigProvider)['salaryCarryover'] == true;
-          final v = _salaryView(repos, carryover, month, emp);
+          final active= repos.employees.getById(id);
+          final v = salaryView(repos, carryover, month, active??emp);
+          final canDraw=active!=null && active['active']!=0 && (v.remaining>0 || ref2.watch(appConfigProvider)['salaryOverdraft']==true);
           final remaining = v.remaining;
           final draws = repos.expenses.salaryWithdrawals(month, id);
           Widget list(ScrollController? scroll) => ListView(
@@ -288,12 +243,12 @@ class SalariesSection extends ConsumerWidget {
                         style: FilledButton.styleFrom(
                             backgroundColor: GlassColors.of(context).brand,
                             foregroundColor: Colors.white),
-                        onPressed: remaining > 0
+                        onPressed: canDraw
                             ? () => _withdrawDialog(
                                 ctx, ref2, emp, month, remaining)
                             : null,
                         icon: const Icon(Icons.payments_rounded, size: 18),
-                        label: Text(remaining > 0 ? 'سحب من الراتب' : 'لا متبقٍّ'),
+                        label: FittedBox(fit:BoxFit.scaleDown,child:Text(canDraw ? 'سحب من الراتب' : 'سُحب بالكامل')),
                       ),
                     ),
                     const SizedBox(width: 8),
@@ -951,13 +906,15 @@ class SalariesSection extends ConsumerWidget {
 
     repos.db.transaction(() {
       var count = 0;
+      final batch=DeletionBatch(repos.db);
       if (choice == 'purge') {
         for (final wid in repos.expenses.salaryWithdrawalIds(id)) {
-          repos.expenses.delete(wid);
+          batch.capture(repos.expenses,wid,()=>repos.expenses.delete(wid));
           count++;
         }
       }
-      repos.employees.delete(id);
+      batch.capture(repos.employees,id,()=>repos.employees.delete(id));
+      batch.finish();
       recordAudit(repos.db,
           action: 'employee.delete',
           entity: 'employees',
@@ -1006,6 +963,8 @@ class SalariesSection extends ConsumerWidget {
     var payment = 'كاش';
 
     final epoch=ref.read(accountEpochProvider);
+    final actor=staffCreatedBy();
+    final staff=ref.read(currentStaffProvider)?['id'];
     final ok = await showDialog<bool>(
       context: context,
       builder: (dctx) => StatefulBuilder(
@@ -1014,7 +973,7 @@ class SalariesSection extends ConsumerWidget {
           content: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Align(
+              if(staffAllowed('salaries.view')) Align(
                 alignment: AlignmentDirectional.centerStart,
                 child: Text('المتبقّي المتاح: ${_money(remaining)}',
                     style: TextStyle(
@@ -1088,7 +1047,7 @@ class SalariesSection extends ConsumerWidget {
                 if (!checkMoneyInput(dctx, [amountC.text])) return;
                 final amt = jsNumOr0(amountC.text.trim());
                 final check =
-                    validateWithdrawal(amount: amt, remaining: remaining);
+                    validateWithdrawal(amount:amt,remaining:salaryView(ref.read(reposProvider),ref.read(appConfigProvider)['salaryCarryover']==true,month,emp).remaining,allowDebt:ref.read(appConfigProvider)['salaryOverdraft']==true);
                 if (!check.ok) {
                   setLocal(() => error = check.error);
                   return;
@@ -1110,23 +1069,13 @@ class SalariesSection extends ConsumerWidget {
         !await confirmClosedDayWrite(context, repos.settings, date)) {
       return;
     }
-    final wid = genId();
-    repos.expenses.upsertLocal({
-      'id': wid,
-      'createdBy': ?staffCreatedBy(), // م120 — هوية المُدخِل
-      'category': 'salary_withdrawal',
-      'employee_id': '${emp['id']}',
-      'title': '${emp['name'] ?? ''}',
-      'amount': amt,
-      'date': date,
-      'payment': payment,
-      'note': noteC.text.trim(),
-    });
-    recordAudit(repos.db,
-        action: 'salary.withdraw',
-        entity: 'expenses',
-        entityId: wid,
-        detail: {'employee_id': '${emp['id']}', 'amount': amt, 'month': month});
+    if(!context.mounted || epoch!=ref.read(accountEpochProvider) || actor!=staffCreatedBy() || staff!=ref.read(currentStaffProvider)?['id'] || !ref.read(clinicMutationAllowedProvider) || !staffAllowed('expenses.add')) return;
+    try {
+      final debt=saveWithdrawal(repos,employeeId:'${emp['id']}',date:date,amount:amt,payment:payment,note:noteC.text);
+      if(debt) showAppToast(context,salaryDebtWarning);
+    } on WithdrawalDenied catch(e){
+      showAppToast(context,e.message);return;
+    } catch(_){showAppToast(context,'تعذّر حفظ السحب');return;}
     ref.read(expensesRefreshProvider.notifier).state++;
   }
 
@@ -1174,7 +1123,8 @@ class SalariesSection extends ConsumerWidget {
         repos.db,
         reason: 'حذف سحب راتب بمبلغ ${_money(_numOf(w['amount']))}');
     if (signer == null) return;
-    repos.expenses.delete('${w['id']}');
+    if(!context.mounted||epoch!=ref.read(accountEpochProvider)||!staffAllowed('expenses.delete'))return;
+    recycleSingle(repos.expenses,'${w['id']}');
     recordAudit(repos.db,
         action: 'salary.withdraw.delete',
         entity: 'expenses',

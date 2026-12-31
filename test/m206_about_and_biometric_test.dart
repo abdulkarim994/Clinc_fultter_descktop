@@ -30,7 +30,8 @@ import 'package:dental_clinic_flutter/app/providers.dart';
 import 'package:dental_clinic_flutter/core/app_build.dart'
     show kAppBuildDate, kBuildDateDefine;
 import 'package:dental_clinic_flutter/core/app_version.dart';
-import 'package:dental_clinic_flutter/features/auth/idle_lock.dart' show storeLockPin;
+import 'package:dental_clinic_flutter/features/auth/idle_lock.dart'
+    show storeLockPin;
 import 'package:dental_clinic_flutter/features/auth/lock_prefs.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -43,22 +44,30 @@ void main() {
       setAppVersionForTest('');
     });
 
-    test('لا تعريفَ ولا حزمة ⇒ الثابتُ آخرَ ملاذٍ (سلوكُ الاختبارات محفوظ)',
-        () {
-      setPkgBuiltAtForTest(null);
-      expect(appBuildDateSource, BuildDateSource.frozen);
-      expect(appBuildDate, kAppBuildDate);
-      expect(appBuildDateLabel, 'تاريخ البناء');
-    });
+    test(
+      'لا تعريفَ ولا حزمة ⇒ الثابتُ آخرَ ملاذٍ (سلوكُ الاختبارات محفوظ)',
+      () {
+        setPkgBuiltAtForTest(null);
+        expect(appBuildDateSource, BuildDateSource.frozen);
+        expect(appBuildDate, kAppBuildDate);
+        expect(appBuildDateLabel, 'تاريخ البناء');
+      },
+    );
 
     test('زمنُ الحزمة يُستخدم ويُسمّى «تاريخ التنصيب» لا «البناء»', () {
       setPkgBuiltAtForTest(DateTime(2026, 8, 25, 13, 40));
       expect(appBuildDateSource, BuildDateSource.pkg);
-      expect(appBuildDate, '2026-08-25',
-          reason: 'تاريخٌ حقيقي من نظام التشغيل بدل الثابت');
+      expect(
+        appBuildDate,
+        '2026-08-25',
+        reason: 'تاريخٌ حقيقي من نظام التشغيل بدل الثابت',
+      );
       expect(appBuildDate, isNot(kAppBuildDate));
-      expect(appBuildDateLabel, 'تاريخ التنصيب',
-          reason: 'استدلالٌ لا يقين — فلا يُسمّى بناءً');
+      expect(
+        appBuildDateLabel,
+        'تاريخ التنصيب',
+        reason: 'استدلالٌ لا يقين — فلا يُسمّى بناءً',
+      );
     });
 
     test('الشهرُ واليومُ بخانتين دائماً (لا 2026-8-5)', () {
@@ -84,8 +93,11 @@ void main() {
         expect(appBuildDate, kBuildDateDefine.trim());
       }
       final src = File('lib/core/app_version.dart').readAsStringSync();
-      expect(src.contains('BuildDateSource.define => kBuildDateDefine.trim()'),
-          isTrue, reason: 'التعريفُ أولُ الفروع');
+      expect(
+        src.contains('BuildDateSource.define => kBuildDateDefine.trim()'),
+        isTrue,
+        reason: 'التعريفُ أولُ الفروع',
+      );
     });
 
     test('سكربتا البناء يمرّران BUILD_DATE (وإلا بقي الثابتُ يكذب)', () {
@@ -97,13 +109,16 @@ void main() {
       for (final p in ['tool/build_cloud.sh', 'tool/build_cloud.bat']) {
         final f = File(p);
         if (!f.existsSync()) continue; // مستودعٌ منقوصٌ في بيئةٍ ما
-        expect(f.readAsStringSync().contains('BUILD_DATE'), isTrue,
-            reason: '$p لا يمرّر تاريخ البناء');
+        expect(
+          f.readAsStringSync().contains('BUILD_DATE'),
+          isTrue,
+          reason: '$p لا يمرّر تاريخ البناء',
+        );
       }
       expect(
-        File('lib/core/app_build.dart')
-            .readAsStringSync()
-            .contains("String.fromEnvironment('BUILD_DATE')"),
+        File(
+          'lib/core/app_build.dart',
+        ).readAsStringSync().contains("String.fromEnvironment('BUILD_DATE')"),
         isTrue,
       );
     });
@@ -111,13 +126,16 @@ void main() {
 
   group('م206/ب — قسم الاشتراكات يقرأ النسخة الحقيقية', () {
     test('لا أثرَ لـ kAppStage، والمصدرُ appVersion نفسُه', () {
-      final src =
-          File('lib/features/settings/subscription_section.dart')
-              .readAsStringSync();
+      final src = File(
+        'lib/features/settings/subscription_section.dart',
+      ).readAsStringSync();
       // النصُّ المعروض لا التعليق: الحقلُ لم يبقَ يقرأ الثابتَ المجمَّد،
       // ولا استيرادَ له من app_build.
-      expect(src.contains(r"_kv('إصدار التطبيق', kAppStage)"), isFalse,
-          reason: 'م196 أصلح حول التطبيق وترك هذا السطر يكذب');
+      expect(
+        src.contains(r"_kv('إصدار التطبيق', kAppStage)"),
+        isFalse,
+        reason: 'م196 أصلح حول التطبيق وترك هذا السطر يكذب',
+      );
       expect(src.contains("app_build.dart' show kAppStage"), isFalse);
       expect(src.contains("_kv('إصدار التطبيق', appVersion)"), isTrue);
       // وتاريخُ البناء يُعرض هنا أيضاً بتسميته الصادقة.
@@ -133,23 +151,18 @@ void main() {
     });
   });
 
-  group('م206/ج — بطاقةُ المتوقفة تشرح وتطمئن وتوجّه', () {
-    test('الصياغةُ الجديدة: ماذا حدث · لا شيء ضائع · ما تفعله', () {
-      final src = File('lib/features/settings/settings_screen.dart')
-          .readAsStringSync();
-      // النصُّ المعروض لا التعليق الذي يوثّق ما زال.
-      expect(src.contains(r"'$quarantined عنصراً تحتاج انتباهاً — '"), isFalse,
-          reason: 'صياغةٌ تُقلق ولا تُخبر');
-      // تشرح: تعديلٌ محفوظ محلياً لم يصل الخادم وتوقّف الإرسال التلقائي.
-      expect(src.contains('محفوظاً على هذا الجهاز لم يصل'), isTrue);
-      expect(src.contains('توقّف الإرسال التلقائي'), isTrue);
-      // تطمئن صريحاً.
-      expect(src.contains('لا شيء ضائع'), isTrue);
-      // وتوجّه إلى المقبض القائم — والزرُّ نفسُه باقٍ كما هو.
-      expect(src.contains('اضغط «أعد المحاولة»'), isTrue);
-      expect(src.contains("Key('quarantine-retry')"), isTrue);
-      expect(src.contains('retryFailedAndSync()'), isTrue);
-    });
+  test('تعرض تفاصيل التعثّر في مركز الصحة دون تكرار بطاقة التخزين', () {
+    final health = File(
+      'lib/features/settings/system_health.dart',
+    ).readAsStringSync();
+    final settings = File(
+      'lib/features/settings/settings_screen.dart',
+    ).readAsStringSync();
+    expect(settings, isNot(contains('quarantine-notice')));
+    expect(health, contains('syncIssues(db)'));
+    expect(health, contains('issue.reason'));
+    expect(health, contains('issue.last'));
+    expect(health, contains('retryFailedAndSync()'));
   });
 
   group('م206/د — البصمة: الهاتفُ نعم، الكمبيوترُ لا', () {
@@ -191,8 +204,11 @@ void main() {
       expect(biometricEnabled(db), isTrue, reason: 'على الهاتف يعمل');
 
       debugDefaultTargetPlatformOverride = TargetPlatform.windows;
-      expect(biometricEnabled(db), isFalse,
-          reason: 'الإنفاذُ في القارئ لا في الواجهة — فكلُّ الاستدعاءات تصح');
+      expect(
+        biometricEnabled(db),
+        isFalse,
+        reason: 'الإنفاذُ في القارئ لا في الواجهة — فكلُّ الاستدعاءات تصح',
+      );
     });
 
     test('ولا تُمسّ القيمةُ المخزَّنة: الهاتفُ يستعيدها كما كانت', () {
@@ -204,8 +220,11 @@ void main() {
       debugDefaultTargetPlatformOverride = TargetPlatform.windows;
       expect(biometricEnabled(db), isFalse);
       debugDefaultTargetPlatformOverride = TargetPlatform.android;
-      expect(biometricEnabled(db), isTrue,
-          reason: 'إبطالٌ للقراءة لا حذفٌ للبيانات (قاعدة المالك)');
+      expect(
+        biometricEnabled(db),
+        isTrue,
+        reason: 'إبطالٌ للقراءة لا حذفٌ للبيانات (قاعدة المالك)',
+      );
     });
 
     test('القفلُ بالرمز لا يتأثر إطلاقاً — هو الوسيلةُ الباقية', () {
@@ -214,23 +233,32 @@ void main() {
       expect(lockOnStartEnabled(db), isFalse);
       storeLockPin(db, '2468');
       setLockOnStart(db, true);
-      expect(lockOnStartEnabled(db), isTrue,
-          reason: 'م206 يلغي البصمة وحدها، والرمزُ كما هو');
+      expect(
+        lockOnStartEnabled(db),
+        isTrue,
+        reason: 'م206 يلغي البصمة وحدها، والرمزُ كما هو',
+      );
     });
 
     test('عقدُ الواجهة والمنطق: زرُّ البصمة والغطاءُ يمرّان بالحكم نفسه', () {
-      final settings = File('lib/features/settings/settings_screen.dart')
-          .readAsStringSync();
-      expect(settings.contains('if (biometricPlatformSupported())'), isTrue,
-          reason: 'الزرُّ يختفي بنفس الدالة التي تُبطل المفعول');
+      final settings = File(
+        'lib/features/settings/settings_screen.dart',
+      ).readAsStringSync();
+      expect(
+        settings.contains('if (biometricPlatformSupported())'),
+        isTrue,
+        reason: 'الزرُّ يختفي بنفس الدالة التي تُبطل المفعول',
+      );
       // ولا قراءةَ مباشرةً لمفتاح البصمة في المنطق تتجاوز القارئَ المحكوم.
       for (final p in [
         'lib/features/auth/idle_lock.dart',
         'lib/features/settings/settings_screen.dart',
       ]) {
-        expect(File(p).readAsStringSync().contains('auth.biometric_enabled'),
-            isFalse,
-            reason: '$p يجب أن يمرّ بـ biometricEnabled لا بالمفتاح الخام');
+        expect(
+          File(p).readAsStringSync().contains('auth.biometric_enabled'),
+          isFalse,
+          reason: '$p يجب أن يمرّ بـ biometricEnabled لا بالمفتاح الخام',
+        );
       }
     });
   });

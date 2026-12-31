@@ -41,6 +41,152 @@ const attemptsKey = 'sync.attempts';
 // matching version cannot be used against a corrected record.
 const _attemptVersionsKey = 'sync.attemptVersions';
 const quarantineKey = 'sync.quarantine';
+const issueKey = 'sync.failures.v2';
+
+Map<String, Object?> _issues(LocalDb db) =>
+    _readQueue(db, issueKey, <String, Object?>{}) as Map<String, Object?>;
+
+String _reason(Object error) {
+  final raw = error.toString().toLowerCase();
+  if (raw.contains('salary_limit')) return 'salary';
+  if (raw.contains('employee_unavailable')) return 'employee';
+  if (raw.contains('clinic_readonly') || raw.contains('subscription'))
+    return 'readonly';
+  if (raw.contains('permission') ||
+      raw.contains('denied') ||
+      raw.contains('forbidden') ||
+      raw.contains('membership'))
+    return 'permission';
+  if (raw.contains('timeout')) return 'timeout';
+  if (error is TransportException) {
+    if (error.statusCode == 413) return 'size';
+    if (error.statusCode == 401) return 'session';
+    if (error.code == '42501' || error.statusCode == 403) return 'permission';
+    if (error.code == '57014') return 'timeout';
+    if (error.code == '23505') return 'duplicate';
+    if (error.code == '23503') return 'linked';
+    if (error.code?.startsWith('22') == true ||
+        error.code?.startsWith('23') == true)
+      return 'invalid';
+  }
+  return _isTransient(error) ? 'network' : 'rejected';
+}
+
+const issueLabels = {
+  'salary':
+      'تجاوز السحب الراتب المتاح بعد تحديث جهاز آخر. راجع السحب في المصروفات.',
+  'employee': 'الموظف متوقف أو لم يصل بعد. سنعيد التحقق تلقائيًا.',
+  'permission':
+      'لا تسمح الصلاحية الحالية بالحفظ. سنحاول مجددًا بعد تحديث الوصول.',
+  'readonly':
+      'الحساب أو العيادة للقراءة فقط. سيُستأنف الإرسال عند السماح بالكتابة.',
+  'size': 'حجم التعديل أكبر من المسموح بإرساله.',
+  'session': 'يجري تجديد تسجيل الدخول.',
+  'timeout': 'استغرق الخادم وقتًا طويلاً. سيُعاد الإرسال تلقائيًا.',
+  'network': 'تعذّر الاتصال بالخادم. سنستأنف تلقائيًا.',
+  'duplicate': 'يوجد قيد مماثل. سنعيد مطابقة النسخة المحفوظة.',
+  'linked': 'السجل المرتبط لم يصل بعد. سنعيد المحاولة تلقائيًا.',
+  'invalid': 'لم يقبل الخادم بيانات هذا السجل. راجع حقوله.',
+  'newer': 'توجد نسخة أحدث على الخادم، يجري دمج التعديل.',
+  'rejected': 'لم يؤكد الخادم الحفظ، سيُعاد التحقق تلقائيًا.',
+  'legacy': 'تعديل قديم لم يُسجّل سبب تعثّره. سنعيد التحقق تلقائيًا.',
+};
+const _entityLabels = {
+  'records': 'زيارة أو إيراد',
+  'patients': 'مريض',
+  'expenses': 'مصروف',
+  'employees': 'موظف',
+  'appointments': 'موعد',
+  'xrays': 'صورة',
+  'settings': 'إعداد',
+  'debts': 'دين',
+  'prosthetics': 'تركيبة',
+  'queue_patients': 'حجز',
+};
+typedef SyncIssue = ({String title, String reason, int? last});
+Row? _outstanding(LocalDb db, String key) {
+  final i = key.indexOf(':');
+  if (i <= 0) return null;
+  final entity = key.substring(0, i);
+  if (!syncEntities.contains(entity)) return null;
+  final scope = db.ownerClause();
+  return db.queryFirst(
+    'SELECT * FROM "$entity" WHERE id=? AND (${pendingWhere(db, entity)}) ${scope.sql}',
+    [key.substring(i + 1), ...scope.params],
+  );
+}
+
+List<SyncIssue> syncIssues(LocalDb db) {
+  final issues = _issues(db);
+  final result = <SyncIssue>[];
+  for (final key in {..._quarantine(db), ...issues.keys}) {
+    final row = _outstanding(db, key);
+    if (row == null) continue;
+    final entry = issues[key] as Map?;
+    final entity = key.split(':').first;
+    final id = '${row['id']}';
+    final label = row['category'] == 'salary_withdrawal'
+        ? 'سحب راتب'
+        : _entityLabels[entity] ?? 'سجل';
+    final action = row['_deleted'] == 1
+        ? 'حذف'
+        : (row['server_seq'] ?? 0) == 0
+        ? 'إضافة'
+        : 'تعديل';
+    final name =
+        row['title'] ?? row['name'] ?? row['patient_name'] ?? row['date'] ?? '';
+    result.add((
+      title:
+          '$action $label · $name #${id.length <= 12 ? id : id.substring(id.length - 12)}',
+      reason: issueLabels[entry?['reason']] ?? issueLabels['legacy']!,
+      last: entry?['at'] as int?,
+    ));
+  }
+  return result;
+}
+
+void _failed(Map<String, Object?> issues, WireOp op, String reason) {
+  final key = _keyOf(op.entity, op.row['id']);
+  final prior = issues[key] as Map?;
+  final count = prior?['version'] == op.pushedHlc
+      ? (prior!['count'] as int) + 1
+      : 1;
+  final now = DateTime.now().millisecondsSinceEpoch;
+  issues[key] = {
+    'reason': reason,
+    'at': now,
+    'version': op.pushedHlc,
+    'count': count,
+    'retry': now + 60000 * (1 << ((count - 1).clamp(0, 6))),
+  };
+}
+
+// A quarantine belongs to an exact local revision. New edits get an immediate
+// attempt. Old clients did not store a reason or a deadline: probe them once.
+void _releaseDue(LocalDb db) {
+  final parked = _quarantine(db);
+  final issues = _issues(db);
+  if (parked.isEmpty && issues.isEmpty) return;
+  final now = DateTime.now().millisecondsSinceEpoch;
+  var changed = false;
+  for (final key in {...parked, ...issues.keys}) {
+    final row = _outstanding(db, key);
+    final entry = issues[key] as Map?;
+    if (row == null || (entry != null && row['_hlc'] != entry['version'])) {
+      parked.remove(key);
+      issues.remove(key);
+      changed = true;
+    } else if (parked.contains(key) && (entry?['retry'] ?? 0) <= now) {
+      parked.remove(key);
+      changed = true;
+    }
+  }
+  if (changed)
+    db.transaction(() {
+      writeMetaValue(db, quarantineKey, jsonEncode(parked.toList()));
+      writeMetaValue(db, issueKey, jsonEncode(issues));
+    });
+}
 
 String _keyOf(String entity, Object? id) => '$entity:$id';
 
@@ -273,6 +419,7 @@ Future<PushResult> pushOnce(SyncContext ctx, {Duration? requestTimeout}) async {
   if (ctx.isStaleEpoch || subscriptionReadOnly(ctx.db)) {
     return const PushResult(pushed: 0, failed: 0, attempted: 0, hasMore: false);
   }
+  _releaseDue(ctx.db);
   final quarantined = _quarantine(ctx.db);
 
   // Rank narrow keys across entities, with one lookahead for the next
@@ -282,17 +429,16 @@ Future<PushResult> pushOnce(SyncContext ctx, {Duration? requestTimeout}) async {
     return const PushResult(pushed: 0, failed: 0, attempted: 0, hasMore: false);
   }
   final totalCandidates = keys.length;
+  final cap = ctx.pushLimit ?? batchLimit;
   final selected = _currentRows(
     ctx,
-    keys
-        .take(batchLimit)
-        .map((key) => (key['entity'] as String, key['id'] as String)),
+    keys.take(cap).map((key) => (key['entity'] as String, key['id'] as String)),
   );
   if (selected.values.any((row) => !isDirty(row))) {
     throw StateError('Invalid pending row');
   }
   var candidates = [
-    for (final key in keys.take(batchLimit))
+    for (final key in keys.take(cap))
       (
         entity: key['entity'] as String,
         row: selected[(key['entity'] as String, key['id'] as String)]!,
@@ -334,23 +480,42 @@ Future<PushResult> pushOnce(SyncContext ctx, {Duration? requestTimeout}) async {
   // receipts leave all operations replayable, including accepted server writes.
   final owner = ctx.db.getOwnerUid();
   bool obsolete() => ctx.isStaleEpoch || ctx.db.getOwnerUid() != owner;
-  final List<ApplyAck> results;
-  try {
-    final request = ctx.transport.applyChanges(ops);
-    results = await (requestTimeout == null
-        ? request
-        : request.timeout(requestTimeout));
-  } on TimeoutException {
-    rethrow;
-  } on IncompleteAcknowledgement {
-    rethrow;
-  } on MembershipRevokedException {
-    rethrow;
-  } catch (e) {
-    if (!obsolete() && !_isTransient(e)) {
-      _recordFailedBatch(ctx, ops);
+  late final List<ApplyAck> results;
+  // An RPC is atomic. Bisect a rejected batch before counting a failure
+  // against any individual record. Reuse op_id and recheck the login epoch.
+  final timer = Stopwatch()..start();
+  while (true) {
+    try {
+      final request = ctx.transport.applyChanges(ops);
+      results = await (requestTimeout == null
+          ? request
+          : request.timeout(requestTimeout - timer.elapsed));
+      break;
+    } on TimeoutException catch (e) {
+      if (!obsolete()) {
+        ctx.pushLimit = (ops.length + 1) ~/ 2;
+        _recordFailedBatch(ctx, ops, e, transient: true);
+      }
+      rethrow;
+    } on IncompleteAcknowledgement {
+      rethrow;
+    } on MembershipRevokedException {
+      rethrow;
+    } catch (e) {
+      if (!obsolete()) {
+        final retryable = _isTransient(e);
+        if (_reason(e) == 'timeout' || _reason(e) == 'size')
+          ctx.pushLimit = (ops.length + 1) ~/ 2;
+        if (!retryable && ops.length > 1 && e is TransportException) {
+          ops.removeRange((ops.length + 1) ~/ 2, ops.length);
+          if (requestTimeout == null || timer.elapsed < requestTimeout)
+            continue;
+          rethrow;
+        }
+        _recordFailedBatch(ctx, ops, e, transient: retryable);
+      }
+      rethrow;
     }
-    rethrow;
   }
   if (obsolete()) {
     return PushResult(
@@ -380,6 +545,8 @@ Future<PushResult> pushOnce(SyncContext ctx, {Duration? requestTimeout}) async {
     final localRows = _loadOperations(ctx, ops);
     final attempts = _attempts(ctx.db);
     final quarantine = _quarantine(ctx.db);
+    final issues = _issues(ctx.db);
+    final hadIssues = issues.isNotEmpty;
     final initialAttempts = attempts.length;
     var pushed = 0;
     var rejected = 0;
@@ -396,6 +563,7 @@ Future<PushResult> pushOnce(SyncContext ctx, {Duration? requestTimeout}) async {
       }
       final key = _keyOf(op.entity, res.id);
       if (res.rejected != null) {
+        _failed(issues, op, _reason(res.rejected!));
         quarantine.add(key);
         attempts.remove(key);
         rejected++;
@@ -403,13 +571,19 @@ Future<PushResult> pushOnce(SyncContext ctx, {Duration? requestTimeout}) async {
       }
       // A skipped replay is safe only when the server actually holds our HLC.
       if (res.applied == false && res.appliedHlc != op.pushedHlc) {
+        _failed(issues, op, 'newer');
         notApplied++;
         continue;
       }
+      issues.remove(key);
       _storeReceipt(ctx, op.entity, res.id, res.serverSeq, local!);
       attempts.remove(key);
       pushed++;
     }
+    if (pushed == ops.length && ctx.pushLimit != null)
+      ctx.pushLimit = (cap + 5).clamp(1, batchLimit);
+    if (hadIssues || issues.isNotEmpty)
+      writeMetaValue(ctx.db, issueKey, jsonEncode(issues));
     if (attempts.length != initialAttempts) {
       final versions = _attemptVersions(ctx.db);
       versions.removeWhere((key, _) => !attempts.containsKey(key));
@@ -422,8 +596,7 @@ Future<PushResult> pushOnce(SyncContext ctx, {Duration? requestTimeout}) async {
       pushed: pushed,
       failed: 0,
       attempted: ops.length,
-      hasMore:
-          totalCandidates > candidates.length || notApplied > 0 || editedAgain,
+      hasMore: totalCandidates > ops.length || notApplied > 0 || editedAgain,
       rejectedReadonly: rejected,
       notApplied: notApplied,
     );
@@ -457,18 +630,26 @@ void _saveAttempts(
 Set<String> _quarantine(LocalDb db) =>
     (_readQueue(db, quarantineKey, const []) as List).cast<String>().toSet();
 
-void _recordFailedBatch(SyncContext ctx, List<WireOp> ops) {
+void _recordFailedBatch(
+  SyncContext ctx,
+  List<WireOp> ops,
+  Object error, {
+  required bool transient,
+}) {
   ctx.db.transaction(() {
     final localRows = _loadOperations(ctx, ops);
     final attempts = _attempts(ctx.db);
     final quarantine = _quarantine(ctx.db);
     final versions = _attemptVersions(ctx.db);
+    final issues = _issues(ctx.db);
     final oldSize = quarantine.length;
     var changed = false;
     for (final op in ops) {
       final id = op.row['id'] as String;
       if (!_matches(localRows[(op.entity, id)], op.pushedHlc)) continue;
       final key = _keyOf(op.entity, id);
+      _failed(issues, op, _reason(error));
+      if (transient) continue;
       final count = versions[key] == op.pushedHlc
           ? jsNumOr0(attempts[key]).toInt() + 1
           : 1;
@@ -477,6 +658,7 @@ void _recordFailedBatch(SyncContext ctx, List<WireOp> ops) {
       changed = true;
       if (count >= maxAttempts) quarantine.add(key);
     }
+    if (issues.isNotEmpty) writeMetaValue(ctx.db, issueKey, jsonEncode(issues));
     if (changed) _saveAttempts(ctx.db, attempts, versions);
     if (quarantine.length != oldSize) {
       writeMetaValue(ctx.db, quarantineKey, jsonEncode(quarantine.toList()));

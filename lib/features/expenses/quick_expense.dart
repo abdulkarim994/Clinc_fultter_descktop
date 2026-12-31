@@ -10,6 +10,8 @@ import '../records/money_entry_form.dart';
 import '../staff/staff_gate.dart';
 import '../staff/staff_session.dart';
 import 'expense_list_section.dart';
+import 'withdrawal.dart';
+import '../../core/widgets/app_toast.dart';
 
 class QuickExpense extends ConsumerStatefulWidget {
   const QuickExpense({
@@ -33,12 +35,13 @@ class _QuickExpenseState extends ConsumerState<QuickExpense> {
   late final Object? staff;
   late String day;
   String category = 'other', pay = 'كاش';
-  String? error;
+  String? error, employeeId;
+  bool get salary => category == salaryCategory;
   bool busy = false;
   late final FormDraft draft;
   final meta = TextEditingController();
   void remember() {
-    meta.text = '$day|$category|$pay';
+    meta.text = '$day|$category|$pay|${employeeId ?? ''}';
   }
 
   @override
@@ -56,11 +59,17 @@ class _QuickExpenseState extends ConsumerState<QuickExpense> {
       onError: () => fail('تعذّر حفظ المسودة. احفظ المصروف قبل المغادرة.'),
     )..attach();
     final saved = meta.text.split('|');
-    if (saved.length == 3 &&
-        const {'other', 'cleaning', 'dental'}.contains(saved[1])) {
+    if (saved.length >= 3 &&
+        const {
+          'other',
+          'cleaning',
+          'dental',
+          salaryCategory,
+        }.contains(saved[1])) {
       day = saved[0];
       category = saved[1];
       pay = saved[2];
+      if (saved.length > 3) employeeId = saved[3];
     }
   }
 
@@ -85,7 +94,8 @@ class _QuickExpenseState extends ConsumerState<QuickExpense> {
 
   Future<void> save(bool again) async {
     if (busy || !gateStaff(context, 'expenses.add')) return;
-    if (title.text.trim().isEmpty) return fail('أدخل وصف المصروف');
+    if (salary && (employeeId ?? '').isEmpty) return fail('اختر الموظف');
+    if (!salary && title.text.trim().isEmpty) return fail('أدخل وصف المصروف');
     if (!validMoneyInput(amount.text)) return fail(moneyInputError);
     final value = jsNumOr0(amount.text);
     if (value <= 0) return fail('أدخل مبلغًا أكبر من صفر');
@@ -109,8 +119,20 @@ class _QuickExpenseState extends ConsumerState<QuickExpense> {
         return fail('لم يتم الحفظ في اليوم المغلق');
       }
       if (!current()) return fail('تغيّرت صلاحيات الحساب. أعد فتح النافذة');
+      var debt = false;
       repos.db.transaction(() {
         draft.consume();
+        if (salary) {
+          debt = saveWithdrawal(
+            repos,
+            employeeId: employeeId!,
+            date: day,
+            amount: value,
+            payment: pay,
+            note: note.text,
+          );
+          return;
+        }
         saveExpenseItem(
           repos,
           category: category,
@@ -121,6 +143,9 @@ class _QuickExpenseState extends ConsumerState<QuickExpense> {
           note: note.text,
         );
       });
+      if (debt && mounted) showAppToast(context, salaryDebtWarning);
+    } on WithdrawalDenied catch (e) {
+      return fail(e.message);
     } catch (_) {
       return fail('تعذّر حفظ المصروف. راجع البيانات والصلاحيات');
     }
@@ -139,21 +164,16 @@ class _QuickExpenseState extends ConsumerState<QuickExpense> {
       icon: Icons.receipt_long_outlined,
       title: 'تفاصيل المصروف',
       fields: [
-        TextField(
-          key: const Key('entry-expense-title'),
-          controller: title,
-          textInputAction: TextInputAction.next,
-          decoration: const InputDecoration(
-            labelText: 'وصف المصروف',
-            hintText: 'مثال، شراء مواد تعقيم',
-          ),
-        ),
         DropdownButtonFormField<String>(
           key: const Key('entry-expense-category'),
           initialValue: category,
           isExpanded: true,
           decoration: const InputDecoration(labelText: 'الفئة'),
           items: const [
+            DropdownMenuItem(
+              value: salaryCategory,
+              child: Text('سحب من الراتب'),
+            ),
             DropdownMenuItem(value: 'cleaning', child: Text('التنظيف')),
             DropdownMenuItem(value: 'dental', child: Text('المواد السنية')),
             DropdownMenuItem(value: 'other', child: Text('أخرى')),
@@ -161,14 +181,66 @@ class _QuickExpenseState extends ConsumerState<QuickExpense> {
           onChanged: (v) {
             if (v != null)
               setState(() {
+                if (salary != (v == salaryCategory)) {
+                  amount.clear();
+                  employeeId = null;
+                }
                 category = v;
+                error = null;
                 remember();
               });
           },
         ),
+        if (salary)
+          Builder(
+            builder: (context) {
+              final employees = ref
+                  .watch(reposProvider)
+                  .employees
+                  .getAllSorted();
+              final id = employees.any((e) => e['id'] == employeeId)
+                  ? employeeId
+                  : null;
+              return DropdownButtonFormField<String>(
+                key: const Key('entry-expense-employee'),
+                isExpanded: true,
+                initialValue: id,
+                decoration: const InputDecoration(labelText: 'الموظف'),
+                hint: Text(
+                  employees.isEmpty ? 'لا يوجد موظفون نشطون' : 'اختر الموظف',
+                ),
+                items: [
+                  for (final e in employees)
+                    DropdownMenuItem(
+                      value: '${e['id']}',
+                      child: Text(
+                        '${e['name']}',
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                ],
+                onChanged: (v) => setState(() {
+                  employeeId = v;
+                  error = null;
+                  remember();
+                }),
+              );
+            },
+          )
+        else
+          TextField(
+            key: const Key('entry-expense-title'),
+            controller: title,
+            textInputAction: TextInputAction.next,
+            decoration: const InputDecoration(
+              labelText: 'وصف المصروف',
+              hintText: 'مثال، شراء مواد تعقيم',
+            ),
+          ),
         TextField(
           key: const Key('entry-expense-amount'),
           controller: amount,
+          enabled: !salary || (employeeId ?? "").isNotEmpty,
           textAlign: TextAlign.center,
           keyboardType: const TextInputType.numberWithOptions(decimal: true),
           decoration: InputDecoration(

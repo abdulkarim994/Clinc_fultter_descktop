@@ -993,89 +993,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     );
   }
 
-  /// م179/ب — تنبيه الصفوف المحجورة (م77) عاد بطلب المالك، بصيغته
-  /// الأضيق: بطاقةٌ مستقلة **لا تُبنى أصلاً إلا عند وجود محجورٍ فعلاً**
-  /// (عناصر أخفقت ثماني مرات فتوقف المحرك عن محاولتها). صفر محجور =
-  /// لا شيء على الشاشة — لا ضجيج على الحالة السليمة. زر «أعد المحاولة»
-  /// هو المقبض الوحيد لـ retryFailedAndSync (الآلية القائمة والمختبَرة).
-  Widget _quarantineGlass() {
-    ref.watch(_archiveRev); // إعادة البناء بعد إعادة المحاولة
-    var quarantined = 0;
-    try {
-      quarantined = ref.read(syncEngineProvider).getEngineStatus().quarantined;
-    } catch (_) {
-      /* أفضل جهد — وضع محلي أو محرك غير جاهز */
-    }
-    if (quarantined <= 0) return const SizedBox.shrink();
-    return _glass(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(
-                Icons.warning_amber_rounded,
-                size: 15,
-                color: GlassColors.of(context).red,
-              ),
-              const SizedBox(width: 6),
-              Expanded(
-                child: Text(
-                  // م206 — الصيغةُ السابقة («عنصراً تحتاج انتباهاً») تُقلق
-                  // ولا تُخبر: لا تقول ما العنصر، ولا أن البيانات سليمة،
-                  // ولا ما على المالك فعله. فصارت تشرح الثلاثة صريحاً.
-                  '$quarantined تعديلاً محفوظاً على هذا الجهاز لم يصل '
-                  'الخادم بعد عدة محاولات، فتوقّف الإرسال التلقائي. '
-                  'لا شيء ضائع — اضغط «أعد المحاولة» لإرساله الآن.',
-                  key: const Key('quarantine-notice'),
-                  style: TextStyle(
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w700,
-                    color: GlassColors.of(context).red,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 6),
-          SizedBox(
-            width: double.infinity,
-            child: OutlinedButton.icon(
-              key: const Key('quarantine-retry'),
-              onPressed: () async {
-                // م211 — الصدقُ بالنتيجة لا بالنية: كانت الرسالةُ تعلن
-                // «أُعيدت المحاولة» دائماً بينما الدورةُ (بلا force حينها)
-                // يبتلعها التراجعُ فلا يُرسَل شيء. الآن الدورةُ قسرية
-                // والرسالةُ من نتيجتها الفعلية.
-                var ok = false;
-                try {
-                  final engine=ref.read(syncEngineProvider);
-                  final result=await engine.retryFailedAndSync();
-                  if (!mounted || engine.ctx.isStaleEpoch) return;
-                  final status=engine.getEngineStatus();
-                  ok=result.ok && status.quarantined==0 && status.pending==0;
-                } catch (_) {
-                  /* أفضل جهد */
-                }
-                if (mounted) {
-                  _snack(
-                    ok
-                        ? 'أُعيد إرسال العناصر المتوقفة'
-                        : 'ما زال الإرسال متعذراً — تحقق من الاتصال',
-                  );
-                  ref.read(_archiveRev.notifier).state++;
-                  setState(() {});
-                }
-              },
-              icon: const Icon(Icons.refresh_rounded, size: 16),
-              label: const Text('أعد المحاولة', style: TextStyle(fontSize: 12)),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
   /// م179 — فتح رابطٍ خارجي بأفضل جهد مع إبلاغ فشلٍ صريح (لا صمت).
   Future<void> _openUri(String uri) async {
     try {
@@ -1304,10 +1221,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       body: (cfg) {
         final staff = ref.watch(currentStaffProvider);
         if (staff != null && !staffIsAdmin(staff)) return const Text('متاح للإدارة فقط');
-        return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children:[
-          _glass(child: RevenueSettings(onSave:(type)=>_update((c)=>withRevenueType(c,type)))),
-          _analysesCard(cfg),
-        ]);
+        return RevenueSettings(analysisOptions:()=>_analysesCard(cfg),onSave:(type)=>_update((c)=>withRevenueType(c,type)));
       },
     ),
     (
@@ -4875,6 +4789,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   Widget _expensesBody(JMap cfg) {
     return Column(
       children: [
+        if(ref.watch(currentStaffProvider)==null || staffIsAdmin(ref.watch(currentStaffProvider)))
+        _toggleRow('السماح بالسحب بما يتجاوز الراتب','يظهر المبلغ الزائد كدين على الموظف ضمن رصيده.',
+          cfg['salaryOverdraft']==true,
+          (v){final staff=ref.read(currentStaffProvider); if(staff==null||staffIsAdmin(staff)) _update((c)=>{...c,'salaryOverdraft':v});},key:const Key('set-salary-overdraft')),
         _toggleRow(
           'ترحيل المتبقّي من الرواتب',
           'عند التفعيل: المتبقّي غير المسحوب يُرحَّل للشهر التالي ويتراكم منذ شهر '
@@ -5470,7 +5388,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   Widget _storageBody(JMap cfg) {
     return Column(
       children: [
-        _quarantineGlass(),
+
         // م134 — بطاقة حصة تخزين صور الأشعة (المرحلة ٣): شريط الاستهلاك
         // وتحذيرات 80/90/100٪. تُعرض في الوضع السحابي فقط (الحصة تُدار سحابياً).
         // م352 — وتختفي كلياً حين تُوقَف الأشعةُ للحساب (من الخطة أو اللوحة):
@@ -6174,19 +6092,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       final cloud = ref.read(cloudConfigProvider) != null;
       final session = ref.read(authProvider);
       final pending = cloud ? ref.read(pendingXrayUploadsProvider) : 0;
-      if (cloud && !ref.read(onlineProvider) &&
-          !countAccountPending(ref.read(localDbProvider)).isClean) {
-        _logoutAbortNotice();
-        return;
-      }
       final action = await showDialog<String>(
         context: context,
         builder: (dialog) => AlertDialog(
           title: const Text('تسجيل الخروج'),
           content: Text(pending > 0
-              ? 'لديك $pending من الصور بانتظار الرفع. سيبقى الحساب مفتوحًا إذا تعذّر إرسالها.'
+              ? 'لديك $pending من الصور بانتظار الرفع. تُحفظ على هذا الجهاز لحسابك وتُرفع عند عودتك.'
               : cloud
-                  ? 'سنتأكد من حفظ تغييراتك قبل الخروج. هل تريد المتابعة؟'
+                  ? 'ستبقى التغييرات غير المرسلة محفوظة على الجهاز لهذا الحساب، وتُرسل عند العودة.'
                   : 'هل تريد تسجيل الخروج من هذا الجهاز؟'),
           actions: [
             TextButton(
@@ -6202,7 +6115,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             FilledButton(
               key: Key(pending > 0 ? 'logout-upload-imgs' : 'logout-confirm'),
               onPressed: () => Navigator.pop(dialog, pending > 0 ? 'upload' : 'confirm'),
-              child: Text(pending > 0 ? 'رفع ثم خروج' : 'تسجيل الخروج'),
+              child: Text('تسجيل الخروج'),
             ),
           ],
         ),
@@ -6317,40 +6230,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       ),
     );
     unawaited(navigator.push(progress));
-    var abort = false;
-    var pendingAfter = const PendingCounts();
     try {
-      if (cloud && action == 'upload') {
-        await ref.read(xrayUploadQueueProvider)?.drainNow().timeout(
-          const Duration(seconds: 90),
-        );
-      }
-      if (!mounted || !identical(session, ref.read(authProvider))) {
-        return;
-      }
-      if (cloud) {
-        pendingAfter = await auth.syncThenCountPending(timeout: const Duration(seconds: 50));
-        abort = !pendingAfter.isClean;
-      }
-    } catch (_) {
-      abort = true;
-    } finally {
-      abort = abort || !mounted || !identical(session, ref.read(authProvider));
-      if (abort) {
-        if (navigator.mounted && progress.isCurrent) {
-          navigator.pop();
-        } else if (navigator.mounted && progress.isActive) {
-          navigator.removeRoute(progress);
-        }
-        if (mounted) {
-          if (identical(session, ref.read(authProvider))) {
-            _logoutAbortNotice(pendingAfter);
-          }
-        }
-      }
-    }
-    if (abort || !mounted || !identical(session, ref.read(authProvider))) return;
-    try {
+      if(!mounted||!identical(session,ref.read(authProvider)))return;
       if (factoryReset && !cloud) {
         await ref.read(authProvider.notifier).logout();
         if (!mounted) return;
@@ -6362,12 +6243,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         exit(0);
       }
       if (cloud) {
-        // A write can arrive while uploads or the last acknowledgement are pending.
-        final left = await auth.logoutAndWipe();
-        if (!left.isClean) {
-          if (mounted) _logoutAbortNotice(left);
-          return;
-        }
+        if(!await auth.signOutKeepingPending(session))throw StateError('session changed');
       } else {
         await auth.logout();
       }

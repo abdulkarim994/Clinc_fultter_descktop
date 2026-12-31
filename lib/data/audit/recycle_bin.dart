@@ -9,6 +9,14 @@ import '../repositories/base_repository.dart';
 import '../repositories/repositories.dart';
 import '../sync/db_sync.dart';
 import 'audit_trail.dart';
+import '../sync/context.dart';
+import '../sync/transport.dart';
+import '../sync/entities.dart';
+import '../sync/pull.dart' show mergePage;
+import '../sync/push.dart' show buildOp;
+import '../cloud/r2_client.dart';
+import '../license/clinic_access.dart' show subscriptionReadOnly;
+part 'recycle_cloud.dart';
 
 const _prefix = 'local.trash.v1.';
 const trashLabels = {
@@ -19,14 +27,15 @@ const trashLabels = {
   'patients': 'ملف مريض',
   'xrays': 'أشعة',
   'expenses': 'مصروف',
+  'employees':'موظف',
 };
 
-/// Record references to retained tombstones, never duplicate clinical payloads.
+/// Keep the original values with each version so compaction cannot destroy recovery.
 /// Capture a whole financial cascade or nothing. Replacements are excluded.
 class DeletionBatch {
   DeletionBatch(this.db);
   final LocalDb db;
-  final List<Map<String, String>> _refs = [];
+  final List<Row> _refs = [];
   bool _complete = true;
   void capture(BaseRepository repo, String id, void Function() remove) {
     final before = repo.getById(id);
@@ -43,10 +52,12 @@ class DeletionBatch {
       'table': repo.tableName,
       'id': id,
       'version': '${after['_hlc']}',
+      'snapshot': _snapshot(after),
     });
   }
 
   final _plans = <String, String>{};
+  final _planValues = <String, Object?>{};
   final _config = <String, Map<String, Object?>>{};
   final _cleanup = <void Function()>[];
   void afterCommit(void Function() fn) => _cleanup.add(fn);
@@ -62,7 +73,9 @@ class DeletionBatch {
   }
 
   void capturePlan(String id) {
-    _plans[id] = _plan(db, id)['_hlc'] as String;
+    final plan = _plan(db, id);
+    _plans[id] = plan['_hlc'] as String;
+    _planValues[id] = jsonDecode(plan['value'] as String);
   }
 
   void captureSetting(String field, String key, Object? value) {
@@ -103,6 +116,7 @@ class DeletionBatch {
         'at': now,
         'items': _refs,
         'plans': _plans,
+        'planValues': _planValues,
         'config': _config,
       }),
       db.getOwnerUid() ?? '',
@@ -140,6 +154,13 @@ class RecycledGroup {
   final String _key, _encoded, _owner;
   final DateTime at;
   final List<Map> _items;
+  String get key => _key;
+  String get category =>
+      table == 'records' &&
+          _items.last['snapshot'] is Map &&
+          jsTruthy(_items.last['snapshot']['isAnalysis'])
+      ? 'income'
+      : table;
   bool get hasImages => _items.any((e) => e['table'] == 'xrays');
   int get size => _items.length;
   String get table => _items.last['table'] as String;
@@ -187,12 +208,16 @@ class RecycledGroup {
     final targets = <_Target>[];
     for (final item in _items) {
       final repo = repos.all.firstWhere((r) => r.tableName == item['table']);
-      final row = repo.getByIdIncludingDeleted(item['id'] as String);
+      final stored = repo.getByIdIncludingDeleted(item['id'] as String);
+      final snap = item['snapshot'];
+      final row = stored == null && snap is Map
+          ? Map<String, Object?>.from(snap)
+          : stored;
       if (row == null ||
           row['_deleted'] != 1 ||
           row['_hlc'] != item['version'] ||
           row['id'] != item['id'] ||
-          (!const {'patients', 'xrays'}.contains(repo.tableName) &&
+          (!const {'patients', 'employees','xrays'}.contains(repo.tableName) &&
               '${row['date'] ?? ''}'.isEmpty))
         throw StateError('stale delete');
       if (repo.tableName == 'patients') {
@@ -235,15 +260,56 @@ class RecycledGroup {
         '${t.row['incomeDate'] ?? t.row['date']}',
   };
 
+  void purge(Repositories repos, {bool audit = true}) {
+    final db = repos.db;
+    db.transaction(() {
+      if ((db.getOwnerUid() ?? '') != _owner ||
+          getMetaValue(db, _key) != _encoded)
+        throw StateError('group changed');
+      for (final item in _items) {
+        final image = item['image'];
+        if (image is String && image.startsWith('local.trash.image.'))
+          db.execute('DELETE FROM sync_meta WHERE key=? AND user_id=?', [
+            image,
+            _owner,
+          ]);
+      }
+      db.execute('DELETE FROM sync_meta WHERE key IN (?,?) AND user_id=?', [
+        _key,
+        _ack(_key),
+        _owner,
+      ]);
+      if (audit)
+        recordAudit(
+          db,
+          action: 'trash.purge',
+          entity: table,
+          entityId: _items.last['id'] as String,
+          detail: {'count': size},
+        );
+    });
+  }
+
   void restore(Repositories repos, {RestoreImage? writeImage}) {
     final db = repos.db;
     db.transaction(() {
       final targets = _targets(repos);
       final payload = jsonDecode(_encoded) as Map;
       for (final e in (payload['plans'] as Map? ?? {}).entries) {
-        final p = _plan(db, e.key);
-        if (p['_hlc'] != e.value) throw StateError('plan changed');
-        repos.settings.set(e.key, jsonDecode(p['value']));
+        if (e.key is! String || !(e.key as String).startsWith('tp:'))
+          throw StateError('invalid plan');
+        final raw = db.queryFirst('SELECT _deleted FROM settings WHERE id=?', [
+          e.key,
+        ]);
+        if (raw == null) {
+          final value = payload['planValues']?[e.key];
+          if (value == null) throw StateError('missing plan');
+          repos.settings.set(e.key, value);
+        } else {
+          final p = _plan(db, e.key);
+          if (p['_hlc'] != e.value) throw StateError('plan changed');
+          repos.settings.set(e.key, jsonDecode(p['value']));
+        }
       }
       final config = payload['config'] as Map? ?? {};
       if (config.isNotEmpty) {
@@ -318,6 +384,27 @@ class RecycledGroup {
         [_key, _owner, _encoded],
       );
       if (db.db.updatedRows != 1) throw StateError('recovery changed');
+      db.execute('delete from sync_meta where key=? and user_id=?', [
+        _ack(_key),
+        _owner,
+      ]);
     });
+  }
+}
+
+bool hasPendingTrash(LocalDb db) => db.queryFirst(
+  "SELECT 1 FROM sync_meta g WHERE key GLOB 'local.trash.v1.*' AND NOT EXISTS(SELECT 1 FROM sync_meta r WHERE r.key='local.trash.ack.'||g.key AND r.user_id=g.user_id) LIMIT 1")!=null;
+
+int trashDays(Map cfg){
+  final n=int.tryParse('${cfg['trashRetentionDays']}')??0;
+  return n>0 && n<=3650?n:0;
+}
+void expireLocalTrash(Repositories repos,{DateTime? now}){
+  if(subscriptionReadOnly(repos.db))return;
+  final days=trashDays(repos.settings.assembledConfig());
+  if(days==0)return;
+  final cutoff=(now??DateTime.now()).subtract(Duration(days:days));
+  for(final group in RecycledGroup.page(repos.db,limit:-1)){
+    if(!group.at.isAfter(cutoff)) group.purge(repos);
   }
 }

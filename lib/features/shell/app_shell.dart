@@ -299,6 +299,17 @@ class AppShellScreen extends ConsumerStatefulWidget {
 }
 
 class _AppShellScreenState extends ConsumerState<AppShellScreen> {
+  final _ledgerHidden=ValueNotifier(false);
+  @override void dispose(){_ledgerHidden.dispose();super.dispose();}
+  Widget _hideOnScroll(Widget child,{bool collapse=false})=>ValueListenableBuilder<bool>(
+    valueListenable:_ledgerHidden,child:child,builder:(context,hidden,child){
+      final duration=MediaQuery.disableAnimationsOf(context)?Duration.zero:const Duration(milliseconds:200);
+      return IgnorePointer(ignoring:hidden,child:TweenAnimationBuilder<double>(
+        tween:Tween(end:hidden?0:1),duration:duration,curve:Curves.easeOutCubic,child:child,
+        builder:(context,p,child)=>ClipRect(child:Align(widthFactor:1,heightFactor:collapse?p:1,alignment:Alignment.topCenter,
+          child:Transform.translate(offset:Offset(0,22*(1-p)),child:Opacity(opacity:p,child:child))))));
+    });
+
   int? _bootScheduledEpoch;
   String? _pushSessionKey;
   bool _pushInboxOpen = false;
@@ -580,12 +591,15 @@ class _AppShellScreenState extends ConsumerState<AppShellScreen> {
             ? const QueueScreen()
             : const AppointmentsTab(),
     };
-    final tabBar = _ShellTabBar(bottom: tabBottom);
+    ref.listen(activeTabProvider,(prev,next){if(prev!=next)_ledgerHidden.value=false;});
+    ref.listen(ledgerDayProvider,(prev,next){if(prev!=next)_ledgerHidden.value=false;});
+    final tabsWidget = _ShellTabBar(bottom: tabBottom);
     // م398 — هذا هو الفرع الوحيد الذي يطفو: الهاتف الكلاسيكي الفاتح في
     // موضع الأسفل. لا نعطي Scaffold خانةً له كي تبقى خلفية التبويب (وقائمة
     // المرضى مثلاً) ممتدةً وقابلةً للمرور بصرياً تحت زجاج الشريط.
     final classicLightBottomOverlay =
         !glass && !BrandColors.darkMode && classicTabBottom;
+    final tabBar = active=='home'&&tabBottom?_hideOnScroll(tabsWidget,collapse:!classicLightBottomOverlay):tabsWidget;
 
     // م173 — زر رجوع النظام (قرار المالك): تسلسلٌ هرمي متوقع —
     //   • داخل عيادةٍ في السجلات ⇒ رجوعٌ لبوابة العيادات أولاً.
@@ -793,7 +807,9 @@ class _AppShellScreenState extends ConsumerState<AppShellScreen> {
                           // The Scaffold already reserves the navigation slot.
                           // FAB clearance belongs to the tab's scrollable content,
                           // not a second fixed lane that also squeezes its summary.
-                          child: body,
+                          child:active=='home'?NotificationListener<LedgerChrome>(onNotification:(e){
+                            _ledgerHidden.value=e.hidden;return true;
+                          },child:body):body,
                         ),
                       ),
                     ),
@@ -872,6 +888,7 @@ class _AppShellScreenState extends ConsumerState<AppShellScreen> {
                             ),
                     _ => null,
                   };
+                  if(active=='home'&&fab!=null)return _hideOnScroll(fab);
                   return fab ?? const SizedBox.shrink();
                 },
               ),

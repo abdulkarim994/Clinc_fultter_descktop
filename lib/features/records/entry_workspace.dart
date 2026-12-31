@@ -124,37 +124,61 @@ class _EntryWorkspaceState extends ConsumerState<EntryWorkspace> {
         _Entry.revenue,
     ];
     final active = modes.contains(mode) ? mode : _Entry.visit;
-    return CallbackShortcuts(
-      bindings: {
-        for (final item in modes)
-          SingleActivator(item.shortcut, alt: true): () => select(item),
-      },
-      child: Focus(
-        focusNode: focus,
-        autofocus: true,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            header(context, active, modes),
-            Expanded(
-              child: IndexedStack(
-                index: active.index,
-                sizing: StackFit.expand,
-                children: [
-                  for (final item in _Entry.values)
-                    ExcludeFocus(
-                      excluding: active != item,
-                      child: TickerMode(
-                        enabled: active == item,
-                        child: opened.contains(item) && modes.contains(item)
-                            ? form(item)
-                            : const SizedBox.shrink(),
-                      ),
-                    ),
-                ],
+    final base = Theme.of(context);
+    final red = base.colorScheme.error;
+    return Theme(
+      data: active != _Entry.expense
+          ? base
+          : base.copyWith(
+              colorScheme: base.colorScheme.copyWith(
+                primary: red,
+                secondary: red,
+                secondaryContainer: base.colorScheme.errorContainer,
+                onSecondaryContainer: base.colorScheme.onErrorContainer,
               ),
+              filledButtonTheme: FilledButtonThemeData(
+                style: FilledButton.styleFrom(
+                  backgroundColor: red,
+                  foregroundColor: base.colorScheme.onError,
+                ),
+              ),
+              outlinedButtonTheme: OutlinedButtonThemeData(
+                style: OutlinedButton.styleFrom(foregroundColor: red),
+              ),
+              segmentedButtonTheme: const SegmentedButtonThemeData(),
             ),
-          ],
+      child: CallbackShortcuts(
+        bindings: {
+          for (final item in modes)
+            SingleActivator(item.shortcut, alt: true): () => select(item),
+        },
+        child: Focus(
+          focusNode: focus,
+          autofocus: true,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              header(context, active, modes),
+              Expanded(
+                child: IndexedStack(
+                  index: active.index,
+                  sizing: StackFit.expand,
+                  children: [
+                    for (final item in _Entry.values)
+                      ExcludeFocus(
+                        excluding: active != item,
+                        child: TickerMode(
+                          enabled: active == item,
+                          child: opened.contains(item) && modes.contains(item)
+                              ? form(item)
+                              : const SizedBox.shrink(),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -162,12 +186,18 @@ class _EntryWorkspaceState extends ConsumerState<EntryWorkspace> {
 
   Widget header(BuildContext context, _Entry active, List<_Entry> modes) {
     final desktop = widget.desktop;
-    final green = Theme.of(context).colorScheme.primary;
+    final green = active == _Entry.expense
+        ? Theme.of(context).colorScheme.error
+        : Theme.of(context).colorScheme.primary;
     final title = widget.editing ? 'تعديل السجل' : active.title;
     final bar = Container(
       key: desktop ? null : const Key('mobile-visit-header'),
       height: desktop ? 58 : 62,
-      color: desktop ? BrandColors.brand700 : null,
+      color: desktop
+          ? (active == _Entry.expense ? green : BrandColors.brand700)
+          : active == _Entry.expense
+          ? green.withValues(alpha: .06)
+          : null,
       padding: EdgeInsetsDirectional.only(start: desktop ? 18 : 14, end: 6),
       child: LayoutBuilder(
         builder: (context, box) {
@@ -309,9 +339,7 @@ class _EntryWorkspaceState extends ConsumerState<EntryWorkspace> {
                               child: Builder(
                                 builder: (context) {
                                   final color = desktop
-                                      ? (active == item
-                                            ? BrandColors.brand700
-                                            : Colors.white)
+                                      ? (active == item ? green : Colors.white)
                                       : (active == item ? Colors.white : green);
                                   return Row(
                                     mainAxisSize: MainAxisSize.min,

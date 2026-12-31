@@ -17,6 +17,7 @@ import '../patients/patients_tab.dart' show patientsRevProvider;
 import '../../data/db/worker_db_isolate.dart';
 import '../../data/sync/db_sync.dart';
 import '../../data/sync/engine.dart';
+import '../../data/sync/push.dart' show syncIssues,SyncIssue;
 import '../auth/account_cleaner.dart';
 import '../../data/audit/audit_trail.dart' show recordAudit,retryAudit;
 import '../staff/activity_log_screen.dart' show ActivityLogScreen;
@@ -86,6 +87,7 @@ class SystemHealthSection extends ConsumerStatefulWidget {
 class _HealthState extends ConsumerState<SystemHealthSection> {
   PendingCounts? queue;
   int pendingAudit=0;
+  List<SyncIssue> issues=const [];
   int? bytes, last;
   int schema = 0;
   Integrity integrity = Integrity.unknown;
@@ -114,11 +116,13 @@ class _HealthState extends ConsumerState<SystemHealthSection> {
 
   void _readLocal() {
     queue = null;
+    issues=const [];
     last = null;
     bytes = null;
     try {
       pendingAudit=retryAudit(db);
       queue = countAccountPending(db);
+      issues=syncIssues(db);
       final ts = int.tryParse('${getMetaValue(db, lastSyncKey)}');
       if (ts != null && ts > 0 && ts <= DateTime.now().millisecondsSinceEpoch)
         last = ts;
@@ -455,6 +459,9 @@ class _HealthState extends ConsumerState<SystemHealthSection> {
             ),
             row('بانتظار الإرسال', '${queue?.dirty ?? '—'}'),
             row('عمليات متعثرة', '${queue?.quarantined ?? '—'}'),
+            for(final issue in issues) ListTile(
+              contentPadding:EdgeInsets.zero,leading:const Icon(Icons.schedule_send_outlined),
+              title:Text(issue.title),subtitle:Text('${issue.reason}\nآخر محاولة · ${issue.last==null?"غير مسجلة":_date(DateTime.fromMillisecondsSinceEpoch(issue.last!))}')),
             row('ملفات بانتظار الرفع', '${queue?.uploads ?? '—'}'),
             row(
               'آخر مزامنة مكتملة',

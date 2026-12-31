@@ -15,6 +15,8 @@ import 'transport.dart';
 
 class SyncContext {
   bool startupAccessReady = false;
+  // Reset with the login session. Grow again only on confirmed writes.
+  int? pushLimit;
   SyncContext({
     required this.db,
     required this.repos,

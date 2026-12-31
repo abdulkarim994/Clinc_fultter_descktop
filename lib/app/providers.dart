@@ -31,9 +31,11 @@ import '../data/net/network_status.dart';
 import '../data/rates/rate_snapshot.dart' show ratesFeatureEnabled;
 import '../data/net/reconnect_kick.dart';
 import '../features/auth/onboarding_service.dart';
+import '../data/audit/recycle_bin.dart';
 // م-خروج آمن — بوابة «لا خروج/تبديل مع تغييرات معلّقة» والمسح الكامل.
 import '../features/auth/account_cleaner.dart'
     show
+        signOutOwnerKey,parkSignedOutWork,resumeSignedOutWork,
         AccountSwitchBlocked,
         AccountWipeReport,
         PendingCounts,
@@ -1071,6 +1073,16 @@ final accountPendingGateProvider = Provider<bool>(
   (ref) => ref.watch(cloudConfigProvider) != null,
 );
 
+final recycleCloudProvider=Provider<RecycleCloud?>((ref){
+  if(ref.watch(cloudConfigProvider)==null)return null;
+  final member=ref.watch(membershipProvider);
+  if(member.locked||member.membership?.isOwner!=true)return null;
+  final ctx=ref.watch(syncContextProvider);
+  final api=ctx.transport;
+  if(api is! RecycleApi||ctx.db.getOwnerUid()==null)return null;
+  return RecycleCloud(ctx,api as RecycleApi);
+});
+
 final syncContextProvider = Provider<SyncContext>((ref) {
   // م-خروج آمن — سياقٌ جديد لكلّ حقبة حساب (القديم تُسقَط ردودُه المتأخرة).
   ref.watch(accountEpochProvider);
@@ -1353,8 +1365,18 @@ final syncEngineProvider = Provider<SyncEngine>((ref) {
   // (لا مؤقّتَ عالقاً بعد التخلّص): شروطُه كلُّها داخله (مدةُ التشغيل ≥ 120 ث،
   // لا دفعَ معلّق، المحرّكُ خامل، مفتاحُ الإطفاء، قناةُ الجلب).
   var lastWindowRunMs = 0;
+  var lastRecycle=0;
   engine.onCycleComplete = () async {
     final nowWin = DateTime.now().millisecondsSinceEpoch;
+    if(!engine.ctx.isStaleEpoch && ref.mounted && (nowWin-lastRecycle>5*60*1000||hasPendingTrash(engine.ctx.db))){
+      lastRecycle=nowWin;
+      if(ref.read(cloudConfigProvider)==null){
+        expireLocalTrash(engine.ctx.repos);
+      }else{
+        final bin=ref.read(recycleCloudProvider);
+        if(bin!=null)unawaited(bin.sync().catchError((Object _){}));
+      }
+    }
     if (nowWin - lastWindowRunMs >= 10 * 60 * 1000) {
       // المحرّكُ ينتظر هذا الخطّاف ⇒ لا كتابةَ مزامنةٍ متزامنة مع الإخلاء
       // (معاملاتُه متزامنة)؛ فهو «خاملٌ» فعلياً طوال النداء.
@@ -1814,7 +1836,16 @@ class AuthController extends Notifier<AuthState> {
     if (restored != null) {
       // عزل الحسابات: نفس ما يفعله setRepositoryOwner بعد استرجاع الجلسة.
       final db = ref.read(localDbProvider);
+      if(ref.read(accountPendingGateProvider)&&((lastUid(db)!=null&&lastUid(db)!=restored.uid)||getMetaValue(db,signOutOwnerKey)!=null)){
+        _signOutServiceQuietly(service);
+        return const SignedOut();
+      }
       db.setOwnerUid(restored.uid);
+      if(ref.read(accountPendingGateProvider)){
+        try {resumeSignedOutWork(db,restored.uid,ref.read(dbDirProvider));} catch(_){
+          db.setOwnerUid(null);_signOutServiceQuietly(service);return const SignedOut();
+        }
+      }
       // م33 — تعافي الملكية: آخر حساب غير مسجل (جهاز من عهد ما قبل
       // التتبع) ⇒ ختم/تطهير الصفوف بلا مالك وصفوف الحسابات الأخرى
       // وتصفير المؤشر — فلا تظهر عيادات/سجلات حساب قديم بعد الفتح.
@@ -1914,6 +1945,9 @@ class AuthController extends Notifier<AuthState> {
     }
     if (prev != uid) {
       if (gate) {
+        if(state is SignedOut && getMetaValue(db,signOutOwnerKey)==prev && !countAccountPending(db).isClean){
+          parkSignedOutWork(db,prev,ref.read(dbDirProvider));
+        }
         final report = _wipeAccountForChange();
         if (report.blocked) throw AccountSwitchBlocked(report.pending);
         if (!report.clean) throw const AccountSwitchBlocked.incomplete();
@@ -2132,6 +2166,7 @@ class AuthController extends Notifier<AuthState> {
     _handleAccountSwitch(user.uid);
     final db = ref.read(localDbProvider);
     db.setOwnerUid(user.uid);
+    if(ref.read(accountPendingGateProvider))resumeSignedOutWork(db,user.uid,ref.read(dbDirProvider));
     ref.read(licenseServiceProvider).afterInteractiveLogin();
     // م79 — مُتحقِّق فتح القفل: مغلّف PBKDF2 بملح، لا كلمة المرور نفسها.
     // يُخزَّن هنا لأنها **اللحظة الوحيدة** التي تمرّ فيها الكلمة الصريحة
@@ -2207,6 +2242,7 @@ class AuthController extends Notifier<AuthState> {
       _handleAccountSwitch(res.uid);
       final db = ref.read(localDbProvider);
       db.setOwnerUid(res.uid);
+      if(ref.read(accountPendingGateProvider))resumeSignedOutWork(db,res.uid,ref.read(dbDirProvider));
       ref.read(licenseServiceProvider).afterInteractiveLogin();
       recordAudit(db, action: AuditAction.login);
       justLoggedIn = true;
@@ -2307,6 +2343,22 @@ class AuthController extends Notifier<AuthState> {
       throw StateError('Session changed during logout');
     }
     return countAccountPending(db);
+  }
+
+  Future<bool> signOutKeepingPending(AuthState session)async{
+    if(session is! SignedIn||!identical(session,state))return false;
+    final db=ref.read(localDbProvider);
+    final uid=session.user.uid;
+    if(db.getOwnerUid()!=uid||lastUid(db)!=uid)return false;
+    if(countAccountPending(db).isClean){
+      final left=await logoutAndWipe();
+      if(left.isClean)return true;
+      if(!ref.mounted||!identical(session,state))return false;
+    }
+    writeMetaValue(db,signOutOwnerKey,uid,uid);
+    if(ref.exists(xrayUploadQueueProvider))ref.read(xrayUploadQueueProvider)?.stop();
+    await logout();
+    return true;
   }
 
   Future<PendingCounts> logoutAndWipe() {

@@ -18,7 +18,6 @@ import '../../app/providers.dart';
 import '../../core/theme/phone_glass_theme.dart';
 import '../../core/theme/app_theme.dart';
 import '../auth/account_admin.dart';
-import '../auth/account_cleaner.dart' show logoutBlockedMessageAr, countAccountPending;
 import '../../core/widgets/app_toast.dart' show showAppToast;
 
 /// حقل كلمة مرور مقنّع بنمط بطاقات الإعدادات.
@@ -473,20 +472,12 @@ class _ClinicMemberAccountScreenState
     if (_loggingOut) return;
     final cloud = ref.read(cloudConfigProvider) != null;
     final session = ref.read(authProvider);
-    if (cloud && !ref.read(onlineProvider) &&
-        !countAccountPending(ref.read(localDbProvider)).isClean) {
-      showAppToast(
-        context,
-        'لا يوجد اتصال بالإنترنت — لن يتم تسجيل الخروج حتى لا تفقد بياناتك غير المتزامنة.',
-      );
-      return;
-    }
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: const Text('تسجيل الخروج'),
         content: const Text(
-          'سيتم مزامنة التغييرات قبل الخروج. هل تريد المتابعة؟',
+          'ستُحفظ التغييرات غير المرسلة لهذا الحساب وتُرسل عند عودتك. هل تريد المتابعة؟',
         ),
         actions: [
           TextButton(
@@ -508,21 +499,7 @@ class _ClinicMemberAccountScreenState
     setState(() => _loggingOut = true);
     try {
       if (cloud) {
-        final pending = await ref
-            .read(authProvider.notifier)
-            .syncThenCountPending(timeout: const Duration(seconds: 50));
-        if (!pending.isClean) {
-          if (mounted) {
-            showAppToast(context, logoutBlockedMessageAr(pending));
-          }
-          return;
-        }
-        if (!mounted || !identical(session, ref.read(authProvider))) return;
-        final left = await ref.read(authProvider.notifier).logoutAndWipe();
-        if (!left.isClean) {
-          if (mounted) showAppToast(context, logoutBlockedMessageAr(left));
-          return;
-        }
+        if(!await ref.read(authProvider.notifier).signOutKeepingPending(session))throw StateError('session changed');
       } else {
         await ref.read(authProvider.notifier).logout();
       }

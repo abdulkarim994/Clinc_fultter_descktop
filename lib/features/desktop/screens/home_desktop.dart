@@ -130,6 +130,7 @@ const _analFilterLabels = <_AnalFilter, String>{
 
 class _DesktopHomeScreenState extends ConsumerState<DesktopHomeScreen> {
   final Set<String> _clinics = {};
+  final _revenueGroups=<String>{};
   final Set<String> _payments = {};
   bool _onlyRemaining = false;
   LedgerPeriod? _period;
@@ -280,7 +281,7 @@ class _DesktopHomeScreenState extends ConsumerState<DesktopHomeScreen> {
     final filtered = filterLedgerRows(
       all,
       nameQuery: '',
-      clinics: _clinics,
+      clinics: _clinics,revenueGroups:_revenueGroups,
       payments: _payments,
       onlyRemaining: _onlyRemaining,
       period: _period,
@@ -317,7 +318,7 @@ class _DesktopHomeScreenState extends ConsumerState<DesktopHomeScreen> {
       for (final r in filtered)
         if (analOk(r)) r,
     ];
-    final expenseRows = _showExpenses
+    final expenseRows = _revenueGroups.isEmpty && _showExpenses
         ? _todayExpenseRows(_period, day)
         : const <LedgerRow>[];
     final rows = [...income, ...expenseRows];
@@ -726,6 +727,8 @@ class _DesktopHomeScreenState extends ConsumerState<DesktopHomeScreen> {
             onChanged: () => setState(() {}),
           ),
           const SizedBox(width: 4),
+          _MultiFilter(label:'إيرادات إضافية',options:revenueFilters,selected:_revenueGroups,onChanged:()=>setState((){})),
+          const SizedBox(width:4),
           _MultiFilter(
             label: 'الدفع',
             options: payOpts,
