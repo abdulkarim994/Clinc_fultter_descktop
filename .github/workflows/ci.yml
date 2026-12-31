@@ -82,6 +82,11 @@ jobs:
       - name: تثبيت الاعتماديات
         run: flutter pub get
 
+      # The root analyzer includes this nested Flutter package too.
+      - name: تثبيت اعتماديات لوحة التحكم
+        working-directory: panel
+        run: flutter pub get
+
       # غير حاجب عمداً في البداية: المشروع لم يُنسَّق آلياً من قبل، وCI
       # أحمر من أول يوم يُتجاهَل بعد أسبوع. شغّل `dart format lib test`
       # مرة، ثم احذف `continue-on-error` ليصير حاجزاً حقيقياً.
