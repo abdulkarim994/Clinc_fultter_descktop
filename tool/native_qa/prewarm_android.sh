@@ -6,7 +6,7 @@ trap 'rm -f "$log"' EXIT
 
 for attempt in 1 2 3; do
   echo "Android native QA prewarm attempt $attempt/3"
-  if flutter build apk --debug --target-platform=android-x64 \
+  if flutter build apk --debug --no-track-widget-creation --target-platform=android-x64 \
       --target=integration_test/native_clinic_qa_test.dart 2>&1 | tee "$log"; then
     exit 0
   else

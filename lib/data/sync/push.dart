@@ -47,6 +47,7 @@ Map<String, Object?> _issues(LocalDb db) =>
     _readQueue(db, issueKey, <String, Object?>{}) as Map<String, Object?>;
 
 String _reason(Object error) {
+  if (error is IncompleteAcknowledgement) return 'receipt';
   final raw = error.toString().toLowerCase();
   if (raw.contains('salary_limit')) return 'salary';
   if (raw.contains('employee_unavailable')) return 'employee';
@@ -73,6 +74,8 @@ String _reason(Object error) {
 }
 
 const issueLabels = {
+  'receipt':
+      'وصل رد ناقص من الخادم. سنعيد التحقق بنفس رقم العملية لمنع التكرار.',
   'salary':
       'تجاوز السحب الراتب المتاح بعد تحديث جهاز آخر. راجع السحب في المصروفات.',
   'employee': 'الموظف متوقف أو لم يصل بعد. سنعيد التحقق تلقائيًا.',
@@ -497,7 +500,8 @@ Future<PushResult> pushOnce(SyncContext ctx, {Duration? requestTimeout}) async {
         _recordFailedBatch(ctx, ops, e, transient: true);
       }
       rethrow;
-    } on IncompleteAcknowledgement {
+    } on IncompleteAcknowledgement catch (error) {
+      if (!obsolete()) _recordFailedBatch(ctx, ops, error, transient: true);
       rethrow;
     } on MembershipRevokedException {
       rethrow;
@@ -538,6 +542,12 @@ Future<PushResult> pushOnce(SyncContext ctx, {Duration? requestTimeout}) async {
         final accepted = ack.applied != false || ack.appliedHlc == op.pushedHlc;
         return accepted && (ack.serverSeq ?? 0) <= 0;
       })) {
+    _recordFailedBatch(
+      ctx,
+      ops,
+      const IncompleteAcknowledgement(),
+      transient: true,
+    );
     throw const IncompleteAcknowledgement();
   }
 

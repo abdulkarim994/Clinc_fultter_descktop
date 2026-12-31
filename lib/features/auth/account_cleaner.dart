@@ -634,7 +634,17 @@ void parkSignedOutWork(LocalDb db,String actor,String dataDir){
 void resumeSignedOutWork(LocalDb db,String actor,String dataDir){
   if(actor.isEmpty||db.getOwnerUid()!=actor)throw StateError('session mismatch');
   db.transaction((){
+    final reentering = db.queryFirst(
+      'SELECT value FROM sync_meta WHERE key=?',[signOutOwnerKey],
+    )?['value'] == actor;
     db.execute('DELETE FROM sync_meta WHERE key=?',[signOutOwnerKey]);
+    // Keep the diagnostic history while probing immediately after signing
+    // back in. The operation ids and version fences are unchanged.
+    void rearm() => db.execute(
+      "UPDATE sync_meta SET value='[]' WHERE key='sync.quarantine' AND (user_id=? OR user_id IS NULL OR user_id='')",
+      [actor],
+    );
+    if (reentering) rearm();
     if(db.queryFirst("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",[_sealed])==null)return;
     final allowed={...syncEntities,'sync_queue','pending_uploads','sync_meta','audit_events'};
     final columns=<String,Set<String>>{};
@@ -659,5 +669,6 @@ void resumeSignedOutWork(LocalDb db,String actor,String dataDir){
       if(db.db.updatedRows!=1)throw StateError('restore failed');
     }
     db.execute('DELETE FROM $_sealed WHERE actor=?',[actor]);
+    if (db.db.updatedRows > 0) rearm();
   });
 }

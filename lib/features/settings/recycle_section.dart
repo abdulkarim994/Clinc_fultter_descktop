@@ -20,6 +20,7 @@ class RecycleSection extends ConsumerStatefulWidget {
 }
 
 class _RecycleState extends ConsumerState<RecycleSection> {
+  int _policyRevision = 0;
   bool busy = false, refreshing = false;
   String? group, message;
   int limit = 20;
@@ -280,7 +281,7 @@ class _RecycleState extends ConsumerState<RecycleSection> {
         if (message != null) Text(message!),
         if (group == null) ...[
           DropdownButtonFormField<int>(
-            key: ValueKey(days),
+            key: ValueKey((days, _policyRevision)),
             initialValue: days,
             decoration: const InputDecoration(
               labelText: 'مدة الاحتفاظ بالمحذوفات',
@@ -299,7 +300,7 @@ class _RecycleState extends ConsumerState<RecycleSection> {
                 : (v) async {
                     if (v != null && v != days) {
                       await act([], retention: v);
-                      if (mounted) setState(() {});
+                      if (mounted) setState(() => _policyRevision++);
                     }
                   },
           ),

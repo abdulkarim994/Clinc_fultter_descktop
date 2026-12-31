@@ -544,6 +544,41 @@ void main() {
       expect(_count(db, 'pending_uploads'), 1);
     });
 
+    test('explicit offline logout isolates two accounts and restores only the returning actor', () async {
+      const a = 'a@clinic.ly', b = 'b@clinic.ly';
+      final service = c.read(authServiceProvider);
+      await service.register(a, 'secret12');
+      await service.register(b, 'secret12');
+      final auth = c.read(authProvider.notifier);
+      await auth.login(a, 'secret12', true);
+      final uid = (c.read(authProvider) as SignedIn).user.uid;
+      final db = c.read(localDbProvider);
+      final fixtures = _meta(db, 'local_auth_accounts')!;
+      _markAllClean(db);
+      _insertDirtyRecord(db, 'first', owner: uid);
+      setMetaJson(db, quarantineKey, ['records:first']);
+      expect(await auth.signOutKeepingPending(c.read(authProvider)), isTrue);
+      expect(c.read(authProvider), isA<SignedOut>());
+      expect(db.getOwnerUid(), isNull);
+      await auth.login(b, 'secret12', true);
+      final other = (c.read(authProvider) as SignedIn).user.uid;
+      expect(other, isNot(uid));
+      expect(_count(db,'records'), 0);
+      _markAllClean(db);
+      _insertDirtyRecord(db, 'second', owner: other);
+      expect(await auth.signOutKeepingPending(c.read(authProvider)), isTrue);
+      // Local fake only. Cloud credentials are held outside the account DB.
+      _setMeta(db, 'local_auth_accounts', fixtures);
+      await auth.login(a, 'secret12', true);
+      expect(db.getOwnerUid(), uid);
+      expect(_count(db,'records'), 1);
+      final r = db.queryFirst('SELECT * FROM records')!;
+      expect(r['id'], 'first');
+      expect(r['_dirty'], 1);
+      expect(r['owner_uid'], uid);
+      expect(getMetaValue(db,quarantineKey),'[]');
+    });
+
     test('الخروج مع تعديلٍ معلّق ممنوع؛ ونظيفاً يمسح كل شيء ويُبقي device_id',
         () async {
       await c.read(authServiceProvider).register('a@clinic.ly', 'secret12');

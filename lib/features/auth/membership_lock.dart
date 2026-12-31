@@ -6,8 +6,7 @@
 ///     كل نصف دقيقة) فتنفتح فور نجاح التجديد.
 ///  ② **أُوقف الحساب**: الخادم أعاد `membership_revoked` ⇒ «تم إيقاف حساب هذه
 ///     العيادة — راجع المالك». المزامنة متوقفة، والتعديلات المحلية محفوظة.
-///     زرُّ الخروج يمرّ ببوابة المرحلة 2 (`logoutAndWipe`): **ممنوعٌ ما دام
-///     ثمّة تعديلٌ لم يُرفع**، والرسالةُ تشرح لماذا وما المخرج.
+///     تُحفظ التعديلات للحساب نفسه حتى إعادة تفعيله وعودته إلى الجهاز.
 ///
 /// الشاشة نفسُها للهاتف وسطح المكتب (تُلفّ بها صدفةُ التطبيق في
 /// `PostLoginGate`). الشجرةُ تحتها تبقى حيّةً ([Offstage]) فلا يضيع عملٌ
@@ -27,17 +26,6 @@ import 'account_cleaner.dart' show PendingCounts, countAccountPending;
 const String kLeaseExpiredTitleAr =
     'انتهت صلاحية هذا الجهاز — اتصل بالإنترنت لتجديدها';
 const String kRevokedTitleAr = 'تم إيقاف حساب هذه العيادة — راجع المالك';
-
-/// رسالةُ منع الخروج من شاشة الإيقاف. تشرح: (١) ما المعلّق، (٢) أنه لا يمكن
-/// رفعه بعد الإيقاف، (٣) أنه لم يُحذف شيء، (٤) المخرج: المالك يعيد تفعيل
-/// الحساب ثم «إعادة المحاولة» فيُكمل الجهاز الرفع، (٥) أن دخول المالك على
-/// هذا الجهاز يخضع لبوابة تبديل الحساب نفسها فيُرفض ما دام المعلّق باقياً.
-String revokedLogoutBlockedMessageAr(PendingCounts p) =>
-    'لا يمكن تسجيل الخروج: لديك تغييرات لم تُرفع (${p.describeAr()}) '
-    'ولا يمكن رفعها بعد إيقاف الحساب. بياناتك محفوظة على هذا الجهاز ولم يُحذف '
-    'شيء. اطلب من المالك إعادة تفعيل حساب هذه العيادة ثم اضغط «إعادة '
-    'المحاولة» ليُكمل الجهاز رفعها. (دخولُ المالك بحسابه على هذا الجهاز يمرّ '
-    'ببوابة تبديل الحساب نفسها ويُرفض ما دامت هذه التغييرات معلّقة.)';
 
 /// يلفّ الصدفة: يحجبها عند القفل ويُبقي حالتها حيّة.
 class MembershipLockGate extends ConsumerStatefulWidget {
@@ -294,22 +282,16 @@ class _MembershipRevokedScreenState
       _busy = true;
       _msg = null;
     });
-    PendingCounts? left;
+    var exited = false;
     try {
-      left = await ref
-          .read(membershipProvider.notifier)
-          .logoutAfterRevocation();
+      exited = await ref.read(membershipProvider.notifier).logoutAfterRevocation();
     } catch (_) {
-      left = null;
+      exited = false;
     }
-    if (!mounted) return; // خرج فعلاً: الشاشةُ فُكَّت
+    if (!mounted) return;
     setState(() {
       _busy = false;
-      if (left != null && !left.isClean) {
-        _msg = revokedLogoutBlockedMessageAr(left);
-      } else if (left == null) {
-        _msg = 'تعذّر تسجيل الخروج — بياناتك محفوظة ولم يُحذف شيء.';
-      }
+      if (!exited) _msg = 'تعذّر تسجيل الخروج. بياناتك محفوظة ولم يُحذف شيء.';
     });
   }
 
@@ -348,7 +330,7 @@ class _MembershipRevokedScreenState
           ? 'توقف عرض البيانات والمزامنة لحماية العمل المحفوظ. راجع صلاحياتك مع مدير المركز ثم أعد المحاولة.'
           : hasPending
           ? 'لديك تغييرات لم تُرفع (${pending.describeAr()}) ولا يمكن رفعها بعد '
-                'إيقاف الحساب. بياناتك محفوظة على الجهاز.'
+                'إيقاف الحساب. يمكنك الخروج بأمان. ستُستأنف المزامنة عند إعادة تفعيل الحساب والدخول به على هذا الجهاز.'
           : 'المزامنة متوقفة على هذا الجهاز.',
       actions: [
         if (_msg != null)

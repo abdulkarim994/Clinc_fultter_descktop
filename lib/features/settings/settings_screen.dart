@@ -1107,7 +1107,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       icon: Icons.restore_from_trash_outlined,
       iconColor: null,
       title: 'سلة المحذوفات',
-      sub: 'استعادة الزيارات والإيرادات والمصروفات والديون والمواعيد المحذوفة',
+      sub: 'استعادة الملفات والصور والحركات المحذوفة وضبط مدة الاحتفاظ',
       body: (_) => RecycleSection(key: ValueKey(ref.watch(accountEpochProvider))),
     ),
     // المرحلة د — «الاشتراك والترخيص»: للحسابات السحابية وحدها (بلا اتصال

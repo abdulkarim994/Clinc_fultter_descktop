@@ -19,7 +19,7 @@ permissions:
   contents: read
 
 env:
-  FLUTTER_VERSION: '3.44.8'
+  FLUTTER_VERSION: '3.50.4'
   CI: true
 
 jobs:
@@ -185,4 +185,4 @@ jobs:
           flutter pub get
       - name: Run Windows device-hosted integration tests
         shell: pwsh
-        run: flutter test integration_test/native_clinic_qa_test.dart -d windows --reporter expanded
+        run: flutter test --no-track-widget-creation integration_test/native_clinic_qa_test.dart -d windows --reporter expanded

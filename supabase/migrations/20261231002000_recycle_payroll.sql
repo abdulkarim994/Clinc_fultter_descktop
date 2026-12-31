@@ -70,8 +70,8 @@ begin
  if entry.state in ('restored','purged') then return to_jsonb(entry.state); end if;
  if a='stage' then
    if entry.state is not null then return '"open"'; end if;
-   if media is null or media not like 'local.trash.image.%' or n not between 0 and 1023
-      or length(request->>'data')>400000 then raise invalid_parameter_value; end if;
+   if media is null or length(media)>200 or media not like 'local.trash.image.%' or n not between 0 and 1023
+      or coalesce(length(request->>'data'),0) not between 1 and 400000 then raise invalid_parameter_value; end if;
    insert into app_private.recycle_media_v7(actor,group_id,media_key,part_no,body)
      values(u,k,media,n,decode(request->>'data','base64'))
      on conflict(actor,group_id,media_key,part_no) do update set body=excluded.body,staged_at=now();
@@ -83,6 +83,7 @@ begin
    if jsonb_typeof(m->'items') is distinct from 'array' or jsonb_array_length(m->'items')=0 then raise invalid_parameter_value; end if;
  elsif a='restore' then
    if entry.state is null then raise exception 'missing_group'; end if;
+   if jsonb_typeof(request->'ops') is distinct from 'array' then raise exception 'incomplete_group'; end if;
    m:=entry.manifest;
  elsif a='purge' then
    insert into app_private.recycle_v7(actor,group_id,state) values(u,k,'purged')
@@ -94,14 +95,15 @@ begin
  for item in select value from jsonb_array_elements(m->'items')
    union all select jsonb_build_object('table','settings','id',key,'version',value) from jsonb_each_text(coalesce(m->'plans','{}'))
  loop
-   if item->>'table' not in ('settings','records','patients','appointments','expenses','employees','debts','prosthetics','xrays') then raise invalid_parameter_value; end if;
+   if nullif(item->>'id','') is null or nullif(item->>'version','') is null or item->>'table' is null or item->>'table' not in ('settings','records','patients','appointments','expenses','employees','debts','prosthetics','xrays') then raise invalid_parameter_value; end if;
    select * into current_row from public.sync_rows where user_id=u and entity=item->>'table' and id=item->>'id' for update;
    if not found and a='publish' then return '"waiting"'; end if;
    if found and (current_row._deleted is not true or current_row._hlc is distinct from item->>'version') then
      return '"changed"';
    end if;
    if item->>'table'='xrays' then
-     if coalesce((item->>'parts')::int,0)<1 or exists(
+     if coalesce((item->>'parts')::int,0) not between 1 and 1024 or item->>'image' not like 'local.trash.image.%' then raise exception 'incomplete_media'; end if;
+     if exists(
        select 1 from generate_series(0,(item->>'parts')::int-1) x
        where not exists(select from app_private.recycle_media_v7 where actor=u and group_id=k and media_key=item->>'image' and part_no=x)
      ) then raise exception 'incomplete_media'; end if;
@@ -117,6 +119,33 @@ begin
  end if;
  if (select count(*) from jsonb_array_elements(request->'ops') op where op->>'entity'='xrays' and op->>'action'='upsert') <>
     (select count(*) from jsonb_array_elements(m->'items') it where it->>'table'='xrays') then raise exception 'incomplete_images'; end if;
+ -- A restore cannot smuggle unrelated financial operations into this group.
+ -- Patient configuration is split over leaves, lists and map tombstones.
+ for item in select value from jsonb_array_elements(request->'ops') loop
+   if nullif(item#>>'{row,id}','') is null then raise exception 'unexpected_restore_op'; end if;
+   if item->>'entity'='settings' and m->'config' <> '{}'::jsonb
+      and item#>>'{row,id}' ~ '^cfg:[sl]:(patientMedical|treatmentPlans|_tombs)([.:]|$)' then
+     continue;
+   end if;
+   if item->>'action' is distinct from 'upsert' then raise exception 'unexpected_restore_op'; end if;
+   if item->>'entity'='settings' and item#>>'{row,id}' like 'tp:%' and (m->'plans') ? (item#>>'{row,id}') then
+     continue;
+   end if;
+   if item->>'entity'='xrays' then
+     if exists(select from public.sync_rows where user_id=u and entity='xrays' and id=item#>>'{row,id}') then
+       raise exception 'image_collision';
+     end if;
+     continue;
+   end if;
+   if not exists(select from jsonb_array_elements(m->'items') x where x->>'table'=item->>'entity'
+        and x->>'id'=item#>>'{row,id}') then raise exception 'unexpected_restore_op'; end if;
+   if item->>'entity'='patients' and nullif(btrim(item#>>'{row,file_code}'),'') is not null and exists(
+      select from public.sync_rows where user_id=u and entity='patients' and not _deleted
+        and upper(btrim(payload->>'file_code'))=upper(btrim(item#>>'{row,file_code}'))
+   ) then raise exception 'patient_file_in_use'; end if;
+ end loop;
+ if exists(select from jsonb_array_elements(request->'ops') op
+     group by op->>'entity',op#>>'{row,id}' having count(*)>1) then raise exception 'duplicate_restore_op'; end if;
  -- Reuse the application's permission, money, HLC and operation-id gates.
  data:=public.apply_changes(request->'ops');
  if jsonb_array_length(data->'results') is distinct from jsonb_array_length(request->'ops') or
@@ -148,6 +177,14 @@ begin
  if tg_op='UPDATE' and not old._deleted and old.payload->>'category'='salary_withdrawal'
     and old.payload->>'employee_id'=employee and old.payload->>'date'=new.payload->>'date'
     and old.payload->>'amount'=new.payload->>'amount' then return new; end if;
+ -- INSERT ... ON CONFLICT fires the insert trigger before the update trigger.
+ -- A metadata-only replay must still work for an employee since deactivated.
+ if tg_op='INSERT' and exists(
+   select from public.sync_rows oldrow where oldrow.user_id=new.user_id and oldrow.entity='expenses'
+   and oldrow.id=new.id and not oldrow._deleted and oldrow.payload->>'category'='salary_withdrawal'
+   and oldrow.payload->>'employee_id'=employee and oldrow.payload->>'date'=new.payload->>'date'
+   and oldrow.payload->>'amount'=new.payload->>'amount'
+ ) then return new; end if;
  if nullif(employee,'') is null then raise exception 'employee_unavailable'; end if;
  perform pg_advisory_xact_lock(hashtextextended(new.user_id||'/pay/'||employee,0));
  select payload into emp from public.sync_rows

@@ -192,7 +192,18 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
           if (_activeFilters > 0) _activeChips(),
           // م357 — منطقةُ السحب تشمل الجدولَ أيضاً (وسطُ الشاشة).
     ]);
-    return LedgerSwipeArea(child:NotificationListener<ScrollUpdateNotification>(
+    return LedgerSwipeArea(child:NotificationListener<ScrollMetricsNotification>(
+      onNotification:(e){
+        // Shrinking results (filter, deletion, rotation) may clamp the
+        // offset without a user scroll. Do not leave navigation offscreen.
+        if(e.depth==0 && e.metrics.axis==Axis.vertical &&
+            (e.metrics.pixels<=4 || e.metrics.maxScrollExtent<=0)){
+          _distance=0;
+          const LedgerChrome(false).dispatch(context);
+        }
+        return false;
+      },
+      child:NotificationListener<ScrollUpdateNotification>(
       onNotification:(e){
         if(e.depth!=0||e.metrics.axis!=Axis.vertical||e.metrics.outOfRange)return false;
         final delta=e.scrollDelta??0;
@@ -207,7 +218,7 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
         controls:controls,showRemaining:_showRemainingColumn,
         empty:rows.isNotEmpty?null:(all.isEmpty && expenseRows.isEmpty)?
           _empty(day == getCurrentDate()?'لا دخل مسجّل اليوم':'لا دخل مسجّل في هذا اليوم','اضغط زر «+» لإضافة زيارة أو دفعة.'):
-          _empty('لا نتائج','جرّب تعديل البحث أو الفلاتر.'))));
+          _empty('لا نتائج','جرّب تعديل البحث أو الفلاتر.')))));
   }
   double _distance=0;
 
@@ -2227,7 +2238,28 @@ class _LedgerTable extends StatelessWidget {
     return CustomScrollView(
       key: Key(compact ? 'daily-table-compact' : 'daily-table-old'),
       slivers:[
-        SliverFloatingHeader(child:DecoratedBox(decoration:BoxDecoration(color:Theme.of(context).scaffoldBackgroundColor),child:controls)),
+        SliverFloatingHeader(
+          animationStyle: MediaQuery.disableAnimationsOf(context)
+              ? AnimationStyle.noAnimation
+              : const AnimationStyle(
+                  duration: Duration(milliseconds: 200),
+                  reverseDuration: Duration(milliseconds: 180),
+                  curve: Curves.easeOutCubic,
+                  reverseCurve: Curves.easeInCubic,
+                ),
+          child: DecoratedBox(
+            decoration: BoxDecoration(gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [
+                Color.alphaBlend(Theme.of(context).colorScheme.primary.withValues(alpha: .055),
+                    Theme.of(context).scaffoldBackgroundColor),
+                Theme.of(context).scaffoldBackgroundColor,
+              ],
+            )),
+            child: RepaintBoundary(child: controls),
+          ),
+        ),
         if(empty!=null)SliverFillRemaining(hasScrollBody:false,child:empty) else ...[
         PinnedHeaderSliver(child:_HeaderRow(columns: columns, compact: compact)),
         SliverPadding(padding:EdgeInsets.only(bottom:184+MediaQuery.paddingOf(context).bottom),

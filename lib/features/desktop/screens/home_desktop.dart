@@ -712,96 +712,100 @@ class _DesktopHomeScreenState extends ConsumerState<DesktopHomeScreen> {
       );
     }
 
-    return SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      child: Row(
-        children: [
-          seg('كل اليوم', null),
-          seg('صباحي', LedgerPeriod.morning),
-          seg('مسائي', LedgerPeriod.evening),
-          const SizedBox(width: 6),
-          _MultiFilter(
-            label: 'العيادة',
-            options: clinicOpts,
-            selected: _clinics,
-            onChanged: () => setState(() {}),
-          ),
-          const SizedBox(width: 4),
-          _MultiFilter(label:'إيرادات إضافية',options:revenueFilters,selected:_revenueGroups,onChanged:()=>setState((){})),
-          const SizedBox(width:4),
-          _MultiFilter(
-            label: 'الدفع',
-            options: payOpts,
-            selected: _payments,
-            onChanged: () => setState(() {}),
-          ),
-          const SizedBox(width: 6),
-          FilterChip(
-            label: const Text('المتبقي فقط', style: TextStyle(fontSize: 11)),
-            selected: _onlyRemaining,
-            visualDensity: VisualDensity.compact,
-            onSelected: (v) => setState(() => _onlyRemaining = v),
-          ),
-          const SizedBox(width: 4),
-          // نظام «التحاليل» — مجموعة فلتر التحاليل (جميع/كاش/تحويل/بدون).
-          // م168 — تختفي كلياً بفاصلها (بلا مساحة) عند إخفاء الميزة.
-          if (triSee) ...[
-            PopupMenuButton<_AnalFilter>(
-              key: const Key('desk-anal-filter'),
-              tooltip: 'فلتر التحاليل',
-              onSelected: (v) => setState(() => _analFilter = v),
-              itemBuilder: (context) => [
-                for (final f in _AnalFilter.values)
-                  CheckedPopupMenuItem(
-                    key: Key('desk-anal-filter-${f.name}'),
-                    value: f,
-                    checked: _analFilter == f,
-                    child: Text(
-                      '${_analFilterLabels[f]}',
-                      style: const TextStyle(fontSize: 12.5),
-                    ),
-                  ),
-              ],
-              child: Chip(
-                avatar: Icon(
-                  Icons.science_rounded,
-                  size: 14,
-                  color: _analFilter == _AnalFilter.all
-                      ? BrandColors.mut
-                      : BrandColors.green,
-                ),
-                label: Text(
-                  _analFilter == _AnalFilter.all
-                      ? 'التحاليل'
-                      : '${_analFilterLabels[_analFilter]}',
-                  style: const TextStyle(fontSize: 11),
-                ),
-                visualDensity: VisualDensity.compact,
-                backgroundColor: _analFilter == _AnalFilter.all
-                    ? null
-                    : BrandColors.green.withValues(alpha: .12),
-              ),
+    // Keep every filter reachable when the search and action columns grow.
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxHeight: 92),
+      child: SingleChildScrollView(
+        child: Wrap(
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            seg('كل اليوم', null),
+            seg('صباحي', LedgerPeriod.morning),
+            seg('مسائي', LedgerPeriod.evening),
+            const SizedBox(width: 6),
+            _MultiFilter(
+              label: 'العيادة',
+              options: clinicOpts,
+              selected: _clinics,
+              onChanged: () => setState(() {}),
             ),
             const SizedBox(width: 4),
+            _MultiFilter(label:'إيرادات إضافية',options:revenueFilters,selected:_revenueGroups,onChanged:()=>setState((){})),
+            const SizedBox(width:4),
+            _MultiFilter(
+              label: 'الدفع',
+              options: payOpts,
+              selected: _payments,
+              onChanged: () => setState(() {}),
+            ),
+            const SizedBox(width: 6),
+            FilterChip(
+              label: const Text('المتبقي فقط', style: TextStyle(fontSize: 11)),
+              selected: _onlyRemaining,
+              visualDensity: VisualDensity.compact,
+              onSelected: (v) => setState(() => _onlyRemaining = v),
+            ),
+            const SizedBox(width: 4),
+            // نظام «التحاليل» — مجموعة فلتر التحاليل (جميع/كاش/تحويل/بدون).
+            // م168 — تختفي كلياً بفاصلها (بلا مساحة) عند إخفاء الميزة.
+            if (triSee) ...[
+              PopupMenuButton<_AnalFilter>(
+                key: const Key('desk-anal-filter'),
+                tooltip: 'فلتر التحاليل',
+                onSelected: (v) => setState(() => _analFilter = v),
+                itemBuilder: (context) => [
+                  for (final f in _AnalFilter.values)
+                    CheckedPopupMenuItem(
+                      key: Key('desk-anal-filter-${f.name}'),
+                      value: f,
+                      checked: _analFilter == f,
+                      child: Text(
+                        '${_analFilterLabels[f]}',
+                        style: const TextStyle(fontSize: 12.5),
+                      ),
+                    ),
+                ],
+                child: Chip(
+                  avatar: Icon(
+                    Icons.science_rounded,
+                    size: 14,
+                    color: _analFilter == _AnalFilter.all
+                        ? BrandColors.mut
+                        : BrandColors.green,
+                  ),
+                  label: Text(
+                    _analFilter == _AnalFilter.all
+                        ? 'التحاليل'
+                        : '${_analFilterLabels[_analFilter]}',
+                    style: const TextStyle(fontSize: 11),
+                  ),
+                  visualDensity: VisualDensity.compact,
+                  backgroundColor: _analFilter == _AnalFilter.all
+                      ? null
+                      : BrandColors.green.withValues(alpha: .12),
+                ),
+              ),
+              const SizedBox(width: 4),
+            ],
+            FilterChip(
+              key: const Key('desk-expenses-toggle'),
+              avatar: Icon(
+                Icons.receipt_long_rounded,
+                size: 14,
+                color: _showExpenses ? Colors.white : BrandColors.mut,
+              ),
+              label: const Text('المصروفات', style: TextStyle(fontSize: 11)),
+              selected: _showExpenses,
+              selectedColor: BrandColors.red,
+              labelStyle: TextStyle(
+                color: _showExpenses ? Colors.white : BrandColors.ink,
+                fontWeight: FontWeight.w700,
+              ),
+              visualDensity: VisualDensity.compact,
+              onSelected: (v) => setState(() => _showExpenses = v),
+            ),
           ],
-          FilterChip(
-            key: const Key('desk-expenses-toggle'),
-            avatar: Icon(
-              Icons.receipt_long_rounded,
-              size: 14,
-              color: _showExpenses ? Colors.white : BrandColors.mut,
-            ),
-            label: const Text('المصروفات', style: TextStyle(fontSize: 11)),
-            selected: _showExpenses,
-            selectedColor: BrandColors.red,
-            labelStyle: TextStyle(
-              color: _showExpenses ? Colors.white : BrandColors.ink,
-              fontWeight: FontWeight.w700,
-            ),
-            visualDensity: VisualDensity.compact,
-            onSelected: (v) => setState(() => _showExpenses = v),
-          ),
-        ],
+        ),
       ),
     );
   }

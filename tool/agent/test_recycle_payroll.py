@@ -63,7 +63,10 @@ assert rpc('publish',manifest=manifest)=='open'
 assert rpc('read',media=media,part=0)=='YQ=='
 assert len(rpc('changes'))==1
 denied(lambda:rpc('restore',ops=[]),'incomplete_group')
-ops=[dict(entity=e,action='upsert',row={'id':i}) for e,i in [('records','r'),('xrays','x')]]
+ops=[dict(entity=e,action='upsert',row={'id':i}) for e,i in [('records','r'),('xrays','replacement')]]
+denied(lambda:rpc('restore',ops=ops+[dict(entity='expenses',action='upsert',row={'id':'extra'})]),'unexpected_restore_op')
+denied(lambda:rpc('restore',ops=ops+[ops[0]]),'duplicate_restore_op')
+denied(lambda:rpc('restore',ops=[ops[0],dict(entity='xrays',action='upsert',row={'id':'x'})]),'image_collision')
 c.execute("update sync_rows set _hlc='b' where id='r'")
 assert rpc('restore',ops=ops)=='changed'
 c.execute("update sync_rows set _hlc='a' where id='r'")

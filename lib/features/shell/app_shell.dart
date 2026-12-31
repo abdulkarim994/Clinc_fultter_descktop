@@ -299,16 +299,55 @@ class AppShellScreen extends ConsumerStatefulWidget {
 }
 
 class _AppShellScreenState extends ConsumerState<AppShellScreen> {
-  final _ledgerHidden=ValueNotifier(false);
-  @override void dispose(){_ledgerHidden.dispose();super.dispose();}
-  Widget _hideOnScroll(Widget child,{bool collapse=false})=>ValueListenableBuilder<bool>(
-    valueListenable:_ledgerHidden,child:child,builder:(context,hidden,child){
-      final duration=MediaQuery.disableAnimationsOf(context)?Duration.zero:const Duration(milliseconds:200);
-      return IgnorePointer(ignoring:hidden,child:TweenAnimationBuilder<double>(
-        tween:Tween(end:hidden?0:1),duration:duration,curve:Curves.easeOutCubic,child:child,
-        builder:(context,p,child)=>ClipRect(child:Align(widthFactor:1,heightFactor:collapse?p:1,alignment:Alignment.topCenter,
-          child:Transform.translate(offset:Offset(0,22*(1-p)),child:Opacity(opacity:p,child:child))))));
-    });
+  final _ledgerHidden = ValueNotifier(false);
+
+  @override
+  void dispose() {
+    _ledgerHidden.dispose();
+    super.dispose();
+  }
+
+  Widget _hideOnScroll(Widget child, {bool collapse = false}) =>
+      ValueListenableBuilder<bool>(
+        valueListenable: _ledgerHidden,
+        child: RepaintBoundary(child: child),
+        builder: (context, hidden, child) {
+          final duration = MediaQuery.disableAnimationsOf(context)
+              ? Duration.zero
+              : const Duration(milliseconds: 200);
+          return IgnorePointer(
+            ignoring: hidden,
+            child: TweenAnimationBuilder<double>(
+              tween: Tween(end: hidden ? 0 : 1),
+              duration: duration,
+              curve: Curves.easeOutCubic,
+              child: child,
+              builder: (context, p, child) {
+                // Limit the filter to the controls, and to transition frames.
+                final blur = 2 * (1 - p);
+                return ClipRect(
+                  child: Align(
+                    widthFactor: 1,
+                    heightFactor: collapse ? p : 1,
+                    alignment: Alignment.topCenter,
+                    child: Transform.translate(
+                      offset: Offset(0, 22 * (1 - p)),
+                      child: Opacity(
+                        opacity: p,
+                        child: ImageFiltered(
+                          enabled: p > 0 && p < 1,
+                          imageFilter: ImageFilter.blur(sigmaX: blur, sigmaY: blur),
+                          child: child,
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
+          );
+        },
+      );
 
   int? _bootScheduledEpoch;
   String? _pushSessionKey;

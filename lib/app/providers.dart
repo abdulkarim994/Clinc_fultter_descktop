@@ -881,11 +881,12 @@ class MembershipController extends Notifier<MembershipState> {
     return ok && !state.locked;
   }
 
-  /// خروجٌ من شاشة الإيقاف عبر بوابة المرحلة 2 نفسها: **ممنوعٌ ما دام ثمّة
-  /// تعديلٌ لم يُرفع** (لا يُحذف شيء). لا نزامن هنا — الحسابُ موقوف، والعدّ
-  /// المحلّي هو الحكم. يعيد أعداداً نظيفةً عند النجاح.
-  Future<PendingCounts> logoutAfterRevocation() =>
-      ref.read(authProvider.notifier).logoutAndWipe();
+  /// End a suspended session without attempting to push through revocation.
+  /// The original actor can resume after the owner restores access.
+  Future<bool> logoutAfterRevocation() {
+    final session = ref.read(authProvider);
+    return ref.read(authProvider.notifier).signOutKeepingPending(session);
+  }
 }
 
 /// عضوية حساب العيادة — حسابيةُ الحساب (تُبطَل مع بيانات الحساب).

@@ -18,7 +18,6 @@ import 'package:dental_clinic_flutter/data/db/local_db.dart' show LocalDb;
 import 'package:dental_clinic_flutter/data/sync/db_sync.dart' show getMetaValue;
 import 'package:dental_clinic_flutter/data/sync/entities.dart' show syncEntities;
 import 'package:dental_clinic_flutter/features/auth/account_cleaner.dart';
-import 'package:dental_clinic_flutter/features/auth/membership_lock.dart';
 import 'package:dental_clinic_flutter/features/auth/onboarding_service.dart'
     show setLastUid;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -241,8 +240,7 @@ void main() {
       expect(c.read(membershipProvider).revoked, isTrue);
     });
 
-    test('الخروج من شاشة الإيقاف ممنوعٌ بالمعلّق (بوابة المرحلة 2) ولا يُحذف '
-        'شيء؛ ونظيفاً يخرج ويمسح ويُصفّر العضوية', () async {
+    test('يمكن الخروج من الحساب الموقوف مع حفظ المعلّق للمالك الأصلي', () async {
       c.dispose();
       c = make(gate: true);
       await c.read(authServiceProvider).register('m@clinic.ly', 'secret12');
@@ -254,26 +252,12 @@ void main() {
       ctl().markRevoked();
       _dirtyRecord(db, 'r_pending', owner: uid);
 
-      final left = await ctl().logoutAfterRevocation();
-      expect(left.dirty, 1);
-      expect(c.read(authProvider), isA<SignedIn>(), reason: 'لم يُخرَج');
-      expect(_count(db, 'records'), 1, reason: 'لم يُحذف شيء');
-      final msg = revokedLogoutBlockedMessageAr(left);
-      expect(msg, contains('لا يمكن رفعها بعد إيقاف الحساب'));
-      expect(msg, contains('إعادة تفعيل'));
-      expect(msg, contains('بوابة تبديل الحساب'));
-      expect(msg, contains('لم يُحذف'));
-      expect(c.read(membershipProvider).revoked, isTrue,
-          reason: 'القفل باقٍ بعد محاولة خروجٍ مرفوضة');
-
-      // شاهد: المعلّق وحده ما يمنع — بعد «رفعه» يمرّ الخروج.
-      _markAllClean(db);
-      final done = await ctl().logoutAfterRevocation();
-      expect(done.isClean, isTrue);
+      expect(await ctl().logoutAfterRevocation(), isTrue);
       expect(c.read(authProvider), isA<SignedOut>());
-      expect(_count(db, 'records'), 0);
-      expect(c.read(membershipProvider).revoked, isFalse,
-          reason: 'المسح أبطل العضوية (لا قفلَ يتسرّب إلى حسابٍ تالٍ)');
+      expect(db.getOwnerUid(), isNull);
+      final saved = db.queryFirst("SELECT owner_uid, _dirty FROM records WHERE id='r_pending'")!;
+      expect(saved['owner_uid'], uid);
+      expect(saved['_dirty'], 1);
     });
 
     test('دخول المالك فوق تعديلاتٍ معلّقة لعضوٍ موقوف: يمرّ ببوابة تبديل الحساب '
