@@ -75,7 +75,23 @@ assert rpc('restore',ops=ops)=='restored'
 assert rpc('read',media=media,part=0) is None
 assert rpc('purge',key='local.trash.v1.next')=='purged'
 assert rpc('publish',key='local.trash.v1.next',manifest=manifest)=='purged'
+# One actor cannot read another actor's journal even with the same group id.
+c.execute("insert into app_private.tenant_members values(auth.uid())")
+denied(lambda:rpc('changes'),'insufficient')
+c.execute("delete from app_private.tenant_members")
+c.execute("update auth.sessions set not_after=now()-interval '1 minute'")
+denied(lambda:rpc('changes'),'insufficient')
+c.execute("update auth.sessions set not_after=null")
+ttl_group='local.trash.v1.expiry'
+assert rpc('stage',key=ttl_group,media=media,part=0,data='YQ==')
+assert rpc('publish',key=ttl_group,manifest=manifest)=='open'
 assert rpc('expire')
+assert rpc('read',key=ttl_group,media=media,part=0)=='YQ=='
+c.execute('''insert into sync_rows(entity,id,payload) values ('settings','cfg:s:trashRetentionDays','{"value":{"v":30}}')''')
+assert rpc('expire')
+assert rpc('read',key=ttl_group,media=media,part=0) is None
+assert rpc('publish',key=ttl_group,manifest=manifest)=='purged'
+assert rpc('changes')[-1]['manifest'] is None
 c.execute("select has_function_privilege('anon','public.recycle_v7(jsonb)','execute'),has_table_privilege('authenticated','app_private.recycle_v7','select')")
 assert c.fetchone()==(False,False)
 print('PASS payroll, owner isolation, attachment, stale version, atomic restore and purge')

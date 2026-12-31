@@ -82,8 +82,26 @@ void main() {
       expect(find.text('المبلغ يتجاوز المتبقّي من الراتب'), findsOneWidget);
       expect(repos.expenses.getAll(), isEmpty);
       await t.enterText(key('entry-expense-amount'), '80.25');
-      await tap(key('entry-save-another'));
-      expect(repos.expenses.monthTotal('2026-12'), 80.25);
+      await t.pumpAndSettle();
+      expect(
+        t.widget<TextField>(key('entry-expense-amount')).controller!.text,
+        '80.25',
+      );
+      FocusManager.instance.primaryFocus?.unfocus();
+      await t.pumpAndSettle();
+      final another = key('entry-save-another');
+      expect(t.widget<OutlinedButton>(another).onPressed, isNotNull);
+      await tap(another);
+      await t.pump(const Duration(milliseconds: 350));
+      await t.pumpAndSettle();
+      expect(
+        repos.expenses.monthTotal('2026-12'),
+        80.25,
+        reason: t
+            .widgetList<Text>(find.byType(Text))
+            .map((w) => w.data)
+            .join(' | '),
+      );
       final id = repos.expenses.getAll().single['id'] as String;
       recycleSingle(repos.expenses, id);
       await show(ListView(children: const [RecycleSection()]));
