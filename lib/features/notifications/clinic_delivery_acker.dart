@@ -5,6 +5,7 @@ library;
 import 'dart:async';
 import 'dart:io' show Platform;
 
+import 'package:flutter/services.dart' show MethodChannel;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -124,6 +125,41 @@ class _WindowsBookingNotifications {
   final _local = FlutterLocalNotificationsPlugin();
   Future<bool?>? _ready;
   void Function(String)? onOpen;
+  String? _account;
+
+  void attach(String uid, void Function(String) callback) {
+    _account = uid;
+    onOpen = callback;
+    unawaited(initialize().catchError((_) => false));
+  }
+
+  static const _window = MethodChannel('dentshine/booking_window');
+
+  Future<void> _activate() async {
+    try {
+      await _window.invokeMethod<void>('activate');
+    } catch (_) {
+      // The PIN and account checks still run in the regular route handler.
+    }
+  }
+
+  void detach(void Function(String) callback) {
+    if (onOpen != callback) return;
+    final account = _account;
+    onOpen = null;
+    _account = null;
+    // Avoid clearing a same-session refresh. A sign-out or revoked access
+    // must not leave this clinic's names in Windows notification history.
+    scheduleMicrotask(() async {
+      try {
+        if (await _ready == true && _account != account) {
+          await _local.cancelAll();
+        }
+      } catch (_) {
+        // History is controlled by Windows and may be unavailable.
+      }
+    });
+  }
 
   // The Windows plugin binds one activation callback per process, even
   // across user changes. Use only the currently attached membership.
@@ -137,7 +173,9 @@ class _WindowsBookingNotifications {
     ),
     onDidReceiveNotificationResponse: (r) {
       final id = bookingEventIdFromPushData({'event_id': r.payload});
-      if (id != null) onOpen?.call(id);
+      if (id == null || onOpen == null) return;
+      unawaited(_activate());
+      onOpen?.call(id);
     },
   );
 
@@ -226,8 +264,7 @@ final clinicDeliveryAckerProvider =
       }
 
       if (desktop != null) {
-        desktop.onOpen = open;
-        unawaited(desktop.initialize().catchError((_) => false));
+        desktop.attach(auth.user.uid, open);
         if (repository is SupabaseBookingAlertsTransport) {
           signals = repository.traySignals.listen((data) async {
             final id = bookingEventIdFromPushData(data);
@@ -253,7 +290,7 @@ final clinicDeliveryAckerProvider =
       ref.onDispose(() {
         disposed = true;
         signals?.cancel();
-        if (desktop != null && desktop.onOpen == open) desktop.onOpen = null;
+        desktop?.detach(open);
         monitor.dispose();
         stream.close();
       });

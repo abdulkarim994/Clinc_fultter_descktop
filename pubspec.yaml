@@ -251,6 +251,11 @@ msix_config:
   display_name: DENTSHINE
   publisher_display_name: Dental Clinic
   identity_name: com.dental.clinic
+  # Match WindowsInitializationSettings so a click activates the calendar.
+  toast_activator:
+    clsid: "f7bdfbdd-c037-46b9-9be5-07690d54e245"
+    arguments: "booking-notification"
+    display_name: "DENTSHINE"
   msix_version: 1.0.0.0
   logo_path: assets/icon/icon-512.png
   languages: ar, en

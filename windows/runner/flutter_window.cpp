@@ -1,5 +1,8 @@
 #include "flutter_window.h"
 
+#include <flutter/method_channel.h>
+#include <flutter/standard_method_codec.h>
+
 #include <optional>
 
 #include "flutter/generated_plugin_registrant.h"
@@ -26,6 +29,28 @@ bool FlutterWindow::OnCreate() {
   }
   RegisterPlugins(flutter_controller_->engine());
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
+
+  // A toast activation can arrive while the calendar is minimized. Restore
+  // only this process's window and only in response to the user's click.
+  flutter::MethodChannel<flutter::EncodableValue> activation(
+      flutter_controller_->engine()->messenger(), "dentshine/booking_window",
+      &flutter::StandardMethodCodec::GetInstance());
+  activation.SetMethodCallHandler(
+      [this](const flutter::MethodCall<flutter::EncodableValue>& call,
+             std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result) {
+        if (call.method_name() != "activate") {
+          result->NotImplemented();
+          return;
+        }
+        const HWND window = GetHandle();
+        if (::IsIconic(window)) {
+          ::ShowWindow(window, SW_RESTORE);
+        }
+        if (!::SetForegroundWindow(window)) {
+          ::FlashWindow(window, TRUE);
+        }
+        result->Success();
+      });
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
     this->Show();
