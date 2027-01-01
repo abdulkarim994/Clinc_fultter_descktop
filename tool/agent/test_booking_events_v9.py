@@ -11,7 +11,7 @@ c.execute("select to_regnamespace('auth') is null and current_database()='clinic
 assert c.fetchone()[0], "Requires empty disposable database"
 c.execute(Path('supabase/tests/fixtures/booking_delivery_local.sql.inc').read_text())
 c.execute('create table app_private.clinic_close_zones(tenant_id uuid,clinic_key text,zone text)')
-for version in ['0144','0145','0147','20270101032000','20270101034000','20270101102000','20270101103000']:
+for version in ['0144','0145','0147','20270101032000','20270101034000','20270101102000','20270101103000','20270101104500']:
     if version=='20270101032000':
         c.execute('create schema clinic_rpc_v5; alter function public.get_owner_booking_alerts_v2(text,text[]) set schema clinic_rpc_v5; alter function clinic_rpc_v5.get_owner_booking_alerts_v2(text,text[]) rename to f2_get_owner_booking_alerts_v2')
     if version=='20270101103000':
