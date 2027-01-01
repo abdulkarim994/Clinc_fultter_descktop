@@ -405,7 +405,7 @@ class _AppShellScreenState extends ConsumerState<AppShellScreen> {
   void _openPushedBooking(String userId, String eventId) {
     if (!mounted) return;
     if (_pushInboxOpen) {
-      _pendingPush=(userId:userId,eventId:eventId);
+      _pendingPush = (userId: userId, eventId: eventId);
       return;
     }
     final auth = ref.read(authProvider);
@@ -426,55 +426,96 @@ class _AppShellScreenState extends ConsumerState<AppShellScreen> {
     }
     _pendingPush = null;
     _pushInboxOpen = true;
-    unawaited(_routeBooking(userId,eventId,membership.membership?.epoch,repository).whenComplete((){
-      _pushInboxOpen=false;
-      if(!mounted || ref.read(lockedProvider)) return;
-      final next=_pendingPush;
-      if(next!=null) _openPushedBooking(next.userId,next.eventId);
-    }));
+    unawaited(
+      _routeBooking(
+        userId,
+        eventId,
+        membership.membership?.epoch,
+        repository,
+      ).whenComplete(() {
+        _pushInboxOpen = false;
+        if (!mounted || ref.read(lockedProvider)) return;
+        final next = _pendingPush;
+        if (next != null) _openPushedBooking(next.userId, next.eventId);
+      }),
+    );
   }
 
-  Future<void> _routeBooking(String uid,String eventId,int? epoch,BookingAlertsRepository repository)async{
-    if(ref.exists(syncEngineProvider)) ref.read(syncEngineProvider).kickSync(0);
+  Future<void> _routeBooking(
+    String uid,
+    String eventId,
+    int? epoch,
+    BookingAlertsRepository repository,
+  ) async {
+    if (ref.exists(syncEngineProvider))
+      ref.read(syncEngineProvider).wakeForBookings();
     BookingEventDetails? details;
-    try{
-      details=await repository.getEventDetails(eventId);
-    }catch(_){
+    try {
+      details = await repository.getEventDetails(eventId);
+    } catch (_) {
       // Offline: land on the locally cached calendar without claiming a read.
     }
-    if(!mounted) return;
-    if(ref.read(lockedProvider)){
-      _pendingPush=(userId:uid,eventId:eventId);
+    if (!mounted) return;
+    if (ref.read(lockedProvider)) {
+      _pendingPush = (userId: uid, eventId: eventId);
       return;
     }
-    if(!bookingAlertsSessionAllowed(ref,uid,epoch))return;
-    final day='${details?.booking['date']??details?.booking['appointment_date']??''}';
-    if(details!=null && day.length<10){
+    if (!bookingAlertsSessionAllowed(ref, uid, epoch)) return;
+    final day =
+        '${details?.booking['date'] ?? details?.booking['appointment_date'] ?? ''}';
+    if (details != null && day.length < 10) {
       // Legacy events with no calendar anchor still have a guarded detail view.
-      await Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>BookingAlertsRoute(
-        repository:repository,initialEventId:eventId,userId:uid,epoch:epoch)));
+      await Navigator.of(context).push<void>(
+        MaterialPageRoute(
+          builder: (_) => BookingAlertsRoute(
+            repository: repository,
+            initialEventId: eventId,
+            userId: uid,
+            epoch: epoch,
+          ),
+        ),
+      );
       return;
     }
-    final event=details?.event;
-    if(event!=null && !ref.read(membershipProvider).membership!.clinics.contains(event.clinicId)) return;
-    Navigator.of(context).popUntil((r)=>r.isFirst);
-    if(event!=null){
-      ref.read(newBookingBadgeProvider.notifier).state={...ref.read(newBookingBadgeProvider),event.bookingId};
-      if(event.entity=='appointments'){
-        ref.read(apptClinicProvider.notifier).state=event.clinicId;
-        ref.read(apptGoFocusProvider.notifier).state={
-          'id':event.bookingId,'clinic':event.clinicId,
-          'archive':const {'cancelled','completed','no_show'}.contains(details!.booking['status'])};
-        ref.read(apptGoDayProvider.notifier).state=day.substring(0,10);
-      }else{
-        ref.read(queueGoFocusIdProvider.notifier).state=event.bookingId;
+    final event = details?.event;
+    if (event != null &&
+        !ref
+            .read(membershipProvider)
+            .membership!
+            .clinics
+            .contains(event.clinicId))
+      return;
+    Navigator.of(context).popUntil((r) => r.isFirst);
+    if (event != null) {
+      ref.read(newBookingBadgeProvider.notifier).state = {
+        ...ref.read(newBookingBadgeProvider),
+        event.bookingId,
+      };
+      if (event.entity == 'appointments') {
+        ref.read(apptClinicProvider.notifier).state = event.clinicId;
+        ref.read(apptGoFocusProvider.notifier).state = {
+          'id': event.bookingId,
+          'clinic': event.clinicId,
+          'archive': const {
+            'cancelled',
+            'completed',
+            'no_show',
+          }.contains(details!.booking['status']),
+        };
+        ref.read(apptGoDayProvider.notifier).state = day.substring(0, 10);
+      } else {
+        ref.read(queueGoFocusIdProvider.notifier).state = event.bookingId;
         ref.read(queueViewProvider.notifier)
-          ..openClinic(event.clinicId)..setDate(day.substring(0,10))
-          ..setPeriod(details!.booking['period']=='evening'?'evening':'morning');
+          ..openClinic(event.clinicId)
+          ..setDate(day.substring(0, 10))
+          ..setPeriod(
+            details!.booking['period'] == 'evening' ? 'evening' : 'morning',
+          );
       }
     }
-    ref.read(activeTabProvider.notifier).state='calendar';
-    if(isDesktopUi(context)) ref.read(desktopTabProvider.notifier).state='calendar';
+    ref.read(activeTabProvider.notifier).state = 'calendar';
+    if (isDesktopUi(context))
+      ref.read(desktopTabProvider.notifier).state = 'calendar';
   }
 
   void _scheduleBootTasksOnce(int epoch) {
@@ -529,10 +570,10 @@ class _AppShellScreenState extends ConsumerState<AppShellScreen> {
   Widget build(BuildContext context) {
     _scheduleBookingPush();
     ref.watch(clinicDeliveryAckerProvider);
-    ref.listen(bookingOpenRequestProvider,(_,next){
-      if(next==null) return;
-      ref.read(bookingOpenRequestProvider.notifier).state=null;
-      _openPushedBooking(next.uid,next.id);
+    ref.listen(bookingOpenRequestProvider, (_, next) {
+      if (next == null) return;
+      ref.read(bookingOpenRequestProvider.notifier).state = null;
+      _openPushedBooking(next.uid, next.id);
     });
     // م195 — حارسُ التغيّر البعيد: أيُّ تحديثٍ لوصول العيادات (تفعيلُ كود،
     // تحقُّق ترخيصٍ دوري، أو تغييرٌ أجرته اللوحة وسحبته المزامنة) يُعاد

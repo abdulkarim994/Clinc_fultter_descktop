@@ -12,6 +12,7 @@ on:
       - 'tool/agent/test_booking_events_v9.py'
       - 'supabase/migrations/*_booking_day_events.sql'
       - 'supabase/migrations/*_booking_tray_signal.sql'
+      - 'supabase/migrations/*_booking_tray_receipts.sql'
       - 'supabase/migrations/*_ledger_booking.sql'
       - 'supabase/migrations/*_recycle_payroll.sql'
       - 'test/clinic_health_recovery_test.dart'

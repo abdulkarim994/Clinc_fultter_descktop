@@ -162,7 +162,9 @@ class CountingDb implements LocalDb {
   @override
   void setSyncKicker(SyncKick? kick) => _inner.setSyncKicker(kick);
   @override
-  void kickSync() => _inner.kickSync();
+  bool get bookingKick => _inner.bookingKick;
+  @override
+  void kickSync({bool booking = false}) => _inner.kickSync(booking: booking);
   @override
   T transaction<T>(T Function() body) => _inner.transaction(body);
   @override

@@ -396,13 +396,21 @@ class SyncEngine {
       }
       // Only new unacknowledged bookings may jump ahead of historical reads.
       // Existing rows still merge the remote revision before being pushed.
-      if (reason == 'kick' && (int.tryParse('${getMetaValue(ctx.db, cursorKey)}') ?? 0)>0 &&
-          '${getMetaValue(ctx.db,pullResumeKey)??''}'.isEmpty) {
-        final urgent = await pushOnce(ctx,newBookingsOnly:true,requestTimeout:const Duration(seconds:8));
-        if (ctx.isStaleEpoch || genAtStart!=_engineGeneration) return _stoppedCycle;
+      if (reason == 'kick' &&
+          (int.tryParse('${getMetaValue(ctx.db, cursorKey)}') ?? 0) > 0 &&
+          '${getMetaValue(ctx.db, pullResumeKey) ?? ''}'.isEmpty) {
+        final urgent = await pushOnce(
+          ctx,
+          newBookingsOnly: true,
+          requestTimeout: const Duration(seconds: 8),
+        );
+        if (ctx.isStaleEpoch || genAtStart != _engineGeneration)
+          return _stoppedCycle;
         pushed += urgent.pushed;
-        if (urgent.pushed>0) ctx.onLedgerReceipt?.call({'appointments','queue_patients'});
-        if (urgent.rejectedReadonly>0) await onReadonlyRejected?.call(urgent.rejectedReadonly);
+        if (urgent.pushed > 0)
+          ctx.onLedgerReceipt?.call({'appointments', 'queue_patients'});
+        if (urgent.rejectedReadonly > 0)
+          await onReadonlyRejected?.call(urgent.rejectedReadonly);
       }
       var fastDone = false;
       try {
@@ -596,7 +604,13 @@ class SyncEngine {
   }
 
   /// Debounced trigger (after local writes / `kickSync`).
-  void kickSync([int delay = kickDebounceMs]) {
+  void kickSync([int delay = kickDebounceMs]) => _kick(delay);
+
+  // Only a remote booking change needs a second pull when the local outbox
+  // is empty. Startup and resume kicks continue to share the active cycle.
+  void wakeForBookings() => _kick(0, remoteBooking: true);
+
+  void _kick(int delay, {bool remoteBooking = false}) {
     if (!isSyncV2Enabled() || _pausedByLifecycle) return;
     _pollDelay = _pollBase; // local activity → fast cadence
     _kickT?.cancel();
@@ -610,7 +624,7 @@ class SyncEngine {
           unawaited(active.then((_) {
             if (gen == _engineGeneration && !ctx.isStaleEpoch &&
                 !_pausedByLifecycle && _kickT == null && !_running &&
-                (delay == 0 || getPendingCount(ctx) > 0)) {
+                (remoteBooking || getPendingCount(ctx) > 0)) {
               // A realtime wake during a pull must not be lost on a clean device.
               kickSync(35);
             }

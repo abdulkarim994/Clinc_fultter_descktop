@@ -7,12 +7,22 @@ if not (host.startswith('/tmp/phase6-ci.') or (host=='127.0.0.1' and os.getenv('
     raise RuntimeError('Disposable fixture required')
 db=psycopg2.connect(dbname='clinic_restore_check',host=host,port=5432)
 c=db.cursor()
+c.execute("select to_regnamespace('auth') is null and current_database()='clinic_restore_check'")
+assert c.fetchone()[0], "Requires empty disposable database"
 c.execute(Path('supabase/tests/fixtures/booking_delivery_local.sql.inc').read_text())
 c.execute('create table app_private.clinic_close_zones(tenant_id uuid,clinic_key text,zone text)')
-for version in ['0144','0145','0147','20270101032000','20270101034000']:
+for version in ['0144','0145','0147','20270101032000','20270101034000','20270101102000']:
     if version=='20270101032000':
         c.execute('create schema clinic_rpc_v5; alter function public.get_owner_booking_alerts_v2(text,text[]) set schema clinic_rpc_v5; alter function clinic_rpc_v5.get_owner_booking_alerts_v2(text,text[]) rename to f2_get_owner_booking_alerts_v2')
-    c.execute(next(Path('supabase/migrations').glob(version+'_*.sql')).read_text())
+    if version=='20270101102000':
+        for name,args in [('ack_booking_events_delivered','uuid[],text'),('mark_booking_push_received','uuid,uuid')]:
+            c.execute(f'alter function public.{name}({args}) set schema clinic_rpc_v5; alter function clinic_rpc_v5.{name}({args}) rename to f2_{name}')
+    sql=next(Path('supabase/migrations').glob(version+'_*.sql')).read_text()
+    # The historic files wrap themselves in a transaction. The fixture must
+    # own that transaction, or its roles and schemas leak into the next test.
+    if version in ('0144','0145'):
+        sql='\n'.join(line for line in sql.splitlines() if line.strip().lower() not in ('begin;','commit;'))
+    c.execute(sql)
 c.execute("""
 set local timezone='Africa/Tripoli';
 set local request.jwt.claim.sub='00000000-0000-0000-0000-000000000001';
@@ -30,6 +40,16 @@ def events():
 assert events()==[('created',1)]
 c.execute("""
 set local request.jwt.claim.sub='00000000-0000-0000-0000-000000000002';
+select clinic_rpc_v5.f2_ack_booking_events_delivered(array(select event_id from app_private.booking_events),'inbox')
+""")
+assert c.fetchone()[0]['acked']==[]
+c.execute('select clinic_rpc_v5.f2_mark_booking_push_received(event_id,gen_random_uuid()) from app_private.booking_events')
+assert not c.fetchone()[0]['received']
+c.execute('select delivered_at from app_private.booking_event_recipients')
+assert c.fetchone()[0] is None
+c.execute('select clinic_rpc_v5.f2_mark_booking_push_received(event_id,outbox_id) from app_private.booking_delivery_outbox')
+assert c.fetchone()[0]['received']
+c.execute("""
 select public.read_booking_batch_v9(array(select event_id from app_private.booking_events))
 """)
 assert len(c.fetchone()[0]['read'])==1
@@ -52,4 +72,7 @@ where b.event='booking_tray_v9'
 """)
 assert c.fetchone()==(2,True)
 db.rollback()
+c.execute("select to_regnamespace('auth') is null and to_regnamespace('app_private') is null")
+assert c.fetchone()[0], "Fixture must leave the restore database empty"
+db.close()
 print('PASS booking events, isolation, calendar moves and independent cancellation receipts')

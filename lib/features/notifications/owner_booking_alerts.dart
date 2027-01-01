@@ -46,9 +46,12 @@ void markOwnerBookingCreated(
 }) {
   final session = ref.read(ownerBookingAlertsSessionProvider);
   if (session == null || entity.isEmpty || bookingId.isEmpty) return;
-  if(entity=='appointments' && ref.exists(reposProvider)){
-    final day=ref.read(reposProvider).appointments.getById(bookingId)?['date'];
-    if(day!=null && day!=getCurrentDate()) return;
+  if (entity == 'appointments' && ref.exists(reposProvider)) {
+    final day = ref
+        .read(reposProvider)
+        .appointments
+        .getById(bookingId)?['date'];
+    if (day != null && day != getCurrentDate()) return;
   }
   final key = (session: session, entity: entity, bookingId: bookingId);
   ref
@@ -239,7 +242,7 @@ class _OwnerBookingAlertsScopeState
       ref.listen(_ownerBookingChangesProvider(session), (previous, next) {
         if (next.hasValue) {
           ref.invalidate(_batchProvider(request));
-          if(ref.exists(syncEngineProvider)) ref.read(syncEngineProvider).kickSync(0);
+          if(ref.exists(syncEngineProvider)) ref.read(syncEngineProvider).wakeForBookings();
         }
       });
       ref.listen(_batchProvider(request), (previous, next) {
@@ -294,7 +297,10 @@ class _OwnerBookingAlertsData extends InheritedWidget {
 
 /// Booking ids opened from a notification and not yet acknowledged on the card.
 /// Local UI state only; receipts/read state stay on the server per account.
-final newBookingBadgeProvider = StateProvider<Set<String>>((ref) {ref.watch(accountEpochProvider);return const {};});
+final newBookingBadgeProvider = StateProvider<Set<String>>((ref) {
+  ref.watch(accountEpochProvider);
+  return const {};
+});
 
 /// «جديد» chip next to a booking card; tapping it (or opening the booking)
 /// clears it.

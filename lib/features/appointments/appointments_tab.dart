@@ -553,7 +553,7 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
       _focusAppointmentId = id;
     });
     _tabCtl.animateTo(0);
-    _focusRequested=true;
+    _focusRequested = true;
   }
 
   /// م171 — الهبوط على يوم الحجز القادم من مربع مواعيد بطاقة المريض.
@@ -565,39 +565,58 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
     ref.read(apptGoFocusProvider.notifier).state = null;
     _focusAppointmentId = '${focus?['id'] ?? ''}';
     // م173 — يوم الهبوط يخص الجدول: يُفتح تبويبه أياً كان المفتوح.
-    _tabCtl.index = focus?['archive']==true?1:0;
-    _archFilter='all';
+    _tabCtl.index = focus?['archive'] == true ? 1 : 0;
+    _archFilter = 'all';
     setState(() => selectedDay = go);
-    _focusRequested=_focusAppointmentId.isNotEmpty;
+    _focusRequested = _focusAppointmentId.isNotEmpty;
   }
 
   // Lazy lists do not mount a distant row until we scroll near it. Seek from
   // the visible index range, then align the actual card after layout.
-  final _paintedIndices=<int,Set<int>>{};
-  void _seekFocus(int tab,ScrollController controller,int index,int count){
-    if(!_focusRequested || index<0 || _tabCtl.index!=tab) return;
-    final id=_focusAppointmentId;
-    final positions=_paintedIndices[tab]=<int>{};
-    void align(int attempts){
-      WidgetsBinding.instance.addPostFrameCallback((_){
-        if(!mounted || !_focusRequested || _focusAppointmentId!=id || _tabCtl.index!=tab || !controller.hasClients)return;
-        final target=_focusAppointmentKey.currentContext;
-        if(target!=null){
-          _focusRequested=false;
-          unawaited(Scrollable.ensureVisible(target,alignment:.42,duration:const Duration(milliseconds:260),curve:Curves.easeOutCubic));
+  final _paintedIndices = <int, Set<int>>{};
+  void _seekFocus(int tab, ScrollController controller, int index, int count) {
+    if (!_focusRequested || index < 0 || _tabCtl.index != tab) return;
+    final id = _focusAppointmentId;
+    final positions = _paintedIndices[tab] = <int>{};
+    void align(int attempts) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted ||
+            !_focusRequested ||
+            _focusAppointmentId != id ||
+            _tabCtl.index != tab ||
+            !controller.hasClients)
+          return;
+        final target = _focusAppointmentKey.currentContext;
+        if (target != null) {
+          _focusRequested = false;
+          unawaited(
+            Scrollable.ensureVisible(
+              target,
+              alignment: .42,
+              duration: const Duration(milliseconds: 260),
+              curve: Curves.easeOutCubic,
+            ),
+          );
           return;
         }
-        if(attempts>=6)return;
-        final position=controller.position;
-        final delta=positions.isEmpty?0:index-(positions.reduce((a,b)=>a+b)/positions.length);
-        final projected=position.maxScrollExtent*index/count;
-        final offset=attempts==0||positions.isEmpty?projected:position.pixels+delta*68;
+        if (attempts >= 6) return;
+        final position = controller.position;
+        final delta = positions.isEmpty
+            ? 0
+            : index - (positions.reduce((a, b) => a + b) / positions.length);
+        final projected = position.maxScrollExtent * index / count;
+        final offset = attempts == 0 || positions.isEmpty
+            ? projected
+            : position.pixels + delta * 68;
         positions.clear();
-        controller.jumpTo(offset.clamp(0.0,position.maxScrollExtent).toDouble());
-        align(attempts+1);
+        controller.jumpTo(
+          offset.clamp(0.0, position.maxScrollExtent).toDouble(),
+        );
+        align(attempts + 1);
         WidgetsBinding.instance.scheduleFrame();
       });
     }
+
     align(0);
   }
 
@@ -796,12 +815,20 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
         return ta.compareTo(tb);
       });
     final (active, archived) = splitDayRows(dayAll);
-    final tab=widget.dayOnly?0:ref.watch(apptViewTabProvider);
-    if(selectedDay==today && tab!=2){
-      observeVisibleBookings(ref,tab==0?active:archived.where((a)=>
-        _archFilter=='all'||normApptStatus(a['status'])==_archFilter));
+    final tab = widget.dayOnly ? 0 : ref.watch(apptViewTabProvider);
+    if (selectedDay == today && tab != 2) {
+      observeVisibleBookings(
+        ref,
+        tab == 0
+            ? active
+            : archived.where(
+                (a) =>
+                    _archFilter == 'all' ||
+                    normApptStatus(a['status']) == _archFilter,
+              ),
+      );
     }
-    _highlights=ref.watch(newBookingBadgeProvider);
+    _highlights = ref.watch(newBookingBadgeProvider);
     // م470 — الديونُ لا تُستشار إلا بأسماء صفوف `active` (ورقةُ الإجراءات
     // السريعة ← `getPatientDebt`) ⇒ ديونُ هذه الأسماء أوسعُ مضمون.
     final debts = ref.watch(

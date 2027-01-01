@@ -245,7 +245,7 @@ final clinicDeliveryAckerProvider =
         onEvents: stream.add,
         onWake: () {
           if (!disposed && ref.exists(syncEngineProvider)) {
-            ref.read(syncEngineProvider).kickSync(0);
+            ref.read(syncEngineProvider).wakeForBookings();
           }
         },
         post: desktop == null ? null : (event) => showWindows(event.eventId),
