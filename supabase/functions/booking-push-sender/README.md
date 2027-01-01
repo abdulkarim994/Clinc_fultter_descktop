@@ -8,6 +8,18 @@ show whether it is a new appointment or review and its current state. Patient
 names, phone numbers, clinic IDs, and appointment details are intentionally
 absent. The app uses the event ID to open its authenticated booking-alert inbox.
 
+Two formats, chosen per phone from what it declared when it registered:
+
+- `data_ack_v1`: a data-only message with `type, event_id, delivery_id,
+  ack_secret, entity, booking_kind, kind` (`booking_added` or
+  `booking_cancelled`) and nothing else. The phone calls
+  `public.ack_booking_push(p_delivery_id, p_secret)` with the publishable key;
+  that call, not Firebase's answer, records arrival and returns the details.
+- anything else: the visible notification installed versions already handle.
+
+Deploy after migration `20261231081000_booking_alert_receipts.sql`. Without it
+the sender still works and sends the visible format.
+
 The sender uses the booking outbox from migration
 `0144_booking_alert_outbox.sql` and the delivery/preferences fields from
 `0145_booking_alert_delivery_preferences.sql`. Apply both migrations before
@@ -87,8 +99,8 @@ select cron.schedule(
 ```
 
 Use `cron.job` and `cron.job_run_details` to check the scheduled job. The
-worker processes at most 50 leased rows per call and at most four account rows
-concurrently. The database lease recovers abandoned jobs; retry backoff and
+worker claims 50 rows at a time (up to five full batches per call), eight
+account rows concurrently, and retries a transient Firebase error twice at once. The database lease recovers abandoned jobs; retry backoff and
 an eight-attempt ceiling are enforced by migration 0144.
 
 ## Local checks

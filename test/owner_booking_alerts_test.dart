@@ -151,7 +151,7 @@ void main() {
         ['a', 'b'],
       ]);
       expect(
-        tester.widget<Icon>(find.byIcon(Icons.done_all_rounded)).color,
+        tester.widget<Icon>(find.byIcon(Icons.schedule_rounded)).color,
         Colors.grey.shade500,
       );
       repo.events = [_event(read: true)];
@@ -180,9 +180,9 @@ void main() {
       repo.changes.add(null);
       await tester.pump();
       await tester.pump();
-      expect(find.byIcon(Icons.done_all_rounded), findsOneWidget);
+      expect(find.byIcon(Icons.schedule_rounded), findsOneWidget);
       expect(
-        tester.widget<Icon>(find.byIcon(Icons.done_all_rounded)).color,
+        tester.widget<Icon>(find.byIcon(Icons.schedule_rounded)).color,
         Colors.grey.shade500,
       );
       refresh.complete(repo.events);

@@ -765,7 +765,6 @@ class _AppShellScreenState extends ConsumerState<AppShellScreen> {
                                 ],
                               ),
                             ),
-                            const _ClinicBookingsInboxButton(),
                             const _PendingXrayBadgeButton(glass: false),
                             const _SyncHeaderButton(),
                             const SizedBox(width: 8),
@@ -1010,35 +1009,6 @@ class _SyncHeaderButton extends ConsumerWidget {
   }
 }
 
-/// Lets a clinic account open its booking inbox from the shared app header.
-class _ClinicBookingsInboxButton extends ConsumerWidget {
-  const _ClinicBookingsInboxButton();
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final clinic =
-        ref.watch(membershipProvider).membership?.isClinicScoped == true;
-    final repository = ref.watch(bookingAlertsRepositoryProvider);
-    final auth = ref.watch(authProvider);
-    final userId = auth is SignedIn ? auth.user.uid : null;
-    final epoch = ref.watch(membershipProvider).membership?.epoch;
-    if (!clinic || repository == null) return const SizedBox.shrink();
-    return _HdrCircleBtn(
-      tooltip: 'تنبيهات الحجوزات',
-      icon: Icons.notifications_active_outlined,
-      onTap: () => Navigator.of(context).push(
-        MaterialPageRoute<void>(
-          builder: (_) => BookingAlertsRoute(
-            repository: repository,
-            userId: userId,
-            epoch: epoch,
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 /// Phone glass chrome only. The center name/status and every existing header
 /// action remain real, with a second wrapping line for the month at large text.
 class _GlassShellHeader extends StatelessWidget {
@@ -1083,7 +1053,6 @@ class _GlassShellHeader extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(width: 8),
-                  const _ClinicBookingsInboxButton(),
                   const _PendingXrayBadgeButton(glass: true),
                   const _SyncHeaderButton(),
                   const SizedBox(width: 6),

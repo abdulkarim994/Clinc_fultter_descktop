@@ -63,7 +63,6 @@ import 'screens/finance_desktop.dart';
 import 'screens/home_desktop.dart';
 import 'screens/queue_desktop.dart';
 import '../queue/queue_screen.dart' show queueViewProvider;
-import '../notifications/booking_alerts_route.dart' show BookingAlertsRoute;
 import '../notifications/clinic_delivery_acker.dart' show clinicDeliveryAckerProvider;
 import 'screens/records_desktop.dart';
 import 'screens/treasury_desktop.dart';
@@ -460,13 +459,7 @@ class _DesktopHeader extends ConsumerWidget {
     final pendingX = ref.watch(xrayAllowedProvider)
         ? ref.watch(pendingXrayUploadsProvider)
         : 0;
-    final isClinicAccount =
-        ref.watch(membershipProvider).membership?.isClinicScoped == true;
     ref.watch(clinicDeliveryAckerProvider);
-    final bookingAlertsRepository = ref.watch(bookingAlertsRepositoryProvider);
-    final bookingAuth = ref.watch(authProvider);
-    final bookingUserId = bookingAuth is SignedIn ? bookingAuth.user.uid : null;
-    final bookingEpoch = ref.watch(membershipProvider).membership?.epoch;
 
     return Container(
       decoration: const BoxDecoration(gradient: BrandColors.brandGradient),
@@ -495,23 +488,6 @@ class _DesktopHeader extends ConsumerWidget {
             ),
           ),
           const Spacer(),
-          if (isClinicAccount && bookingAlertsRepository != null)
-            IconButton(
-              tooltip: 'تنبيهات الحجوزات',
-              icon: const Icon(
-                Icons.notifications_active_outlined,
-                color: Color(0xFFFBBF24),
-              ),
-              onPressed: () => Navigator.of(context).push(
-                MaterialPageRoute<void>(
-                  builder: (_) => BookingAlertsRoute(
-                    repository: bookingAlertsRepository,
-                    userId: bookingUserId,
-                    epoch: bookingEpoch,
-                  ),
-                ),
-              ),
-            ),
           if (pendingX > 0) ...[
             IconButton(
               key: const Key('desk-pending-uploads'),

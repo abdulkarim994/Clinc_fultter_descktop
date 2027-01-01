@@ -57,6 +57,8 @@ import '../data/cloud/clinic_accounts_client.dart';
 import '../data/cloud/supabase_auth_service.dart';
 import '../data/cloud/supabase_transport.dart';
 import '../data/push/android_booking_push.dart';
+import '../data/push/booking_push_ack.dart'
+    show PublicBookingPushAcknowledger, bookingPushCapability;
 import '../data/license/clinic_access.dart';
 import '../data/license/license_state.dart' show currentLicenseProvider;
 import '../data/db/blob_vault.dart' show closeVaultsIn;
@@ -432,13 +434,28 @@ final transportProvider = Provider<SyncTransport>((ref) {
 /// token as the sync transport and is unavailable in local/offline mode.
 final bookingAlertsTransportProvider =
     Provider<SupabaseBookingAlertsTransport?>((ref) {
+      // In-flight inbox requests belong to one membership/permission scope.
+      ref.watch(membershipProvider.select((s) => (
+        s.membership?.tenantId, s.membership?.epoch,
+        s.membership?.permissionEpoch, s.membership?.clinics.join('|'),
+        s.locked, s.permissionLeaseExpired,
+      )));
       final cfg = ref.watch(cloudConfigProvider);
       final auth = ref.watch(supabaseAuthProvider);
       final session = ref.watch(authProvider);
       if (cfg == null || auth == null || session is! SignedIn) return null;
       final client = _sessionRpcClient(ref, auth);
       ref.onDispose(client.close);
+      final background = PublicBookingPushAcknowledger.fromEnvironment();
+      // Runtime-only cloud_config clients keep the legacy visible FCM format:
+      // the closed-app isolate has no session or runtime configuration access.
+      final dataAckReady = background.publishableKey.isNotEmpty &&
+          background.baseUrl.startsWith('https://') &&
+          background.baseUrl.replaceFirst(RegExp(r'/$'), '') ==
+              cfg.supabaseUrl.replaceFirst(RegExp(r'/$'), '') &&
+          background.publishableKey == cfg.anonKey;
       return SupabaseBookingAlertsTransport(
+        pushCapabilities: dataAckReady ? const [bookingPushCapability] : const [],
         httpClient: client,
         baseUrl: cfg.supabaseUrl,
         anonKey: cfg.anonKey,
@@ -2560,7 +2577,12 @@ final writableClinicsProvider = Provider<List<String>>((ref) {
   if (access.subscriptionExpired) return const [];
   final ro = access.readonlyClinics;
   final cfg = ref.read(reposProvider).settings.get('app.config');
-  final raw = cfg is Map ? cfg['clinics'] : null;
+  final membership = ref.watch(membershipProvider).membership;
+  // Membership arrives before settings/bootstrap; it is authoritative for a
+  // clinic account, including when the first sync is offline or has failed.
+  final raw = membership?.isClinicScoped == true
+      ? membership!.clinics
+      : cfg is Map ? cfg['clinics'] : null;
   final allRaw = raw is List ? [for (final e in raw) '$e'] : const <String>[];
   // م-عزل — نفس ترشيح العضوية (المصدرُ الثاني المشترك لقوائم الاختيار).
   // م-عزل (ج) — ∩ عيادات الموظف المسجَّل محلياً (StateProvider ⇒ يلتزم قاعدة البناء).
@@ -2627,6 +2649,11 @@ final fontScaleProvider = StateProvider<double>((ref) {
 });
 
 final centerNameProvider = Provider<String>((ref) {
+  final membership = ref.watch(membershipProvider).membership;
+  if (membership?.isClinicScoped == true) {
+    final clinics = ref.watch(clinicsProvider);
+    return clinics.isEmpty ? 'حساب العيادة' : clinics.join('، ');
+  }
   final cfg = ref.watch(appConfigProvider);
   final n = cfg['centerName'];
   // م180/٦ — اسم العلامة الجديد بديلاً حين لا اسم مركز مضبوط.

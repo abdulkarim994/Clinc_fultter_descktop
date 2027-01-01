@@ -66,6 +66,7 @@ import 'appointments_range.dart'
 import '../../core/utils/week_start.dart'
     show addDaysYmd, weekStartWeekdayOf, weekStartYmd;
 import 'appointments_logic.dart';
+import 'booking_scope.dart';
 import 'appt_lifecycle.dart' hide JMap;
 import '../../core/widgets/app_toast.dart' show showAppToast;
 import '../../core/theme/app_theme.dart' show BrandColors;
@@ -267,9 +268,12 @@ final apptFlaggedTablesProvider =
       ref.watch(appointmentSourceRevision);
       ref.watch(apptRevProvider);
       final repos = ref.watch(reposProvider);
+      final scope = ref.watch(clinicBookingScopeProvider);
+      // Appointment flags must not reveal clinical rows without read access.
+      final allowed = ref.watch(clinicSectionAllowedProvider(ClinicSection.patientsRecords));
       return (
-        records: apptFlaggedRows(repos.records),
-        prosthetics: apptFlaggedRows(repos.prosthetics),
+        records: allowed ? scopeClinicBookingRows(apptFlaggedRows(repos.records), scope) : <JMap>[],
+        prosthetics: allowed ? scopeClinicBookingRows(apptFlaggedRows(repos.prosthetics), scope) : <JMap>[],
       );
     });
 
@@ -286,7 +290,11 @@ final apptDebtsForNamesProvider = Provider.autoDispose
       ref.watch(financeRevProvider);
       ref.watch(apptRevProvider);
       final names = (jsonDecode(key) as List).cast<String>();
-      return apptRowsForNames(ref.watch(reposProvider).debts, names);
+      if (!ref.watch(clinicSectionAllowedProvider(ClinicSection.finance))) return [];
+      return scopeClinicBookingRows(
+        apptRowsForNames(ref.watch(reposProvider).debts, names),
+        ref.watch(clinicBookingScopeProvider),
+      );
     });
 
 /// م470 — دينُ صاحبِ موعدٍ عند فتح قائمته: `getPatientDebt` نفسُه على
@@ -414,8 +422,7 @@ class DayScheduleScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final cfg = ref.watch(appConfigProvider);
-    final clinics = clinicsOf(cfg);
+    final clinics = ref.watch(clinicsProvider);
     final clinic = clinics.length == 1
         ? clinics.first
         : ref.watch(apptClinicProvider);
@@ -439,6 +446,8 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
   String selectedDay = '';
   String _focusAppointmentId = '';
   final GlobalKey _focusAppointmentKey = GlobalKey();
+  final GlobalKey _focusUpcomingKey = GlobalKey();
+  final GlobalKey _focusArchiveKey = GlobalKey();
 
   /// م173 — متحكم التبويبات الثلاثة (الجدول/أرشيف اليوم/القادمة) بمؤشر
   /// منزلق وسحبٍ أفقي — الفهرس يُحفظ في المزوّد ليبقى خلال الجلسة.
@@ -567,12 +576,19 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
     final focus = ref.read(apptGoFocusProvider);
     ref.read(apptGoFocusProvider.notifier).state = null;
     _focusAppointmentId = '${focus?['id'] ?? ''}';
-    // م173 — يوم الهبوط يخص الجدول: يُفتح تبويبه أياً كان المفتوح.
-    _tabCtl.index = 0;
+    // Push links select the current list; patient-file links keep the
+    // established day-schedule behavior when no target list is supplied.
+    final list = focus?['list'];
+    _tabCtl.index = list == 'archive' ? 1 : list == 'upcoming' ? 2 : 0;
+    _archFilter = 'all';
     setState(() => selectedDay = go);
     if (_focusAppointmentId.isNotEmpty) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        final target = _focusAppointmentKey.currentContext;
+        final target = switch (_tabCtl.index) {
+          1 => _focusArchiveKey.currentContext,
+          2 => _focusUpcomingKey.currentContext,
+          _ => _focusAppointmentKey.currentContext,
+        };
         if (!mounted || target == null) return;
         unawaited(
           Scrollable.ensureVisible(
@@ -657,10 +673,11 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
   // ── قراءة الحالة المشتركة ──
 
   String get _clinic {
-    final cfg = ref.read(appConfigProvider);
-    final clinics = clinicsOf(cfg);
+    final clinics = ref.read(clinicsProvider);
     if (clinics.length == 1) return clinics.first;
-    return ref.read(apptClinicProvider);
+    final selected = ref.read(apptClinicProvider);
+    final scoped = ref.read(membershipProvider).membership?.isClinicScoped == true;
+    return scoped && !clinics.contains(selected) ? '' : selected;
   }
 
   // ── كتابة الحالات (دورة الحياة) ──
@@ -727,9 +744,9 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
     final flagged = ref.watch(apptFlaggedTablesProvider);
     final cfg = ref.watch(appConfigProvider);
     applyDisplayPrefs(cfg);
-    final centerName = '${jsOr(cfg['centerName'], 'المركز')}';
+    final centerName = ref.watch(centerNameProvider);
     final currency = ref.watch(currencyProvider);
-    final clinics = clinicsOf(cfg);
+    final clinics = ref.watch(clinicsProvider);
     final clinic = _clinic;
     final today = getCurrentDate();
     // م-مرحلة6 — **نطاقٌ تاريخيٌّ لا الجدولُ كلُّه** (كان `getAll()` عبر
@@ -796,7 +813,23 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
       prosthetics: flagged.prosthetics,
     );
     final upcoming = upcomingForClinic(upMap, filterKey, today: today);
-    final needClinic = clinicRequired(cfg) && clinic.isEmpty;
+    if (_focusAppointmentId.isNotEmpty &&
+        !upcoming.any((a) => '${a['id']}' == _focusAppointmentId)) {
+      // The ordinary upcoming preview is capped at twelve. The selected-day
+      // window already holds a deep-linked row even beyond that preview (or
+      // beyond the repository's 500-row future cap); include only that one.
+      final focusedMap = buildApptMap(
+        appointments: [
+          for (final a in appointments)
+            if ('${a['id']}' == _focusAppointmentId) a,
+        ],
+        records: const [],
+        prosthetics: const [],
+      );
+      upcoming.insertAll(0,
+        upcomingForClinic(focusedMap, filterKey, today: today));
+    }
+    final needClinic = clinics.length > 1 && clinic.isEmpty;
     Widget withAlerts(Widget child, Iterable<JMap> rows) =>
         OwnerBookingAlertsScope(
           entity: 'appointments',
@@ -1503,6 +1536,8 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
         if (_archFilter == 'all' || normApptStatus(a['status']) == _archFilter)
           a,
     ];
+    final focusedIndex = rows.indexWhere((a) => '${a['id']}' == _focusAppointmentId);
+    if (focusedIndex > 0) rows.insert(0, rows.removeAt(focusedIndex));
     Widget filterChip(String value, String label) {
       final on = _archFilter == value;
       return InkWell(
@@ -1620,11 +1655,19 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
             ),
           );
         }
+        final row = rows[i - 1];
+        final focused = '${row['id']}' == _focusAppointmentId;
         return Card(
+          key: focused ? _focusArchiveKey : null,
+          color: focused ? GlassColors.of(context).gold.withValues(alpha: .14) : null,
+          shape: focused ? RoundedRectangleBorder(
+            side: BorderSide(color: GlassColors.of(context).goldDark, width: 2),
+            borderRadius: BorderRadius.circular(10),
+          ) : null,
           margin: const EdgeInsets.symmetric(vertical: 2),
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-            child: _archivedRow(rows[i - 1]),
+            child: _archivedRow(row),
           ),
         );
       },
@@ -1652,8 +1695,26 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
     for (final a in upcoming) {
       days.putIfAbsent('${a['date']}', () => []).add(a);
     }
+    // Pin the alert's day/row while focused so a distant lazy-list item
+    // is visible immediately; normal chronological order resumes on day change.
+    final focusedDay = upcoming.where(
+      (a) => '${a['id']}' == _focusAppointmentId,
+    ).firstOrNull?['date'];
+    final orderedDays = [
+      if (focusedDay != null) ...days.entries.where((e) => e.key == focusedDay),
+      ...days.entries.where((e) => e.key != focusedDay),
+    ];
+    for (final entry in orderedDays) {
+      final index = entry.value.indexWhere(
+        (a) => '${a['id']}' == _focusAppointmentId,
+      );
+      // Preserve the existing numeric-time ordering of every other row.
+      if (index > 0) {
+        entry.value.insert(0, entry.value.removeAt(index));
+      }
+    }
     final flat = <({String? day, int dayCount, JMap? row})>[
-      for (final e in days.entries) ...[
+      for (final e in orderedDays) ...[
         (day: e.key, dayCount: e.value.length, row: null),
         for (final a in e.value) (day: null, dayCount: 0, row: a),
       ],
@@ -1742,6 +1803,7 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
           );
         }
         final a = item.row!;
+        final focused = '${a['id']}' == _focusAppointmentId;
         return InkWell(
           key: Key('upcoming-${a['id']}'),
           borderRadius: BorderRadius.circular(10),
@@ -1749,12 +1811,18 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
           onTap: () =>
               _jumpToAppointment('${a['date'] ?? ''}', '${a['id'] ?? ''}'),
           child: Container(
+            key: focused ? _focusUpcomingKey : null,
             margin: const EdgeInsets.symmetric(vertical: 2, horizontal: 2),
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
             decoration: BoxDecoration(
-              color: GlassColors.of(context).surface2,
+              color: focused
+                  ? GlassColors.of(context).gold.withValues(alpha: .14)
+                  : GlassColors.of(context).surface2,
               borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: GlassColors.of(context).line),
+              border: Border.all(
+                color: focused ? GlassColors.of(context).goldDark : GlassColors.of(context).line,
+                width: focused ? 2 : 1,
+              ),
             ),
             child: Row(
               children: [
@@ -2741,7 +2809,7 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
       return;
     }
     final clinics = [
-      for (final c in clinicsOf(cfg))
+      for (final c in ref.read(clinicsProvider))
         if (!roSet.contains(c.trim())) c,
     ];
     final src = edit ?? preset ?? const <String, Object?>{};

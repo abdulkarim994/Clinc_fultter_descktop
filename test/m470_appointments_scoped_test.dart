@@ -15,7 +15,7 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:dental_clinic_flutter/app/providers.dart' show reposProvider;
+import 'package:dental_clinic_flutter/app/providers.dart' show reposProvider, localDbProvider, cloudConfigProvider;
 import 'package:dental_clinic_flutter/data/db/local_db.dart';
 import 'package:dental_clinic_flutter/data/repositories/repositories.dart';
 import 'package:dental_clinic_flutter/features/appointments/appointments_logic.dart';
@@ -424,7 +424,8 @@ void main() {
     test('نبضةُ الموعد وحدَها تُظهر سجلَّ الموعد الجديد ودينَه', () {
       seed();
       final c = ProviderContainer(
-          overrides: [reposProvider.overrideWithValue(repos)]);
+          overrides: [
+localDbProvider.overrideWithValue(db), cloudConfigProvider.overrideWithValue(null),reposProvider.overrideWithValue(repos)]);
       addTearDown(c.dispose);
       final key = apptNamesKey(['جديد']);
       final subA = c.listen(apptFlaggedTablesProvider, (a, b) {});

@@ -106,9 +106,11 @@ class BookingAlertReadBadge extends StatelessWidget {
         ? (Icons.error_outline_rounded, Colors.orange)
         : event!.isDelivered
         ? (Icons.done_all_rounded, Colors.grey.shade600)
-        : event!.status == 'sent'
+        : event!.status == 'sent' || event!.deliveryState == 'sent'
         ? (Icons.done_rounded, Colors.grey.shade600)
-        : (Icons.done_all_rounded, Colors.grey.shade500);
+        : event!.deliveryState == 'failed' || event!.deliveryState == 'no_token'
+        ? (Icons.error_outline_rounded, Colors.orange)
+        : (Icons.schedule_rounded, Colors.grey.shade500);
     final labels =
         event?.readBy
             .map((receipt) => receipt.label)
@@ -214,7 +216,7 @@ class BookingAlertsInboxScreen extends StatefulWidget {
   });
 
   final BookingAlertsRepository repository;
-  final ValueChanged<BookingEventDetails>? onBookingOpened;
+  final FutureOr<void> Function(BookingEventDetails)? onBookingOpened;
   final String? initialEventId;
   final bool Function()? canOpenBooking;
 
@@ -234,9 +236,13 @@ class _BookingAlertsInboxScreenState extends State<BookingAlertsInboxScreen> {
   @override
   void initState() {
     super.initState();
-    _load();
-    _listenLive();
     final eventId = widget.initialEventId;
+    // A push already identifies its event. Do not queue a whole inbox scan
+    // ahead of the direct details/read request.
+    if (eventId == null) {
+      _load();
+      _listenLive();
+    }
     if (eventId != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _open(eventId);
@@ -406,7 +412,7 @@ class _BookingAlertsInboxScreenState extends State<BookingAlertsInboxScreen> {
       }
       if (!mounted || widget.canOpenBooking?.call() == false) return;
       if (widget.onBookingOpened != null) {
-        widget.onBookingOpened!(details);
+        await widget.onBookingOpened!(details);
       } else {
         await showModalBottomSheet<void>(
           context: context,
@@ -581,7 +587,9 @@ class BookingAlertDetailSheet extends StatelessWidget {
           children: [
             Row(children: [
               Text(
-                details.event.entity == 'queue_patients'
+                details.event.isCancellation
+                    ? 'تم إلغاء هذا الحجز'
+                    : details.event.entity == 'queue_patients'
                     ? 'تفاصيل حجز الدور'
                     : 'تفاصيل الموعد',
                 style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
@@ -597,6 +605,9 @@ class BookingAlertDetailSheet extends StatelessWidget {
             ]),
             const SizedBox(height: 14),
             _DetailLine(label: 'المريض', value: '$name'),
+            if ('${booking['treatment'] ?? booking['service'] ?? ''}'.isNotEmpty)
+              _DetailLine(label: 'العلاج',
+                value: '${booking['treatment'] ?? booking['service']}'),
             _DetailLine(label: 'التاريخ', value: '$date'),
             _DetailLine(label: 'الوقت', value: '$time'),
             if ('$phone'.trim().isNotEmpty)

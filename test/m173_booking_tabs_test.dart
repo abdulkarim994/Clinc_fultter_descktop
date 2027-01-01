@@ -89,6 +89,48 @@ void main() {
         '_t': 'a',
       };
 
+  for (final list in ['upcoming', 'archive']) {
+    testWidgets('notification focuses a distant $list row immediately', (t) async {
+      final today = getCurrentDate();
+      final day = list == 'upcoming'
+          ? ymd(DateTime.parse(today).add(const Duration(days: 60))) : today;
+      final c = await boot(t, seed: (c0) {
+        final repo = c0.read(reposProvider).appointments;
+        for (var i = 0; i < 60; i++) {
+          repo.upsertLocal(appt('fixture-$i',
+            list == 'upcoming'
+                ? ymd(DateTime.parse(today).add(Duration(days: i + 1))) : today,
+            time: '09:00', status: list == 'archive' ? 'cancelled' : 'pending',
+            name: 'صف تجريبي $i', archivedOn: list == 'archive' ? today : null));
+        }
+        repo.upsertLocal(appt('focus-target', day, time: '10:00',
+          status: list == 'archive' ? 'cancelled' : 'pending',
+          name: 'الحجز المحدد للتجربة', archivedOn: list == 'archive' ? today : null));
+      });
+      addTearDown(c.dispose);
+      c.read(apptGoFocusProvider.notifier).state = {
+        'id': 'focus-target', 'list': list,
+      };
+      c.read(apptGoDayProvider.notifier).state = day;
+      await pumpTab(t, c);
+      await t.pumpAndSettle();
+      expect(find.text('الحجز المحدد للتجربة'), findsOneWidget);
+      expect(t.getRect(find.text('الحجز المحدد للتجربة')).top, lessThan(800));
+      if (list == 'upcoming') {
+        final row = find.byKey(const Key('upcoming-focus-target'));
+        final box = t.widget<Container>(
+          find.descendant(of: row, matching: find.byType(Container)).first);
+        final border = (box.decoration! as BoxDecoration).border! as Border;
+        expect(border.top.width, 2);
+      } else {
+        final card = t.widget<Card>(find.ancestor(
+          of: find.text('الحجز المحدد للتجربة'), matching: find.byType(Card)).first);
+        expect((card.shape! as RoundedRectangleBorder).side.width, 2);
+      }
+      expect(t.takeException(), isNull);
+    });
+  }
+
   testWidgets('الرأس: «الحجز» يميناً ومحدد العيادة الكبير يساراً',
       (t) async {
     final c = await boot(t, clinics: ['الصفوة', 'كاريزما']);

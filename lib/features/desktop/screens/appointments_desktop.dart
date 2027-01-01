@@ -52,7 +52,6 @@ import '../../appointments/appt_lifecycle.dart'
         apptStatusColor,
         apptStatusLabel,
         clinicRequired,
-        clinicsOf,
         filterByClinic,
         hasUnassignedClinic,
         isBreakRow, // م169/ب — الاستراحات وكشف التعارض
@@ -156,7 +155,7 @@ class _DesktopAppointmentsScreenState
       if (draft != null) {
         ref.read(apptBookDraftProvider.notifier).state = null;
         final clinic = '${draft['clinic'] ?? ''}';
-        final clinics = clinicsOf(ref.read(appConfigProvider));
+        final clinics = ref.read(clinicsProvider);
         if (clinic.isNotEmpty && clinics.contains(clinic)) {
           saveDesktopPref(ref, _kClinicKey, clinic, immediate: true);
           setState(() {});
@@ -267,7 +266,7 @@ class _DesktopAppointmentsScreenState
     // م169 — عبر الفلتر الفعلي (قاعدة «الكل» الجديدة).
     final all = filterByClinic(<JMap>[
       for (final l in map.values) ...l,
-    ], _effClinicFilter(clinicsOf(ref.read(appConfigProvider))));
+    ], _effClinicFilter(ref.read(clinicsProvider)));
     final today = getCurrentDate();
     final q = _searchCtl.text.trim();
 
@@ -422,7 +421,7 @@ class _DesktopAppointmentsScreenState
   /// حوار «تعارض بالوقت» قابل للتجاوز. الفحص بنطاق عيادة الموعد نفسها.
   Future<bool> _conflictOk(_FormResult r, {required String name}) async {
     if (r.time.isEmpty) return true;
-    final clinics = clinicsOf(ref.read(appConfigProvider));
+    final clinics = ref.read(clinicsProvider);
     final targetDay = filterByClinic([
       // م231 — **طازجةٌ بقصد**: هذا مدخلُ قرارِ منعٍ قاطعٍ يكتب أو لا
       //   يكتب. قراءةٌ واحدةٌ عند الحفظ لا وزنَ لها، أمّا الذاكرةُ فتجعل
@@ -1022,7 +1021,7 @@ class _DesktopAppointmentsScreenState
       return;
     }
     final formClinics = [
-      for (final c in clinicsOf(ref.read(appConfigProvider)))
+      for (final c in ref.read(clinicsProvider))
         if (!roSet.contains(c.trim())) c,
     ];
     final effFilter = _effClinicFilter(formClinics);
@@ -1170,9 +1169,9 @@ class _DesktopAppointmentsScreenState
     // م164 — تبويبات العيادات أعلى الجدول: تفلتر القائمة والجدولة معاً،
     // والاختيار محفوظ في تفضيلات الجهاز.
     final clinicTabs = _ClinicTabs(
-      clinics: clinicsOf(cfg),
+      clinics: ref.watch(clinicsProvider),
       // م169 — الفلتر الفعلي (قاعدة «الكل»).
-      selected: _effClinicFilter(clinicsOf(cfg)),
+      selected: _effClinicFilter(ref.watch(clinicsProvider)),
       hasUnassigned: hasUnassignedClinic(ref.watch(appointmentsTableProvider)),
       onChanged: (v) {
         saveDesktopPref(ref, _kClinicKey, v, immediate: true);
@@ -1218,7 +1217,7 @@ class _DesktopAppointmentsScreenState
                   actions: _actions(centerName, currency),
                   onContextMenu: _showAppointmentContextMenu,
                   // م169 — الفلتر الفعلي (قاعدة «الكل»).
-                  clinicFilter: _effClinicFilter(clinicsOf(cfg)),
+                  clinicFilter: _effClinicFilter(ref.watch(clinicsProvider)),
                 ),
               ),
             ],
@@ -1393,11 +1392,10 @@ class _FullscreenScheduleState extends ConsumerState<_FullscreenSchedule> {
   Widget build(BuildContext context) {
     ref.watch(apptRevProvider);
     ref.watch(desktopPrefsProvider);
-    final cfg = ref.watch(appConfigProvider);
     // م169 — الفلتر الفعلي (قاعدة «الكل») في ملء الشاشة أيضاً.
     final clinicFilter = effApptClinicFilter(
       '${ref.read(desktopPrefsProvider)[_kClinicKey] ?? ''}',
-      clinicsOf(cfg),
+      ref.watch(clinicsProvider),
     );
 
     return CallbackShortcuts(
@@ -1447,7 +1445,7 @@ class _FullscreenScheduleState extends ConsumerState<_FullscreenSchedule> {
                           child: SingleChildScrollView(
                             scrollDirection: Axis.horizontal,
                             child: _ClinicTabs(
-                              clinics: clinicsOf(cfg),
+                              clinics: ref.watch(clinicsProvider),
                               selected: clinicFilter,
                               hasUnassigned: hasUnassignedClinic(
                                 ref.watch(appointmentsTableProvider),

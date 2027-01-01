@@ -46,6 +46,7 @@ import '../../data/repositories/appointments_repository.dart'
 import '../../data/sync/context.dart' show SyncContext;
 import '../../data/sync/engine.dart' show EngineStatus;
 import '../../data/sync/range_fetch.dart';
+import 'booking_scope.dart';
 import 'appointments_logic.dart' show JMap;
 import 'appointments_tab.dart' show apptRevProvider;
 
@@ -132,17 +133,20 @@ final apptPhoneRangeRowsProvider =
     stripStart: stripStart,
     startWeekday: sw,
   );
-  return apptRowsForWindow(ref.watch(reposProvider).appointments, w);
+  return scopeClinicBookingRows(
+    apptRowsForWindow(ref.watch(reposProvider).appointments, w),
+    ref.watch(clinicBookingScopeProvider),
+  );
 });
 
 /// «القادمة» من اليوم فصاعداً (لا تتقلّص لنطاق الشريط).
 final apptUpcomingRowsProvider = Provider.autoDispose<List<JMap>>((ref) {
   ref.watch(apptRevProvider);
-  return ref
-      .watch(reposProvider)
-      .appointments
-      .getUpcoming(kApptUpcomingLimit)
-      .cast<Map<String, Object?>>();
+  return scopeClinicBookingRows(
+    ref.watch(reposProvider).appointments.getUpcoming(kApptUpcomingLimit)
+        .cast<Map<String, Object?>>(),
+    ref.watch(clinicBookingScopeProvider),
+  );
 });
 
 // ══════════════════════════ «بانتظار الرفع» ══════════════════════════

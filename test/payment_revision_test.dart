@@ -84,6 +84,7 @@ void main() {
       addTearDown(api.close);
       final c = ProviderContainer(
         overrides: [
+          cloudConfigProvider.overrideWithValue(null),
           localDbProvider.overrideWithValue(f.db),
           reposProvider.overrideWithValue(f.repos),
           moneyCloseTransportProvider.overrideWithValue(api),

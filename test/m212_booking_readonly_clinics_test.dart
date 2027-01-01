@@ -63,7 +63,7 @@ void main() {
     test('مرشّحاتُ العرض لم تُمَس: التاريخُ يبقى كاملاً', () {
       // مواضعُ العرض في الكمبيوتر ما تزال تقرأ القائمةَ الكاملة —
       // التصفيةُ للحجز الجديد وحده (قرار المالك).
-      expect(apptDesk.contains('clinics: clinicsOf(cfg)'), isTrue,
+      expect(apptDesk.contains('clinics: ref.watch(clinicsProvider)'), isTrue,
           reason: 'شريطُ التبويبات العلوي (عرض) على القائمة الكاملة');
       expect(queueScreen.contains('ref.watch(clinicsProvider)'), isTrue,
           reason: 'قائمةُ عيادات الدور تعرض الكلَّ (يرى ولا يضيف)');

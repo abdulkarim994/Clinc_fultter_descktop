@@ -5,6 +5,7 @@ import 'package:fake_async/fake_async.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:dental_clinic_flutter/data/push/android_booking_push.dart';
+import 'package:dental_clinic_flutter/data/push/booking_push_ack.dart';
 import 'package:dental_clinic_flutter/data/cloud/booking_alerts_transport.dart';
 
 const _eventId = '84e0e550-44ac-4e74-b351-e8e00b97376d';
@@ -108,6 +109,118 @@ void main() {
       clock.flushMicrotasks();
       expect(registered, isTrue);
     }
+
+    test(
+      'data_ack_v1 foreground fetches private details without session receipt RPC',
+      () async {
+        await manager.dispose();
+        final ack = _PublicAck();
+        manager = AndroidBookingPushManager(
+          platform: platform,
+          storage: storage,
+          acknowledger: ack,
+        );
+        expect(await register(), isTrue);
+        platform.foreground.add(_dataMessage);
+        platform.foreground.add(_dataMessage);
+        await _until(() => ack.calls == 2);
+        await _flush();
+        expect(server.receipts, isEmpty);
+        expect(platform.shown, [_eventId]);
+        expect(platform.bodies.single, contains('Fixture private name'));
+        expect(
+          platform.visible.keys.single,
+          bookingPushNotificationId(_eventId),
+        );
+      },
+    );
+
+    test(
+      'data_ack_v1 logout during public fetch cannot display patient details',
+      () async {
+        await manager.dispose();
+        final ack = _PublicAck()..gate = Completer<void>();
+        manager = AndroidBookingPushManager(
+          platform: platform,
+          storage: storage,
+          acknowledger: ack,
+        );
+        expect(await register(), isTrue);
+        platform.foreground.add(_dataMessage);
+        await _until(() => ack.calls == 1);
+        await manager.unregisterForCurrentSession();
+        ack.gate!.complete();
+        await _flush();
+        expect(platform.shown, isEmpty);
+        expect(server.receipts, isEmpty);
+      },
+    );
+
+    test(
+      'data_ack_v1 rejected notification permission still acknowledges arrival',
+      () async {
+        await manager.dispose();
+        final ack = _PublicAck();
+        platform.permissionGate = Completer<bool>()..complete(false);
+        manager = AndroidBookingPushManager(
+          platform: platform,
+          storage: storage,
+          acknowledger: ack,
+        );
+        expect(await register(), isFalse);
+        platform.foreground.add(_dataMessage);
+        await _until(() => ack.calls == 1);
+        await _flush();
+        expect(platform.shown, isEmpty);
+        expect(server.receipts, isEmpty);
+      },
+    );
+
+    test('data_ack_v1 rejects OS-rendered notification payloads', () async {
+      await manager.dispose();
+      final ack = _PublicAck();
+      manager = AndroidBookingPushManager(
+        platform: platform,
+        storage: storage,
+        acknowledger: ack,
+      );
+      expect(await register(), isTrue);
+      platform.foreground.add(
+        RemoteMessage(
+          data: _dataMessage.data,
+          notification: const RemoteNotification(
+            title: 'Forbidden sender text',
+          ),
+        ),
+      );
+      await _flush();
+      expect(ack.calls, 0);
+      expect(platform.shown, isEmpty);
+    });
+
+    test(
+      'foreground cancellation uses independent fetch and cancelled presentation',
+      () async {
+        await manager.dispose();
+        final ack = _PublicAck();
+        manager = AndroidBookingPushManager(
+          platform: platform,
+          storage: storage,
+          acknowledger: ack,
+        );
+        expect(await register(), isTrue);
+        platform.foreground.add(
+          RemoteMessage(
+            data: {..._dataMessage.data, 'kind': 'booking_cancelled'},
+          ),
+        );
+        await _until(() => platform.shown.isNotEmpty);
+        expect(ack.calls, 1);
+        expect(platform.titles, ['تم إلغاء الحجز']);
+        expect(platform.bodies.single, contains('9:15 صباحًا'));
+        expect(server.receipts, isEmpty);
+      },
+    );
 
     test('logout invalidates registration awaiting initialization', () async {
       platform.initializeGate = Completer<void>();
@@ -779,4 +892,35 @@ class _PushTransport extends SupabaseBookingAlertsTransport {
   @override
   Future<Set<String>> markReceivedMany(List<String> eventIds) async =>
       eventIds.toSet();
+}
+
+const _dataMessage = RemoteMessage(
+  data: {
+    'type': 'booking_alert',
+    'kind': 'booking_added',
+    'event_id': _eventId,
+    'delivery_id': _otherEventId,
+    'ack_secret': 'opaque-fixture-value',
+    'entity': 'appointments',
+    'booking_kind': 'review',
+  },
+);
+
+class _PublicAck implements BookingPushAcknowledger {
+  var calls = 0;
+  Completer<void>? gate;
+  @override
+  Future<BookingPushDetails?> acknowledge(BookingPushEnvelope envelope) async {
+    calls++;
+    await gate?.future;
+    return BookingPushDetails(
+      eventId: envelope.eventId,
+      entity: envelope.entity,
+      kind: envelope.kind,
+      patientName: 'Fixture private name',
+      treatment: 'Fixture treatment',
+      date: '2026-12-31',
+      time: '09:15',
+    );
+  }
 }

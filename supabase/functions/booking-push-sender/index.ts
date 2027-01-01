@@ -1,11 +1,19 @@
 // Delivers the leased booking-alert outbox through Firebase Cloud Messaging.
+// Apps that declare data_ack_v1 get a data-only message with a one-time secret;
+// they confirm arrival and fetch the details from Supabase themselves. Installed
+// versions keep the visible notification they were built for.
 // The push itself contains no patient name, contact, appointment details, or
 // other clinical data; the authenticated app opens the inbox by opaque event ID.
 
 type JsonMap = Record<string, unknown>;
 type Fetcher = typeof fetch;
 
-export type Installation = { installation_id: string; token: string };
+export type Installation = {
+  installation_id: string;
+  token: string;
+  capabilities?: string[];
+  ack_secret?: string;
+};
 export type PushJob = {
   outbox_id: string;
   event_id: string;
@@ -15,6 +23,7 @@ export type PushJob = {
   entity?: string;
   booking_kind?: string;
   booking_status?: string;
+  kind?: string;
 };
 
 export type SenderStats = {
@@ -36,6 +45,12 @@ const TOKEN_URI = "https://oauth2.googleapis.com/token";
 const FCM_SCOPE = "https://www.googleapis.com/auth/firebase.messaging";
 const SEND_TIMEOUT_MS = 12_000;
 const RPC_TIMEOUT_MS = 15_000;
+const CLAIM_LIMIT = 50;
+const PARALLEL_JOBS = 8;
+// A phone that stays off longer than this hears about it from the inbox. The
+// delivery secret (73 hours) outlives the message.
+const MESSAGE_TTL = "259200s";
+const DATA_ACK = "data_ack_v1";
 
 function jsonResponse(body: JsonMap, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -138,25 +153,34 @@ export async function createGoogleAccessToken(
   return { accessToken, expiresIn };
 }
 
+// Kept between requests of a warm instance: each alert calls the sender on its
+// own, and a new Google token per call would add a round trip to every alert.
+const tokenCache = new WeakMap<
+  Fetcher,
+  Map<string, { value: string; expiresAt: number }>
+>();
+
 function cachedAccessToken(
   account: ServiceAccount,
   fetcher: Fetcher,
   clock: () => number = Date.now,
 ): () => Promise<string> {
-  let cached: { value: string; expiresAt: number } | undefined;
   return async () => {
     const now = clock();
+    const cached = tokenCache.get(fetcher)?.get(account.client_email);
     if (cached && cached.expiresAt > now + 60_000) return cached.value;
     const result = await createGoogleAccessToken(
       account,
       fetcher,
       Math.floor(now / 1000),
     );
-    cached = {
+    const byAccount = tokenCache.get(fetcher) ?? new Map();
+    byAccount.set(account.client_email, {
       value: result.accessToken,
       expiresAt: now + result.expiresIn * 1000,
-    };
-    return cached.value;
+    });
+    tokenCache.set(fetcher, byAccount);
+    return result.accessToken;
   };
 }
 
@@ -179,12 +203,34 @@ export function buildFcmMessage(
     entity?: string;
     bookingKind?: string;
     bookingStatus?: string;
+    kind?: string;
+    capabilities?: string[];
+    ackSecret?: string;
   } = {},
 ): JsonMap {
   const isQueue = details.entity === "queue_patients";
   const kind = details.bookingKind === "review" ? "review" : "new";
+  const cancelled = details.kind === "booking_cancelled";
+  if (details.ackSecret && details.capabilities?.includes(DATA_ACK)) {
+    // Exactly these fields: the app rejects a message with any other.
+    return {
+      message: {
+        token,
+        data: {
+          type: "booking_alert",
+          event_id: eventId,
+          delivery_id: deliveryId,
+          ack_secret: details.ackSecret,
+          entity: isQueue ? "queue_patients" : "appointments",
+          booking_kind: kind,
+          kind: cancelled ? "booking_cancelled" : "booking_added",
+        },
+        android: { priority: "HIGH", ttl: MESSAGE_TTL },
+      },
+    };
+  }
   const statusLabels: Record<string, string> = isQueue
-    ? { waiting: "في الانتظار", done: "مكتمل" }
+    ? { waiting: "في الانتظار", done: "مكتمل", cancelled: "ملغى" }
     : {
       pending: "قادم",
       scheduled: "مجدول",
@@ -199,7 +245,9 @@ export function buildFcmMessage(
     : isQueue
     ? "في الانتظار"
     : "مجدول";
-  const title = isQueue
+  const title = cancelled
+    ? "تم إلغاء الحجز"
+    : isQueue
     ? kind === "review" ? "مراجعة في الدور" : "دور جديد"
     : kind === "review"
     ? "موعد متابعة"
@@ -209,13 +257,15 @@ export function buildFcmMessage(
       token,
       notification: {
         title,
-        body: `الحالة: ${status}`,
+        body: cancelled ? "افتح التطبيق لعرض التفاصيل" : `الحالة: ${status}`,
       },
       data: {
         type: "booking_alert",
         event_id: eventId,
         delivery_id: deliveryId,
-        entity: isQueue ? "queue_patients" : "appointments",
+        // Installed versions know "cancelled" only for appointments; in the
+        // queue they would label it "waiting". The tap opens by event ID.
+        entity: isQueue && !cancelled ? "queue_patients" : "appointments",
         booking_kind: kind,
         booking_status: details.bookingStatus &&
             Object.hasOwn(statusLabels, details.bookingStatus)
@@ -312,6 +362,26 @@ function validJob(value: unknown): value is PushJob {
     );
 }
 
+const pause = (ms: number) =>
+  new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/** Two quick retries, so a short Firebase hiccup does not cost 30+ seconds. */
+async function deliverWithRetry(
+  send: () => Promise<Delivery>,
+  delays: number[],
+): Promise<Delivery> {
+  for (let attempt = 0;; attempt++) {
+    let result: Delivery;
+    try {
+      result = await send();
+    } catch {
+      result = "retry";
+    }
+    if (result !== "retry" || attempt >= delays.length) return result;
+    await pause(delays[attempt]);
+  }
+}
+
 async function deliverOne(
   projectId: string,
   accessToken: string,
@@ -334,6 +404,9 @@ async function deliverOne(
           entity: job.entity,
           bookingKind: job.booking_kind,
           bookingStatus: job.booking_status,
+          kind: job.kind,
+          capabilities: installation.capabilities,
+          ackSecret: installation.ack_secret,
         }),
       ),
       signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
@@ -352,6 +425,7 @@ async function processJob(
   accessToken: string,
   job: PushJob,
   fetcher: Fetcher,
+  retryDelays: number[],
   complete: (args: {
     p_outbox_id: string;
     p_lease_token: string;
@@ -363,17 +437,10 @@ async function processJob(
   const installations = job.installations;
   const results = new Array<Delivery>(installations.length);
   await mapLimit(installations, 4, async (installation, index) => {
-    try {
-      results[index] = await deliverOne(
-        projectId,
-        accessToken,
-        job,
-        installation,
-        fetcher,
-      );
-    } catch {
-      results[index] = "retry";
-    }
+    results[index] = await deliverWithRetry(
+      () => deliverOne(projectId, accessToken, job, installation, fetcher),
+      retryDelays,
+    );
   });
   const invalidTokens: string[] = [];
   let sent = 0;
@@ -437,13 +504,40 @@ export async function dispatchBookingPushes(args: {
   projectId: string;
   accessToken: string;
   fetcher?: Fetcher;
+  retryDelays?: number[];
+}): Promise<SenderStats> {
+  const total: SenderStats = {
+    claimed: 0,
+    sent: 0,
+    retried: 0,
+    failed: 0,
+    invalidTokens: 0,
+  };
+  // A full batch means more may be waiting; do not leave it to the next tick.
+  for (let round = 0; round < 5; round++) {
+    const stats = await dispatchBatch(args);
+    for (const key of Object.keys(total) as Array<keyof SenderStats>) {
+      total[key] += stats[key];
+    }
+    if (stats.claimed < CLAIM_LIMIT) break;
+  }
+  return total;
+}
+
+async function dispatchBatch(args: {
+  baseUrl: string;
+  serviceKey: string;
+  projectId: string;
+  accessToken: string;
+  fetcher?: Fetcher;
+  retryDelays?: number[];
 }): Promise<SenderStats> {
   const fetcher = args.fetcher ?? fetch;
   const claimed = await rpc(
     args.baseUrl,
     args.serviceKey,
     "claim_booking_push_outbox",
-    { p_limit: 50, p_lease_seconds: 120 },
+    { p_limit: CLAIM_LIMIT, p_lease_seconds: 120 },
     fetcher,
   );
   const rawJobs = Array.isArray(claimed.jobs) ? claimed.jobs : [];
@@ -455,13 +549,14 @@ export async function dispatchBookingPushes(args: {
     failed: 0,
     invalidTokens: 0,
   };
-  await mapLimit(jobs, 4, async (job) => {
+  await mapLimit(jobs, PARALLEL_JOBS, async (job) => {
     try {
       const result = await processJob(
         args.projectId,
         args.accessToken,
         job,
         fetcher,
+        args.retryDelays ?? [300, 1_000],
         async (body) => {
           const response = await rpc(
             args.baseUrl,

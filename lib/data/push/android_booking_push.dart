@@ -12,14 +12,129 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../cloud/booking_alerts_transport.dart';
+import 'booking_push_ack.dart';
+import 'booking_push_display.dart';
 
-const bookingPushChannelId = 'booking_alerts';
+StreamSubscription<RemoteMessage>? _earlyForegroundSubscription;
+AndroidBookingPushManager? _foregroundOwner;
+bool _suppressUnownedForegroundDisplay = false;
+int _foregroundGeneration = 0;
+
+/// Register immediately after WidgetsFlutterBinding.ensureInitialized(), before
+/// database/auth initialization. Foreground arrivals during bootstrap also ack
+/// without waiting for a session. Registration is idempotent for the app lifetime.
+void registerAndroidBookingPushBackgroundHandler() {
+  if (!Platform.isAndroid) return;
+  FirebaseMessaging.onBackgroundMessage(androidBookingPushBackgroundHandler);
+  _earlyForegroundSubscription ??= FirebaseMessaging.onMessage.listen((
+    message,
+  ) {
+    if (message.data['type'] != 'booking_alert') return;
+    final owner = _foregroundOwner;
+    final session = owner?._session;
+    if (owner != null && session != null) {
+      unawaited(owner._showForeground(session, message));
+    } else {
+      final generation = _foregroundGeneration;
+      unawaited(
+        _handleIndependentAndroidBookingPush(
+          message,
+          mayDisplay: () =>
+              generation == _foregroundGeneration &&
+              !_suppressUnownedForegroundDisplay,
+        ),
+      );
+    }
+  }, onError: (Object error, StackTrace stack) {});
+}
+
+@pragma('vm:entry-point')
+Future<void> androidBookingPushBackgroundHandler(RemoteMessage message) =>
+    _handleIndependentAndroidBookingPush(message);
+
+Future<void> _handleIndependentAndroidBookingPush(
+  RemoteMessage message, {
+  bool Function()? mayDisplay,
+}) async {
+  if (!Platform.isAndroid || message.notification != null) return;
+  if (BookingPushEnvelope.parse(message.data) == null) return;
+  try {
+    if (Firebase.apps.isEmpty) await Firebase.initializeApp();
+    final platform = _FirebaseAndroidBookingPushPlatform();
+    // Ack first even if the native notification plugin/permission is unavailable.
+    await handleBookingDataPush(
+      data: message.data,
+      acknowledger: PublicBookingPushAcknowledger.fromEnvironment(),
+      mayDisplay: mayDisplay,
+      display: BookingPushNotificationDisplay(
+        showNotification:
+            (
+              eventId,
+              notificationId, {
+              required title,
+              required body,
+              required kind,
+            }) async {
+              await platform.initialize((_) {});
+              await platform.showBookingNotification(
+                eventId,
+                notificationId,
+                title: title,
+                body: body,
+                kind: kind,
+              );
+            },
+      ),
+    );
+  } catch (_) {
+    // Firebase/config/network/plugin failures must never expose secrets in logs.
+  }
+}
+
+const bookingPushChannelId = 'booking_added_private_v1';
+const bookingCancelledPushChannelId = 'booking_cancelled_private_v1';
+
+String bookingPushChannelForKind(String kind) => kind == 'booking_cancelled'
+    ? bookingCancelledPushChannelId
+    : bookingPushChannelId;
+
+String bookingPushSoundForKind(String kind) =>
+    kind == 'booking_cancelled' ? 'booking_cancelled' : 'booking_added';
+
+/// Shared by foreground/background, with no patient text in public metadata.
+AndroidNotificationDetails bookingPushAndroidDetails({
+  required String eventId,
+  required String kind,
+}) => AndroidNotificationDetails(
+  bookingPushChannelForKind(kind),
+  kind == 'booking_cancelled' ? 'إلغاء الحجوزات' : 'تنبيهات الحجوزات',
+  channelDescription: 'تنبيهات المواعيد وحجوزات الدور من المركز',
+  importance: Importance.high,
+  priority: Priority.high,
+  icon: '@mipmap/ic_launcher',
+  // Android's default public version hides title/body and shows generic
+  // app metadata on the lock screen. Never use public visibility here.
+  visibility: NotificationVisibility.private,
+  tag: eventId.toLowerCase(),
+  onlyAlertOnce: true,
+  sound: RawResourceAndroidNotificationSound(bookingPushSoundForKind(kind)),
+);
+
 const _installationIdKey = 'booking-push.installation-id.v1';
 const _channel = AndroidNotificationChannel(
   bookingPushChannelId,
   'تنبيهات الحجوزات',
   description: 'تنبيهات المواعيد وحجوزات الدور من المركز',
   importance: Importance.high,
+  showBadge: true,
+  sound: RawResourceAndroidNotificationSound('booking_added'),
+);
+const _cancelledChannel = AndroidNotificationChannel(
+  bookingCancelledPushChannelId,
+  'إلغاء الحجوزات',
+  description: 'تنبيه إلغاء حجز',
+  importance: Importance.high,
+  sound: RawResourceAndroidNotificationSound('booking_cancelled'),
 );
 
 /// Extract only the opaque server event identifier. No patient details are
@@ -99,8 +214,19 @@ abstract interface class AndroidBookingPushPlatform {
   Future<void> cancelNotification(int notificationId);
 }
 
+/// Optional richer native boundary; old platform fakes remain compatible.
+abstract interface class AndroidBookingPushKindPlatform {
+  Future<void> showBookingNotification(
+    String eventId,
+    int notificationId, {
+    required String title,
+    required String body,
+    required String kind,
+  });
+}
+
 class _FirebaseAndroidBookingPushPlatform
-    implements AndroidBookingPushPlatform {
+    implements AndroidBookingPushPlatform, AndroidBookingPushKindPlatform {
   _FirebaseAndroidBookingPushPlatform({
     FlutterLocalNotificationsPlugin? localNotifications,
     this._messaging,
@@ -108,6 +234,7 @@ class _FirebaseAndroidBookingPushPlatform
            localNotifications ?? FlutterLocalNotificationsPlugin();
 
   final FlutterLocalNotificationsPlugin _localNotifications;
+  final _notificationTags = <int, String>{};
   FirebaseMessaging? _messaging;
   FirebaseMessaging get _fcm => _messaging ??= FirebaseMessaging.instance;
 
@@ -129,6 +256,11 @@ class _FirebaseAndroidBookingPushPlatform
           AndroidFlutterLocalNotificationsPlugin
         >()
         ?.createNotificationChannel(_channel);
+    await _localNotifications
+        .resolvePlatformSpecificImplementation<
+          AndroidFlutterLocalNotificationsPlugin
+        >()
+        ?.createNotificationChannel(_cancelledChannel);
   }
 
   @override
@@ -179,26 +311,43 @@ class _FirebaseAndroidBookingPushPlatform
     int notificationId, {
     required String title,
     required String body,
-  }) => _localNotifications.show(
-    id: notificationId,
+  }) => showBookingNotification(
+    eventId,
+    notificationId,
     title: title,
     body: body,
-    notificationDetails: const NotificationDetails(
-      android: AndroidNotificationDetails(
-        bookingPushChannelId,
-        'تنبيهات الحجوزات',
-        channelDescription: 'تنبيهات المواعيد وحجوزات الدور من المركز',
-        importance: Importance.high,
-        priority: Priority.high,
-        icon: '@mipmap/ic_launcher',
-      ),
-    ),
-    payload: jsonEncode({'event_id': eventId}),
+    kind: 'booking_added',
   );
 
   @override
+  Future<void> showBookingNotification(
+    String eventId,
+    int notificationId, {
+    required String title,
+    required String body,
+    required String kind,
+  }) async {
+    _notificationTags[notificationId] = eventId.toLowerCase();
+    if (_notificationTags.length > 256) {
+      _notificationTags.remove(_notificationTags.keys.first);
+    }
+    await _localNotifications.show(
+      id: notificationId,
+      title: title,
+      body: body,
+      notificationDetails: NotificationDetails(
+        android: bookingPushAndroidDetails(eventId: eventId, kind: kind),
+      ),
+      payload: jsonEncode({'event_id': eventId}),
+    );
+  }
+
+  @override
   Future<void> cancelNotification(int notificationId) =>
-      _localNotifications.cancel(id: notificationId);
+      _localNotifications.cancel(
+        id: notificationId,
+        tag: _notificationTags.remove(notificationId),
+      );
 }
 
 /// Own this object for the authenticated app lifetime. Call
@@ -212,17 +361,25 @@ class AndroidBookingPushManager {
     FirebaseMessaging? messaging,
     AndroidBookingPushPlatform? platform,
     Random? random,
+    BookingPushAcknowledger? acknowledger,
+    BookingPushDisplay? dataPushDisplay,
   }) : _platform =
            platform ??
            _FirebaseAndroidBookingPushPlatform(
              localNotifications: localNotifications,
              messaging: messaging,
            ),
-       _random = random ?? Random.secure();
+       _random = random ?? Random.secure(),
+       _acknowledger =
+           acknowledger ?? PublicBookingPushAcknowledger.fromEnvironment(),
+       _injectedDataPushDisplay = dataPushDisplay;
 
   final FlutterSecureStorage _storage;
   final AndroidBookingPushPlatform _platform;
   final Random _random;
+  final BookingPushAcknowledger _acknowledger;
+  final BookingPushDisplay? _injectedDataPushDisplay;
+  Future<void> _dataPushWork = Future<void>.value();
   static int _nextNotificationId =
       DateTime.now().microsecondsSinceEpoch & 0x7fffffff;
 
@@ -281,13 +438,19 @@ class AndroidBookingPushManager {
           : Object(),
     );
     _session = session;
+    _foregroundOwner = this;
+    _foregroundGeneration++;
+    _suppressUnownedForegroundDisplay = false;
     try {
       if (!await _ensureReady() || !_isCurrent(session)) return false;
       session.subscriptions.add(
-        _platform.foregroundMessages.listen(
-          (message) => unawaited(_showForeground(session, message)),
-          onError: _ignoreStreamError,
-        ),
+        _platform.foregroundMessages.listen((message) {
+          if (_earlyForegroundSubscription != null &&
+              message.data['type'] == 'booking_alert') {
+            return;
+          }
+          unawaited(_showForeground(session, message));
+        }, onError: _ignoreStreamError),
       );
       session.subscriptions.add(
         _platform.openedMessages.listen(
@@ -442,6 +605,58 @@ class AndroidBookingPushManager {
     RemoteMessage message,
   ) async {
     if (!_isCurrent(session)) return;
+    if (message.data['type'] == 'booking_alert') {
+      // Data-only is mandatory: the OS must never render sender-supplied text.
+      if (message.notification != null) return;
+      final work = _dataPushWork.then((_) async {
+        await handleBookingDataPush(
+          data: message.data,
+          acknowledger: _acknowledger,
+          display:
+              _injectedDataPushDisplay ??
+              BookingPushNotificationDisplay(
+                storage: _storage,
+                showNotification:
+                    (
+                      eventId,
+                      notificationId, {
+                      required title,
+                      required body,
+                      required kind,
+                    }) async {
+                      if (!_isCurrent(session)) return;
+                      final platform = _platform;
+                      if (platform is AndroidBookingPushKindPlatform) {
+                        await (platform as AndroidBookingPushKindPlatform)
+                            .showBookingNotification(
+                              eventId,
+                              notificationId,
+                              title: title,
+                              body: body,
+                              kind: kind,
+                            );
+                      } else {
+                        await platform.showForeground(
+                          eventId,
+                          notificationId,
+                          title: title,
+                          body: body,
+                        );
+                      }
+                      if (!_isCurrent(session)) {
+                        await _platform.cancelNotification(notificationId);
+                      }
+                    },
+              ),
+          mayDisplay: () => _isCurrent(session) && session.notificationsAllowed,
+        );
+      });
+      // Serialize show/cancel across account generations, so a late old native
+      // show cannot overwrite or cancel a replacement's stable event ID.
+      _dataPushWork = work.then<void>((_) {}, onError: _ignoreStreamError);
+      await _dataPushWork;
+      return;
+    }
     final eventId = bookingEventIdFromPushData(message.data);
     if (eventId == null) return;
     final deliveryId = bookingEventIdFromPushData({
@@ -540,6 +755,11 @@ class AndroidBookingPushManager {
   static void _ignoreStreamError(Object error, StackTrace stack) {}
 
   _BookingPushSession? _invalidateSession() {
+    if (identical(_foregroundOwner, this)) {
+      _foregroundOwner = null;
+      _foregroundGeneration++;
+      _suppressUnownedForegroundDisplay = true;
+    }
     final previous = _session;
     _generation++;
     _session = null;

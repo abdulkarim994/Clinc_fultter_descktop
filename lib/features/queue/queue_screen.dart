@@ -34,6 +34,7 @@ import 'queue_routes.dart' show kQueueBoardRouteName;
 import '../../core/widgets/shiny_fab.dart' show ShinyFab;
 import '../desktop/desktop_gate.dart' show isDesktopUi;
 import '../appointments/appointments_tab.dart' show followUpDraftProvider;
+import '../appointments/booking_scope.dart' show clinicBookingScopeProvider;
 import '../appointments/appt_lifecycle.dart' show isBreakRow, isTerminalStatus;
 import '../staff/staff_gate.dart' show gateStaff, staffAllowed;
 import '../settings/settings_screen.dart' show kDefaultQueueWaTemplate;
@@ -536,7 +537,11 @@ typedef QRow = Map<String, Object?>;
 final queueRowsProvider = Provider<List<QRow>>((ref) {
   ref.watch(queueRevProvider);
   final view = ref.watch(queueViewProvider);
-  if (view.clinic == null) return const [];
+  final scope = ref.watch(clinicBookingScopeProvider);
+  if (view.clinic == null ||
+      (scope != null && !scope.contains(view.clinic))) {
+    return const [];
+  }
   return ref
       .watch(reposProvider)
       .queue
@@ -547,7 +552,9 @@ final queueRowsProvider = Provider<List<QRow>>((ref) {
 final upcomingDatesProvider = Provider<List<String>>((ref) {
   ref.watch(queueRevProvider);
   ref.watch(queueViewProvider);
-  return ref.watch(reposProvider).queue.getUpcomingDates(getCurrentDate());
+  return ref.watch(reposProvider).queue.getUpcomingDates(
+    getCurrentDate(), clinics: ref.watch(clinicBookingScopeProvider),
+  );
 });
 
 // ═══════════════ الشاشة ═══════════════
@@ -615,6 +622,18 @@ class _QueueScreenState extends ConsumerState<QueueScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final scope = ref.watch(clinicBookingScopeProvider);
+    final view = ref.watch(queueViewProvider);
+    // A one-clinic membership needs no settings sync or clinic chooser.
+    if (scope?.length == 1 && view.clinic != scope!.single) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        final latest = ref.read(clinicBookingScopeProvider);
+        if (latest?.length != 1) return;
+        ref.read(queueViewProvider.notifier).openClinic(latest!.single);
+        _maybeOpenBoard();
+      });
+    }
     // فتح عيادةٍ من أي مسار ⇒ دفع اللوحة (شاشة الاختيار تبقى تحتها).
     ref.listen(queueViewProvider, (prev, next) {
       if ((prev?.clinic == null) && next.clinic != null) {

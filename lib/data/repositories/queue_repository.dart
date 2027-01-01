@@ -50,7 +50,20 @@ class QueueRepository extends BaseRepository {
   }
 
   /// Distinct future dates (> today) that already have at least one row.
-  List<String> getUpcomingDates(String today) {
+  List<String> getUpcomingDates(String today, {Set<String>? clinics}) {
+    if (clinics != null) {
+      if (clinics.isEmpty) return const [];
+      final oc = db.ownerClause();
+      return [
+        for (final row in db.query(
+          'SELECT DISTINCT date FROM queue_patients WHERE _deleted = 0 '
+          'AND date > ? AND clinic IN (${List.filled(clinics.length, '?').join(',')})'
+          '${oc.sql} ORDER BY date ASC',
+          [today, ...clinics, ...oc.params],
+        ))
+          if (row['date'] is String) row['date'] as String,
+      ];
+    }
     final all = getAll();
     final set = <String>{
       for (final r in all)

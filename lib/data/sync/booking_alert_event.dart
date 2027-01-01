@@ -97,6 +97,7 @@ class BookingAlertEvent {
     this.deliveryState = 'pending',
     this.bookingStatus = '',
     this.bookingKind = 'new',
+    this.kind = 'booking_added',
     this.autoSend = true,
     this.createdAt,
     this.status = '',
@@ -123,6 +124,9 @@ class BookingAlertEvent {
   final String deliveryState;
   final String bookingStatus;
   final String bookingKind;
+  /// Event cause, independent of the booking's current mutable status.
+  final String kind;
+  bool get isCancellation => kind == 'booking_cancelled';
   final bool autoSend;
   final DateTime? createdAt;
 
@@ -183,6 +187,7 @@ class BookingAlertEvent {
     deliveryState: deliveryState ?? this.deliveryState,
     bookingStatus: bookingStatus,
     bookingKind: bookingKind,
+    kind: kind,
     autoSend: autoSend,
     createdAt: createdAt,
     status: status ?? this.status,
@@ -234,6 +239,7 @@ class BookingAlertEvent {
       deliveryState: '${json['delivery_state'] ?? 'pending'}',
       bookingStatus: '${json['booking_status'] ?? ''}',
       bookingKind: '${json['booking_kind'] ?? 'new'}',
+      kind: '${json['kind'] ?? 'booking_added'}',
       autoSend: json['auto_send'] != false,
       createdAt: json['created_at'] == null
           ? null
