@@ -1,5 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
+import '../test/owner_booking_alerts_test.dart' as owner;
+import '../test/startup_logo_test.dart' as startup;
 import '../test/booking_delivery_receipts_test.dart' as receipts;
 import '../test/booking_push_route_lock_test.dart' as route;
 import '../test/clinic_ledger_booking_test.dart' as ledger;
@@ -10,6 +12,8 @@ import '../test/clinic_trash_relations_test.dart' as relations;
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+  group('Owner receipt dialog and offline checks', owner.receiptDialogTests);
+  group('Deferred startup and cursor safety', startup.main);
   group('Booking tray receipts and account isolation', receipts.main);
   group('Clinic calendar and locked session', route.main);
   group('Native booking, server clock and offline receipts', ledger.main);

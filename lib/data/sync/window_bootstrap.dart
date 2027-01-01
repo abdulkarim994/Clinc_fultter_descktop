@@ -18,7 +18,8 @@
 ///   فلا يُعرض شهرٌ قديمٌ كأنه مكتمل (المؤشّرُ الموجب وحده كان يعني «تاريخٌ كامل»).
 library;
 
-import '../cloud/supabase_transport.dart' show TransportException;
+import '../cloud/supabase_transport.dart' show TransportException, retryableStartupRead, interruptedStartupRead;
+import '../settings/config_rows.dart' show kLogoLeafKey;
 import '../cloud/membership_transport.dart' show MembershipRevokedException;
 import 'context.dart';
 import 'patient_retention.dart' show retainedPreviousMonths;
@@ -31,6 +32,7 @@ import 'recovery_reset.dart' show isHotReplayPending;
 import 'space_maintenance.dart' show addEvictedIndexInTx;
 import 'transport.dart'
     show
+        StartupImageTransport,
         BootstrapWindowPage,
         BootstrapCursor,
         BootstrapWindowTransport,
@@ -86,7 +88,7 @@ typedef BootstrapProgress = ({
 /// عددُ أشهر النافذة بما فيها الشهرُ الحاليّ.
 int bootstrapMonthsTotal([int months = kFastBootMonths]) => months + 1;
 
-// Retry only a server-cancelled read, at the same cursor and snapshot.
+// Bounded retry at the same cursor and snapshot after transient errors.
 // A client-side timeout can leave work running and must not spawn duplicates.
 Future<BootstrapWindowPage> _startupPage(
   SyncContext ctx,
@@ -95,21 +97,27 @@ Future<BootstrapWindowPage> _startupPage(
   required BootstrapCursor after,
   required int? highWater,
   String? apptSince,
+  bool deferLogo = false,
+  bool logoOnly = false,
 }) async {
   for (var retry = 0; ; retry++) {
     if (ctx.isStaleEpoch || !ctx.isOnline()) {
       throw StateError('Inactive startup context');
     }
     try {
-      final page = await transport.bootstrapWindow(
-        since: since,
-        apptSince: apptSince,
-        after: after,
-        highWater: highWater,
-        limit: (after.phase == 6 || after.phase >= 9
-            ? kBackgroundBootstrapPageSize
-            : kBootstrapPageSize) >> retry,
-      );
+      final limit = (after.phase == 6 || after.phase >= 9
+          ? kBackgroundBootstrapPageSize
+          : kBootstrapPageSize) >> retry;
+      final page = transport is StartupImageTransport && after.phase == 1 &&
+              (deferLogo || logoOnly)
+          ? await transport.bootstrapWindow(
+              since: since, apptSince: apptSince, after: after, highWater: highWater,
+              limit: limit, deferLogo: deferLogo, logoOnly: logoOnly,
+            )
+          : await transport.bootstrapWindow(
+              since: since, apptSince: apptSince, after: after, highWater: highWater,
+              limit: limit,
+            );
       if (after.phase == 1 || after.phase == 2) {
         final expected = after.phase == 1 ? 'settings' : 'employees';
         if (page.rows.any((row) => row.entity != expected)) {
@@ -117,9 +125,11 @@ Future<BootstrapWindowPage> _startupPage(
         }
       }
       return page;
-    } on TransportException catch (e) {
-      if (e.code != '57014' || retry >= 2) rethrow;
-      await Future<void>.delayed(Duration(milliseconds: 250 << retry));
+    } catch (e) {
+      final cancelled = e is TransportException && e.code == '57014';
+      if (!retryableStartupRead(e) || retry >= (cancelled ? 2 : 1)) rethrow;
+      final throttled = e is TransportException && e.statusCode == 429;
+      await Future<void>.delayed(Duration(milliseconds: throttled ? 1000 : 250 << retry));
     }
   }
 }
@@ -164,6 +174,7 @@ Future<int?> runWindowBootstrap(
     var pages = 0;
     var monthsDone = 0;
     var coreDone = false;
+    var deferredLogo = false;
     void report(int stage, {bool core = false, bool done = false}) {
       if (onProgress == null) return;
       try {
@@ -192,30 +203,35 @@ Future<int?> runWindowBootstrap(
     // المؤشّرُ = high_water من **أولِ** نداء، ولا يُكتب إلا بعد اكتمال (ب).
     Future<void> runPhase(int phase, {bool chain = false}) async {
       if (ctx.isStaleEpoch) throw StateError('bootstrap_window: stale epoch');
-      var cur = BootstrapCursor(phase: phase);
+      Future<BootstrapWindowPage> fetch(BootstrapCursor cursor) => _startupPage(
+        ctx, bt, since: coreSinceStr, apptSince: apptSince,
+        after: cursor, highWater: highWater, deferLogo: phase == 1,
+      );
+      var pending = fetch(BootstrapCursor(phase: phase));
       for (var i = 0; i < 100000; i++) {
-        final pg = await _startupPage(
-          ctx, bt,
-          since: coreSinceStr,
-          apptSince: apptSince,
-          after: cur,
-          highWater: highWater,
-        );
+        final pg = await pending;
         if (ctx.isStaleEpoch) throw StateError('bootstrap_window: stale epoch');
         highWater ??= pg.highWater;
+        deferredLogo |= pg.deferredLogo;
         final pf = pg.maxFileSeq;
         final ff0 = fileFloor;
         if (pf != null && (ff0 == null || pf > ff0)) fileFloor = pf;
+        final nx = pg.next;
+        final more = nx != null && (chain || nx.phase == phase);
+        // One read ahead within the same snapshot. Only this loop merges
+        // pages, in order. Ignore the orphaned read if the current merge
+        // fails or the session changes. Await still propagates its errors.
+        if (more && i < 99999) {
+          pending = fetch(nx);
+          pending.ignore();
+        }
         if (pg.rows.isNotEmpty) merged += await mergePageInBatches(ctx, pg.rows);
         if (ctx.isStaleEpoch) throw StateError('bootstrap_window: stale epoch');
         pages++;
         report(coreDone ? 2 : 1, core: coreDone);
         await Future<void>.delayed(Duration.zero); // أسلِم الخيطَ للواجهة
         if (ctx.isStaleEpoch) throw StateError('bootstrap_window: stale epoch');
-        final nx = pg.next;
-        if (nx == null) return;
-        if (!chain && nx.phase != phase) return;
-        cur = nx;
+        if (!more) return;
         if (i == 99999) throw StateError('bootstrap_window: page cap');
       }
     }
@@ -256,6 +272,18 @@ Future<int?> runWindowBootstrap(
       } else {
         await runPhase(12);
       }
+    }
+    if (deferredLogo) {
+      final image = await _startupPage(ctx, bt, since: coreSinceStr,
+          apptSince: apptSince, after: const BootstrapCursor(phase: 1),
+          highWater: highWater, logoOnly: true);
+      if (ctx.isStaleEpoch) return null;
+      final logos = image.rows.where((row) => row.id == kLogoLeafKey).toList();
+      if (logos.length != 1 || image.highWater != highWater) {
+        throw const FormatException('Incomplete deferred settings');
+      }
+      merged += await mergePageInBatches(ctx, logos);
+      pages++;
     }
     if (ctx.isStaleEpoch) return null;
     final hw = highWater;
@@ -302,8 +330,11 @@ Future<int?> runWindowBootstrap(
       _unsupported[ctx.transport] = true;
     } catch (_) {}
     return null;
-  } catch (_) {
+  } catch (e) {
     if (ctx.isStaleEpoch) return null;
+    // A session or network interruption does not imply an incompatible
+    // server. Do not start a full-history download or disable the window.
+    if (interruptedStartupRead(e)) rethrow;
     try {
       final f =
           int.tryParse('${getMetaValue(ctx.db, fastBootFailKey) ?? ''}') ?? 0;
@@ -350,7 +381,8 @@ Future<bool> recoverStartupAccess(SyncContext ctx) async {
     return true;
   } on MembershipRevokedException {
     rethrow;
-  } catch (_) {
+  } catch (e) {
+    if (interruptedStartupRead(e)) rethrow;
     return false;
   }
 }

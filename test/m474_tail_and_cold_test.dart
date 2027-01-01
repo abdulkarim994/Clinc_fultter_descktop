@@ -210,7 +210,9 @@ void main() {
       final iTail = live.indexOf('runTailBootstrap(ctx)');
       final iPull = live.indexOf('pullOnce(ctx,');
       final iMonth = live.indexOf('runRecentBootstrap(ctx)');
-      final iPush = live.indexOf('await pushOnce(ctx, requestTimeout:', iPull);
+      // The serialized sender also serves the independent urgent booking lane.
+      final iPush = live.indexOf('await _send(requestTimeout:', iPull);
+      expect(live, contains('_sending = pushOnce(ctx, requestTimeout:'));
       for (final index in [iPull, iTail, iMonth, iPush]) {
         expect(index, isNonNegative);
       }

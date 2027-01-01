@@ -43,12 +43,13 @@ library;
 
 import 'dart:async' show TimeoutException;
 
+import '../settings/config_rows.dart' show kLogoLeafKey;
 import 'context.dart' show SyncContext;
 import 'patient_retention.dart' show retainedPreviousMonths;
 import 'db_sync.dart' show getMetaValue, setMetaValue;
 import 'feature_flags.dart' show isTailBootEnabled;
 import 'pull.dart' show cursorKey, kSyncMergeBatchSize, mergePageInBatches;
-import 'transport.dart' show MonthFetchTransport, PullRow, TailFetchTransport;
+import 'transport.dart' show MonthFetchTransport, PullRow, TailFetchTransport, StartupImageTransport;
 
 /// وسمُ التمهيد في `meta` — وُجد ⇒ سكتَ للأبد.
 const recentBootKey = 'sync.recent_boot.v1';
@@ -281,7 +282,17 @@ Future<int> runTailBootstrap(
   }
   List<PullRow> rows;
   try {
-    rows = await (t as TailFetchTransport).pullTail(count: count);
+    if (ctx.isStaleEpoch) return 0;
+    if (t is StartupImageTransport) {
+      final owner = ctx.db.ownerClause();
+      final logo = ctx.db.queryFirst(
+        'SELECT _hlc FROM settings WHERE id = ? AND _dirty=0 AND _deleted=0 '
+        'AND value IS NOT NULL${owner.sql}', [kLogoLeafKey, ...owner.params]);
+      rows = await (t as StartupImageTransport).pullTail(
+        count: count, knownLogoHlc: logo?['_hlc'] as String?);
+    } else {
+      rows = await (t as TailFetchTransport).pullTail(count: count);
+    }
   } catch (_) {
     return 0;
   }

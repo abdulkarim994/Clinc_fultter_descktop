@@ -10,6 +10,9 @@ on:
       - 'tool/agent/test_recycle_payroll.py'
       - 'tool/agent/test_ledger_booking.py'
       - 'tool/agent/test_booking_events_v9.py'
+      - 'tool/agent/test_startup_tail.py'
+      - 'supabase/migrations/*_indexed_startup_tail.sql'
+      - 'supabase/migrations/*_startup_logo.sql'
       - 'supabase/migrations/*_booking_inbox_load.sql'
       - 'supabase/migrations/*_booking_notice_keys.sql'
       - 'supabase/migrations/*_booking_sender_wake.sql'
@@ -79,6 +82,7 @@ jobs:
           python3 tool/agent/test_recycle_payroll.py
           python3 tool/agent/test_ledger_booking.py
           python3 tool/agent/test_booking_events_v9.py
+          python3 tool/agent/test_startup_tail.py
         env:
           PGHOST: 127.0.0.1
           PGUSER: postgres

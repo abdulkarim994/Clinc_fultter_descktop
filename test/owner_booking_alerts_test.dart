@@ -3,7 +3,8 @@ import 'dart:async';
 import 'package:dental_clinic_flutter/app/providers.dart';
 import 'package:dental_clinic_flutter/data/cloud/booking_alerts_transport.dart';
 import 'package:dental_clinic_flutter/features/notifications/owner_booking_alerts.dart';
-import 'package:dental_clinic_flutter/features/notifications/booking_alerts_screen.dart' show BookingAlertReadBadge;
+import 'package:dental_clinic_flutter/features/notifications/booking_alerts_screen.dart'
+    show BookingAlertReadBadge;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -37,7 +38,6 @@ class _Repository implements BookingAlertsRepository {
 
   @override
   Stream<void> clinicInboxChanges() => const Stream<void>.empty();
-
 
   @override
   Future<void> resend(String eventId) async {
@@ -253,84 +253,47 @@ void main() {
     await _dispose(tester, repo);
   });
 
-  testWidgets('resend disables repeat taps and reloads the batch', (
-    tester,
-  ) async {
-    final repo = _Repository()
-      ..events = [_event()]
-      ..resendGate = Completer<void>();
-    await tester.pumpWidget(_app(repo));
-    await tester.pumpAndSettle();
-    final button = find.byKey(const Key('booking-alert-resend'));
-    await tester.tap(button);
-    await tester.pump();
-    expect(find.text('جارٍ إرسال التنبيه…'), findsOneWidget);
-    await tester.tap(button);
-    expect(repo.resends, 1);
-    repo.resendGate!.complete();
-    await tester.pumpAndSettle();
-    expect(repo.calls.length, 2);
-    expect(find.text('تم طلب إعادة إرسال التنبيه'), findsOneWidget);
-    await _dispose(tester, repo);
-  });
+  receiptDialogTests();
 
-  testWidgets('compact checks show who read and an unread resend panel', (
-    tester,
-  ) async {
-    final repo = _Repository()..events = [_event()];
-    await tester.pumpWidget(_app(repo, compact: true));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('booking-alert-status-a')));
-    await tester.pumpAndSettle();
-    expect(find.text('حالة تنبيه الحجز'), findsOneWidget);
-    expect(find.text('بانتظار إرسال التنبيه'), findsOneWidget);
-    await tester.tap(find.byKey(const Key('booking-alert-resend')));
-    await tester.pumpAndSettle();
-    expect(repo.resends, 1);
-    await _dispose(tester, repo);
-  });
-
-  testWidgets('open compact status updates when clinic reads the alert', (
-    tester,
-  ) async {
-    final repo = _Repository()..events = [_event()];
-    await tester.pumpWidget(_app(repo, compact: true));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('booking-alert-status-a')));
-    await tester.pumpAndSettle();
-    expect(find.text('بانتظار إرسال التنبيه'), findsOneWidget);
-
-    repo.events = [_event(read: true, deliveryState: 'received')];
-    repo.changes.add(null);
-    await tester.pump();
-    await tester.pumpAndSettle();
-    expect(find.text('قرأه: طبيب العيادة'), findsOneWidget);
-    await _dispose(tester, repo);
-  });
-
-  testWidgets('a partial refresh and late grey snapshots never erase a read check',
-      (tester) async {
-    final repo = _Repository()..events = [_event(read: true)];
-    await tester.pumpWidget(_app(repo, compact: true));
-    await tester.pumpAndSettle();
-    for (final page in <List<BookingAlertEvent>>[[], [_event()], [_event(deliveryState: 'received')]]) {
-      repo.events = page;
+  testWidgets(
+    'a partial refresh and late grey snapshots never erase a read check',
+    (tester) async {
+      final repo = _Repository()..events = [_event(read: true)];
+      await tester.pumpWidget(_app(repo, compact: true));
+      await tester.pumpAndSettle();
+      for (final page in <List<BookingAlertEvent>>[
+        [],
+        [_event()],
+        [_event(deliveryState: 'received')],
+      ]) {
+        repo.events = page;
+        repo.changes.add(null);
+        await tester.pump();
+        await tester.pumpAndSettle();
+        expect(
+          tester.widget<Icon>(find.byIcon(Icons.done_all_rounded)).color,
+          const Color(0xFF34B7F1),
+        );
+      }
+      expect(repo.calls.length, 4);
+      repo.events = [
+        const BookingAlertEvent(
+          eventId: 'new',
+          entity: 'appointments',
+          bookingId: 'a',
+          clinicId: 'clinic',
+          revision: 2,
+          bookingStatus: 'cancelled',
+          status: 'sent',
+        ),
+      ];
       repo.changes.add(null);
       await tester.pump();
       await tester.pumpAndSettle();
-      expect(tester.widget<Icon>(find.byIcon(Icons.done_all_rounded)).color,
-          const Color(0xFF34B7F1));
-    }
-    expect(repo.calls.length, 4);
-    repo.events = [const BookingAlertEvent(
-        eventId:'new',entity:'appointments',bookingId:'a',clinicId:'clinic',
-        revision:2,bookingStatus:'cancelled',status:'sent')];
-    repo.changes.add(null);
-    await tester.pump();
-    await tester.pumpAndSettle();
-    expect(find.byIcon(Icons.done_rounded), findsOneWidget);
-    await _dispose(tester,repo);
-  });
+      expect(find.byIcon(Icons.done_rounded), findsOneWidget);
+      await _dispose(tester, repo);
+    },
+  );
 
   testWidgets('offline preserves the last confirmed blue receipt', (
     tester,
@@ -382,25 +345,27 @@ void main() {
     await _dispose(tester, repo);
   });
 
-  testWidgets('checks stay on screen when the window is covered or loses focus',
-      (tester) async {
-    final repo = _Repository()..events = [_event(deliveryState: 'received')];
-    await tester.pumpWidget(_app(repo, compact: true));
-    await tester.pumpAndSettle();
-    expect(find.byIcon(Icons.done_all_rounded), findsOneWidget);
-    // A dialog/route covering the schedule disables tickers: the receipts must
-    // not be cleared (this was the "checks disappear" bug).
-    await tester.pumpWidget(_app(repo, compact: true, enabled: false));
-    await tester.pumpAndSettle();
-    expect(find.byIcon(Icons.done_all_rounded), findsOneWidget);
-    // Desktop focus loss only pauses polling.
-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
-    await tester.pump();
-    expect(find.byIcon(Icons.done_all_rounded), findsOneWidget);
-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
-    await tester.pumpAndSettle();
-    await _dispose(tester, repo);
-  });
+  testWidgets(
+    'checks stay on screen when the window is covered or loses focus',
+    (tester) async {
+      final repo = _Repository()..events = [_event(deliveryState: 'received')];
+      await tester.pumpWidget(_app(repo, compact: true));
+      await tester.pumpAndSettle();
+      expect(find.byIcon(Icons.done_all_rounded), findsOneWidget);
+      // A dialog/route covering the schedule disables tickers: the receipts must
+      // not be cleared (this was the "checks disappear" bug).
+      await tester.pumpWidget(_app(repo, compact: true, enabled: false));
+      await tester.pumpAndSettle();
+      expect(find.byIcon(Icons.done_all_rounded), findsOneWidget);
+      // Desktop focus loss only pauses polling.
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      await tester.pump();
+      expect(find.byIcon(Icons.done_all_rounded), findsOneWidget);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+      await _dispose(tester, repo);
+    },
+  );
 
   testWidgets('server status drives sent, delivered and read icons', (
     tester,
@@ -454,4 +419,110 @@ void main() {
     expect(e.myDeliveredAt, isNotNull);
     expect(e.isNewForMe, isTrue); // read by the other account, still new for me
   });
+}
+
+void receiptDialogTests() {
+  testWidgets('resend disables repeat taps and reloads the batch', (
+    tester,
+  ) async {
+    final repo = _Repository()
+      ..events = [_event()]
+      ..resendGate = Completer<void>();
+    await tester.pumpWidget(_app(repo));
+    await tester.pumpAndSettle();
+    final button = find.byKey(const Key('booking-alert-resend'));
+    expect(button, findsNothing);
+    await tester.tap(find.byKey(const Key('booking-alert-status-a')));
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsOneWidget);
+    expect(find.byType(BottomSheet), findsNothing);
+    final before = repo.calls.length;
+    await tester.tap(button);
+    await tester.pump();
+    expect(find.text('جارٍ إرسال التنبيه…'), findsOneWidget);
+    await tester.tap(button);
+    expect(repo.resends, 1);
+    repo.resendGate!.complete();
+    await tester.pumpAndSettle();
+    expect(repo.calls.length, before + 1);
+    expect(find.text('تم طلب إعادة إرسال التنبيه'), findsOneWidget);
+    await _dispose(tester, repo);
+  });
+
+  testWidgets('compact checks show who read and an unread resend panel', (
+    tester,
+  ) async {
+    final repo = _Repository()..events = [_event()];
+    await tester.pumpWidget(_app(repo, compact: true));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('booking-alert-status-a')));
+    await tester.pumpAndSettle();
+    expect(find.text('حالة تنبيه الحجز'), findsOneWidget);
+    expect(find.byType(BottomSheet), findsNothing);
+    expect(find.byType(AlertDialog), findsOneWidget);
+    expect(find.text('بانتظار إرسال التنبيه'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('booking-alert-resend')));
+    await tester.pumpAndSettle();
+    expect(repo.resends, 1);
+    await _dispose(tester, repo);
+  });
+
+  testWidgets('open compact status updates when clinic reads the alert', (
+    tester,
+  ) async {
+    final repo = _Repository()..events = [_event()];
+    await tester.pumpWidget(_app(repo, compact: true));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('booking-alert-status-a')));
+    await tester.pumpAndSettle();
+    expect(find.text('بانتظار إرسال التنبيه'), findsOneWidget);
+
+    repo.events = [_event(read: true, deliveryState: 'received')];
+    repo.changes.add(null);
+    await tester.pump();
+    await tester.pumpAndSettle();
+    expect(find.text('قرأه: طبيب العيادة'), findsOneWidget);
+    expect(find.byKey(const Key('booking-alert-resend')), findsNothing);
+    repo.events = [];
+    Navigator.of(tester.element(find.byType(AlertDialog))).pop();
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<Icon>(find.byIcon(Icons.done_all_rounded)).color,
+      const Color(0xFF34B7F1),
+    );
+    await _dispose(tester, repo);
+  });
+
+  testWidgets(
+    'a delivered receipt survives leaving the day and returning offline',
+    (tester) async {
+      final repo = _Repository()
+        ..events = [_event().copyWith(status: 'delivered')];
+      await tester.pumpWidget(_app(repo, compact: true, toggleOnline: true));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byIcon(Icons.done_all_rounded));
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsOneWidget);
+      expect(find.byType(BottomSheet), findsNothing);
+      expect(find.byKey(const Key('booking-alert-resend')), findsOneWidget);
+      Navigator.of(tester.element(find.byType(AlertDialog))).pop();
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('go-offline')));
+      await tester.pumpAndSettle();
+      repo.error = StateError('offline');
+      await tester.pumpWidget(
+        _app(repo, ids: [], compact: true, toggleOnline: true),
+      );
+      await tester.pumpAndSettle();
+      await tester.pumpWidget(_app(repo, compact: true, toggleOnline: true));
+      await tester.pumpAndSettle();
+      expect(find.byIcon(Icons.done_all_rounded), findsOneWidget);
+      await tester.pumpWidget(
+        _app(repo, compact: true, session: 'other', online: false),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byIcon(Icons.done_all_rounded), findsNothing);
+      await _dispose(tester, repo);
+    },
+  );
 }

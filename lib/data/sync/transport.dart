@@ -515,6 +515,7 @@ class BootstrapCursor {
 /// ومنه يبدأ السحبُ العاديّ: `pullChanges(lower: highWater, …)`.
 class BootstrapWindowPage {
   const BootstrapWindowPage({
+    this.deferredLogo = false,
     required this.rows,
     required this.next,
     required this.highWater,
@@ -527,6 +528,9 @@ class BootstrapWindowPage {
 
   /// null = انتهت النافذة.
   final BootstrapCursor? next;
+
+  /// The logo must be merged before committing the window cursor.
+  final bool deferredLogo;
 
   bool get hasMore => next != null;
 
@@ -562,6 +566,25 @@ abstract interface class BootstrapWindowTransport {
     int limit = 1000,
     String? apptSince,
   });
+}
+
+/// Optional, backwards-compatible startup reads. Access-only recovery
+/// continues to use the ordinary, complete bootstrapWindow response.
+abstract interface class StartupImageTransport
+    implements BootstrapWindowTransport, TailFetchTransport {
+  @override
+  Future<BootstrapWindowPage> bootstrapWindow({
+    required String since,
+    BootstrapCursor? after,
+    int? highWater,
+    int limit = 1000,
+    String? apptSince,
+    bool deferLogo = false,
+    bool logoOnly = false,
+  });
+
+  @override
+  Future<List<PullRow>> pullTail({int count = 1500, String? knownLogoHlc});
 }
 
 // ════════════════════════════════════════════════════════════════════════════

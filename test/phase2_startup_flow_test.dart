@@ -110,6 +110,7 @@ class _Server extends FakeSyncServer
   bool cancelFirstPage = false;
   final phases = <int>[];
   bool probeFails = false;
+  bool probeInterrupted = false;
   bool configured = true;
   Map<String, Object?>? probePayload;
   bool omitSettings = false;
@@ -122,6 +123,9 @@ class _Server extends FakeSyncServer
   @override
   Future<Map<String, Object?>> accountConfigProbe() async {
     probes++;
+    if (probeInterrupted && probes == 1) {
+      throw TransportException('busy', statusCode: 503);
+    }
     if (probeFails) throw StateError('synthetic probe offline');
     return probePayload ??
         {
@@ -561,6 +565,26 @@ void main() {
     expect(server.phases,isEmpty);
     expect(server.probes,0);
   });
+  testWidgets('verified owner with local data opens during background renewal',
+      (tester) async {
+    localSetup();
+    final owner = delayedOwner = _DelayedOwner();
+    setMetaValue(db, cursorKey, '100');
+    setMetaValue(db, kMembershipCacheKey, jsonEncode({
+      ...owner.current.toJson(), 'local_actor_uid': 'startup-user',
+    }));
+    setMetaValue(db, kMembershipRenewedKey, '${DateTime.now().millisecondsSinceEpoch}');
+    final renewal = container.read(membershipProvider.notifier).renewIfDue(force: true);
+    await mount(tester);
+    await tick(tester, 1000);
+    expect(find.byType(AppShellScreen), findsOneWidget);
+    expect(server.probes, 0);
+    owner.pending.complete();
+    await tick(tester, 200);
+    expect(await renewal, isTrue);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('cold owner login joins renewal and survives a cancelled settings query',
       (tester) async {
     twoClinics();
@@ -952,6 +976,19 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     },
   );
+
+  testWidgets('a transient owner probe failure recovers without the repair screen',
+      (tester) async {
+    twoClinics();
+    server.probeInterrupted = true;
+    await mount(tester, explicit: true);
+    await tick(tester, 2000);
+    expect(server.probes, 2);
+    expect(find.byKey(const Key('gate-verify-retry')), findsNothing);
+    expect(find.byType(AppShellScreen), findsOneWidget);
+    expect(cycles, hasLength(1));
+    await tester.pumpWidget(const SizedBox());
+  });
 
   testWidgets('failed probe remains unknown and never setup', (tester) async {
     server.probeFails = true;

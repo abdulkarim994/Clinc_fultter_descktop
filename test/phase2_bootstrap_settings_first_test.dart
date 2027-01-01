@@ -53,6 +53,7 @@ class _Server extends FakeSyncServer {
   bool unavailable = false;
   bool failSettings = false;
   int settingsCancellations = 0;
+  final failures = <Object>[];
   bool revoked = false;
   bool floorOnPatient = false;
   int pulls = 0;
@@ -84,6 +85,9 @@ class _Server extends FakeSyncServer {
       limit: limit,
     ));
     if (revoked) throw const MembershipRevokedException();
+    if (phase == 1 && cursor.a != null && failures.isNotEmpty) {
+      throw failures.removeAt(0);
+    }
     if (phase == 1 && cursor.a != null && settingsCancellations > 0) {
       settingsCancellations--;
       throw TransportException('statement timeout', statusCode: 500, code: '57014');
@@ -219,6 +223,32 @@ void main() {
     expect(settingsReady(), isTrue);
     expect(getMetaValue(db, fastBootFailKey), '0');
   });
+
+  test('transient read retries one page at the same snapshot, never a full pull', () async {
+    server.failures.add(TransportException('busy', statusCode: 503));
+    expect(await runWindowBootstrap(ctx), 4);
+    final retry = server.requests.take(3).skip(1);
+    expect(retry.map((r) => r.highWater), [_highWater, _highWater]);
+    expect(retry.map((r) => r.cursor.a), ['page-key', 'page-key']);
+    expect(server.pulls, 0);
+    expect(getMetaValue(db, cursorKey), '$_highWater');
+  });
+
+  for (final status in [401, 403, 503]) {
+    test('HTTP $status stops fallback, interactive login bypasses background backoff', () async {
+      final engine = SyncEngine(ctx);
+      final tries = status == 503 ? 2 : 1;
+      server.failures.addAll(List.filled(tries, TransportException('unavailable', statusCode: status)));
+      expect((await engine.syncStartup(needsAccess: true)).ok, isFalse);
+      expect(server.requests, hasLength(1 + tries));
+      expect(server.pulls, 0);
+      expect(getMetaValue(db, fastBootFailKey), isNull);
+      expectNoCompletion();
+      expect((await engine.syncStartup(needsAccess: true)).ok, isTrue);
+      expect(getMetaValue(db, cursorKey), '$_highWater');
+      expect(settingsReady(), isTrue);
+    });
+  }
 
   test('revoked access stops startup before any fallback pull', () async {
     server.revoked = true;

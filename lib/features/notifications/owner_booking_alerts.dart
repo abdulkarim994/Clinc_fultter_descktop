@@ -14,7 +14,8 @@ import '../../app/providers.dart';
 import '../../core/utils/js_compat.dart' show getCurrentDate;
 import '../../data/cloud/booking_alerts_transport.dart';
 import 'booking_receipt_cache.dart';
-import 'booking_alerts_screen.dart' show BookingAlertReadBadge;
+import 'booking_alerts_screen.dart'
+    show BookingAlertReadBadge, BookingReceiptInfoDialog;
 
 /// A changed identity discards the previous owner's receipts immediately.
 final ownerBookingAlertsSessionProvider = Provider<String?>((ref) {
@@ -191,6 +192,7 @@ class _OwnerBookingAlertsScopeState
     extends ConsumerState<OwnerBookingAlertsScope>
     with WidgetsBindingObserver {
   bool _resumed = true;
+  bool _wasVisible = false;
   Timer? _refresh;
   bool get _isDesktop =>
       defaultTargetPlatform == TargetPlatform.windows ||
@@ -257,7 +259,7 @@ class _OwnerBookingAlertsScopeState
     if (session == null) {
       _lastRequest = null;
       _lastEvents = null;
-    } else if (_lastRequest != request) {
+    } else if (_lastRequest != request || (visible && !_wasVisible)) {
       // Keep receipts for the same visible owner/entity while a new booking
       // revision loads. Drop them immediately on account/entity changes, and
       // discard only IDs that have left the current schedule.
@@ -275,8 +277,18 @@ class _OwnerBookingAlertsScopeState
         };
       }
       _lastRequest = request;
-      _lastEvents = {...?cache?.load(widget.entity, ids), ...?_lastEvents};
+      final restored = cache?.load(widget.entity, ids);
+      _lastEvents = {
+        ...?_lastEvents,
+        if (restored != null)
+          for (final entry in restored.entries)
+            entry.key: BookingReceiptCache.advance(
+              _lastEvents?[entry.key],
+              entry.value,
+            ),
+      };
     }
+    _wasVisible = visible;
     if (canQuery && ids.isNotEmpty) {
       ref.listen(_ownerBookingChangesProvider(session), (previous, next) {
         if (!next.hasValue) return;
@@ -322,7 +334,7 @@ class _OwnerBookingAlertsScopeState
     return _OwnerBookingAlertsData(
       events: _lastEvents ?? const <String, BookingAlertEvent>{},
       pendingBookingIds: pending.map((item) => item.bookingId).toSet(),
-      repository: !canQuery ? null : ref.watch(bookingAlertsRepositoryProvider),
+      session: session,
       reload: () {
         if (mounted) ref.invalidate(_batchProvider(request));
       },
@@ -335,21 +347,21 @@ class _OwnerBookingAlertsData extends InheritedWidget {
   const _OwnerBookingAlertsData({
     required this.events,
     required this.pendingBookingIds,
-    required this.repository,
+    required this.session,
     required this.reload,
     required super.child,
   });
 
   final Map<String, BookingAlertEvent> events;
   final Set<String> pendingBookingIds;
-  final BookingAlertsRepository? repository;
+  final String? session;
   final VoidCallback reload;
 
   @override
   bool updateShouldNotify(_OwnerBookingAlertsData oldWidget) =>
       events != oldWidget.events ||
       pendingBookingIds != oldWidget.pendingBookingIds ||
-      repository != oldWidget.repository;
+      session != oldWidget.session;
 }
 
 /// Booking ids opened from a notification and not yet acknowledged on the card.
@@ -396,40 +408,25 @@ class NewBookingChip extends ConsumerWidget {
   }
 }
 
-/// Small checks open the same receipt/resend panel on phone and desktop. There
-/// is no check before the server creates an event, or while status is unknown.
+/// One tap, one live dialog. The check itself never opens a second route.
 class OwnerBookingAlertStatus extends StatelessWidget {
   const OwnerBookingAlertStatus({
     super.key,
     required this.bookingId,
     this.compact = false,
   });
-
   final String bookingId;
   final bool compact;
-
   @override
   Widget build(BuildContext context) {
     final data = context
         .dependOnInheritedWidgetOfExactType<_OwnerBookingAlertsData>();
     final event = data?.events[bookingId];
-    final repository = data?.repository;
-    if (event == null) {
+    final session = data?.session;
+    if (event == null || session == null) {
       return data?.pendingBookingIds.contains(bookingId) == true
-          ? BookingAlertReadBadge(event: null, compact: true)
+          ? const BookingAlertReadBadge(event: null, compact: true)
           : const SizedBox.shrink();
-    }
-    if (!compact) {
-      if (repository == null) {
-        // Keep the last confirmed state visible while offline; actions remain
-        // unavailable until the authenticated transport is back online.
-        return BookingAlertReadBadge(event: event);
-      }
-      return _ReceiptActions(
-        event: event,
-        repository: repository,
-        reload: data!.reload,
-      );
     }
     return Semantics(
       button: true,
@@ -439,155 +436,80 @@ class OwnerBookingAlertStatus extends StatelessWidget {
       child: InkWell(
         key: Key('booking-alert-status-$bookingId'),
         borderRadius: BorderRadius.circular(8),
-        onTap: () => showModalBottomSheet<void>(
-          context: context,
-          showDragHandle: true,
-          builder: (_) => _ReceiptStatusSheet(
+        onTap: () {
+          final scope = ProviderScope.containerOf(context, listen: false);
+          showDialog<void>(
+            context: context,
+            builder: (_) => UncontrolledProviderScope(
+              container: scope,
+              child: _ReceiptStatusDialog(
+                initial: event,
+                session: session,
+                reload: data!.reload,
+              ),
+            ),
+          );
+        },
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 4),
+          child: BookingAlertReadBadge(
             event: event,
-            repository: repository,
-            reload: data!.reload,
+            compact: compact,
+            interactive: false,
           ),
         ),
-        child: Padding(
-          // Weekly cards can be only 22 px high. Keep the checks within their
-          // 16 px line instead of forcing a taller row and an overflow.
-          padding: const EdgeInsets.symmetric(horizontal: 4),
-          child: BookingAlertReadBadge(event: event, compact: true),
-        ),
       ),
     );
   }
 }
 
-class _ReceiptStatusSheet extends ConsumerWidget {
-  const _ReceiptStatusSheet({
-    required this.event,
-    required this.repository,
+class _ReceiptStatusDialog extends ConsumerStatefulWidget {
+  const _ReceiptStatusDialog({
+    required this.initial,
+    required this.session,
     required this.reload,
   });
-
-  final BookingAlertEvent event;
-  final BookingAlertsRepository? repository;
+  final BookingAlertEvent initial;
+  final String session;
   final VoidCallback reload;
-
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final session = ref.watch(ownerBookingAlertsSessionProvider);
-    final online = ref.watch(onlineProvider);
-    final current = session == null || !online
-        ? event
-        : ref
-                  .watch(
-                    _batchProvider((
-                      session: session,
-                      entity: event.entity,
-                      ids: jsonEncode([event.bookingId]),
-                      revision: event.revision,
-                    )),
-                  )
-                  .asData
-                  ?.value[event.bookingId] ??
-              event;
-    if (session != null && online) {
-      ref.listen(_ownerBookingChangesProvider(session), (previous, next) {
-        if (next.hasValue) {
-          ref.invalidate(
-            _batchProvider((
-              session: session,
-              entity: event.entity,
-              ids: jsonEncode([event.bookingId]),
-              revision: event.revision,
-            )),
-          );
-        }
-      });
-    }
-    return SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              'حالة تنبيه الحجز',
-              style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
-            ),
-            const SizedBox(height: 12),
-            _DeliveryStatus(event: current),
-            const SizedBox(height: 8),
-            if (online && repository != null)
-              _ReceiptActions(
-                key: ValueKey((
-                  current.eventId,
-                  current.deliveryState,
-                  current.isRead,
-                )),
-                event: current,
-                repository: repository!,
-                reload: reload,
-              ),
-          ],
-        ),
-      ),
-    );
-  }
+  ConsumerState<_ReceiptStatusDialog> createState() =>
+      _ReceiptStatusDialogState();
 }
 
-class _ReceiptActions extends StatefulWidget {
-  const _ReceiptActions({
-    super.key,
-    required this.event,
-    required this.repository,
-    required this.reload,
-  });
-
-  final BookingAlertEvent event;
-  final BookingAlertsRepository repository;
-  final VoidCallback reload;
-
-  @override
-  State<_ReceiptActions> createState() => _ReceiptActionsState();
-}
-
-class _ReceiptActionsState extends State<_ReceiptActions> {
-  bool _busy = false;
+class _ReceiptStatusDialogState extends ConsumerState<_ReceiptStatusDialog> {
+  late BookingAlertEvent _event = widget.initial;
+  bool _busy = false, _error = false;
   String? _message;
-  bool? _messageIsError;
-
-  @override
-  void didUpdateWidget(covariant _ReceiptActions oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.event.eventId != widget.event.eventId ||
-        oldWidget.event.deliveryState != widget.event.deliveryState ||
-        oldWidget.event.isRead != widget.event.isRead) {
-      _message = null;
-      _messageIsError = null;
-    }
-  }
-
   Future<void> _resend() async {
-    if (_busy) return;
+    if (_busy ||
+        _event.isRead ||
+        !ref.read(onlineProvider) ||
+        ref.read(ownerBookingAlertsSessionProvider) != widget.session) {
+      return;
+    }
+    final repo = ref.read(bookingAlertsRepositoryProvider);
+    if (repo == null) return;
+    final id = _event.eventId;
     setState(() {
       _busy = true;
+      _error = false;
       _message = 'جارٍ إرسال التنبيه…';
-      _messageIsError = false;
     });
     try {
-      await widget.repository.resend(widget.event.eventId);
-      widget.reload();
-      if (mounted) {
-        setState(() {
-          _message = 'تم طلب إعادة إرسال التنبيه';
-          _messageIsError = false;
-        });
+      await repo.resend(id);
+      if (!mounted ||
+          ref.read(ownerBookingAlertsSessionProvider) != widget.session) {
+        return;
       }
-    } catch (error) {
-      if (mounted) {
-        setState(() {
-          _message = '$error';
-          _messageIsError = true;
-        });
+      widget.reload();
+      if (_event.eventId == id) _message = 'تم طلب إعادة إرسال التنبيه';
+    } catch (e) {
+      if (mounted && _event.eventId == id) {
+        _message = e is BookingAlertsException
+            ? e.message
+            : 'تعذّر إرسال التنبيه. تحقق من الاتصال وأعد المحاولة.';
+        _error = true;
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -595,37 +517,49 @@ class _ReceiptActionsState extends State<_ReceiptActions> {
   }
 
   @override
-  Widget build(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    mainAxisSize: MainAxisSize.min,
-    children: [
-      BookingAlertReadBadge(
-        event: widget.event,
-        onResend: _resend,
-        resending: _busy,
-        statusMessage: _message,
-        messageIsError: _messageIsError ?? false,
-      ),
-    ],
-  );
-}
-
-class _DeliveryStatus extends StatelessWidget {
-  const _DeliveryStatus({required this.event});
-
-  final BookingAlertEvent event;
-
-  @override
   Widget build(BuildContext context) {
-    if (event.isRead) {
-      final readers = event.readBy
-          .map(
-            (receipt) =>
-                receipt.label.trim().isEmpty ? 'حساب العيادة' : receipt.label,
-          )
-          .join('، ');
-      return Text(readers.isEmpty ? 'تمت القراءة' : 'قرأه: $readers');
+    final session = ref.watch(ownerBookingAlertsSessionProvider);
+    if (session != widget.session) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && ModalRoute.of(context)?.isCurrent == true) {
+          Navigator.of(context).pop();
+        }
+      });
+      return const SizedBox.shrink();
     }
-    return Text(event.deliveryLabel);
+    final online = ref.watch(onlineProvider);
+    if (online) {
+      final request = (
+        session: widget.session,
+        entity: widget.initial.entity,
+        ids: jsonEncode([widget.initial.bookingId]),
+        revision: widget.initial.revision as Object?,
+      );
+      ref.listen(_ownerBookingChangesProvider(widget.session), (_, next) {
+        if (next.hasValue) ref.invalidate(_batchProvider(request));
+      });
+      final latest = ref
+          .watch(_batchProvider(request))
+          .asData
+          ?.value[_event.bookingId];
+      if (latest != null) {
+        final active = BookingReceiptCache.advance(_event, latest);
+        if (active.eventId != _event.eventId || active.isRead) _message = null;
+        _event = active;
+      }
+    }
+    return BookingReceiptInfoDialog(
+      event: _event,
+      offline: !online,
+      busy: _busy,
+      message: _message,
+      error: _error,
+      onResend:
+          online &&
+              ref.watch(bookingAlertsRepositoryProvider) != null &&
+              _event.status != 'no_recipients'
+          ? _resend
+          : null,
+    );
   }
 }

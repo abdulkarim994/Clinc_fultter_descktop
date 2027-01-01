@@ -18,6 +18,7 @@ import 'dart:math';
 
 import '../db/local_db.dart' show Row;
 import '../license/clinic_access.dart' show subscriptionReadOnly;
+import '../cloud/supabase_transport.dart' show interruptedStartupRead;
 import '../cloud/membership_transport.dart' show MembershipRevokedException;
 import 'context.dart';
 import 'conflict.dart' show mergeRemoteRow;
@@ -429,7 +430,9 @@ class SyncEngine {
         }
       } on MembershipRevokedException {
         rethrow;
-      } catch (_) {/* سحبٌ كاملٌ كما كان */}
+      } catch (e) {
+        if (interruptedStartupRead(e)) rethrow;
+      }
       if (_accessRequested) await _ensureStartupAccess(reason);
       if (ctx.isStaleEpoch) return _stoppedCycle;
       try {
@@ -838,6 +841,9 @@ class SyncEngine {
   void retryStartup() => _backoffUntil = 0;
 
   Future<CycleResult> syncStartup({required bool needsAccess}) {
+    // Login may follow a failed background cycle. Start immediately but
+    // still join a running cycle instead of forcing a second download.
+    retryStartup();
     if (needsAccess) _accessRequested = true;
     return syncNow(force: false);
   }

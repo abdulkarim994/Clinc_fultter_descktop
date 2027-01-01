@@ -5,6 +5,7 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:dental_clinic_flutter/data/cloud/clinic_permissions.dart';
 import 'package:dental_clinic_flutter/data/db/local_db.dart';
 import 'package:dental_clinic_flutter/data/repositories/repositories.dart';
 import 'package:dental_clinic_flutter/data/sync/context.dart';
@@ -71,6 +72,17 @@ void main() {
       db.queryFirst('SELECT * FROM appointments WHERE id = ?', [id]);
 
   group('م71 — شطب المواعيد', () {
+    test('clinic startup never requests tenant cleanup or deletes shared bookings', () async {
+      ctx = SyncContext(db: db, repos: repos, transport: FakeSyncServer(),
+          clinicPermissions: () => const ClinicPermissions());
+      seedAppt('old', daysFromNow: -180);
+      final result = await sweeper().sweep(force: true);
+      expect(result.swept, 0);
+      expect(result.purged, isNull);
+      expect(purge.calls, isEmpty);
+      expect(repos.appointments.getById('old'), isNotNull);
+    });
+
     test('الأقدم من أسبوع يُشطب بشاهد متسخ؛ الحديث والمستقبلي وبلا تاريخ تبقى',
         () async {
       seedAppt('appt_8d', daysFromNow: -8);

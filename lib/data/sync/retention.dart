@@ -158,20 +158,26 @@ class RetentionSweeper {
   /// الكنسة الكاملة: شطب المواعيد القديمة (مرة يومياً) ثم الحذف الفعلي
   /// للشواهد (مرة أسبوعياً). قابلة للنداء اليدوي من الاختبارات.
   Future<RetentionSweepResult> sweep({bool force = false}) async {
+    // A clinic login must never launch tenant-wide cleanup, including
+    // implicit appointment deletions on first sync.
+    if (ctx.isStaleEpoch) {
+      return const RetentionSweepResult(swept: 0, purged: null);
+    }
+    final managesTenant = ctx.clinicPermissions?.call() == null;
     final today = _dateStr(_now());
     var swept = 0;
 
     // ── ١) شطب المواعيد الماضية — بوابة يوم ──────────────────────────────
     final lastDay = '${getMetaValue(ctx.db, _dayKey(_uid)) ?? ''}';
     if (force || lastDay != today) {
-      swept = _sweepAppointments();
+      if (managesTenant) swept = _sweepAppointments();
       setMetaValue(ctx.db, _dayKey(_uid), today, _uid);
     }
 
     // ── ٢) الحذف الفعلي للشواهد — بوابة أسبوع ────────────────────────────
     int? purged;
     final p = purge;
-    if (p != null) {
+    if (p != null && managesTenant) {
       final lastMs =
           int.tryParse('${getMetaValue(ctx.db, _purgeKey(_uid)) ?? ''}') ?? 0;
       final due = _now().millisecondsSinceEpoch - lastMs >
@@ -179,6 +185,9 @@ class RetentionSweeper {
       if (force || due) {
         // فشل النداء لا يقدّم البوابة — يُعاد مع الدورة المكتملة التالية.
         purged = await p.purgeExpired(retainDays: policy.tombstoneRetainDays);
+        if (ctx.isStaleEpoch) {
+          return RetentionSweepResult(swept: swept, purged: purged);
+        }
         setMetaValue(ctx.db, _purgeKey(_uid),
             '${_now().millisecondsSinceEpoch}', _uid);
       }

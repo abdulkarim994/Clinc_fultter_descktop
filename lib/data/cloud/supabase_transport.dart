@@ -37,6 +37,19 @@ class TransportException implements Exception {
   String toString() => 'TransportException($statusCode): $message';
 }
 
+/// Only completed transient reads can be replayed. The session client
+/// already handles token renewal and reports a closed session separately.
+bool retryableStartupRead(Object error) =>
+    (error is http.ClientException && error.message != 'session_expired') ||
+    (error is TransportException &&
+        (error.code == '57014' ||
+            const {408, 429, 500, 502, 503, 504}.contains(error.statusCode)));
+
+bool interruptedStartupRead(Object error) =>
+    error is TimeoutException || error is http.ClientException ||
+    retryableStartupRead(error) ||
+    (error is TransportException && const {401, 403}.contains(error.statusCode));
+
 /// S1 — هل الخطأُ «الدالة غير موجودة على الخادم»؟ (PostgREST: 404/PGRST202
 /// «Could not find the function …»؛ Postgres: 42883 «function … does not exist»).
 /// يُستعمل للرجوع التلقائي من دوال v2 إلى القديمة. أيُّ خطأٍ آخر **لا** يُعدّ غياباً.
@@ -52,7 +65,7 @@ bool isMissingRpcFunction(Object e) {
 class SupabaseTransport
     implements
         RecycleApi,
-        BootstrapWindowTransport,
+        StartupImageTransport,
         MoneySnapshotTransport,
         MoneyComputeTransport,
         SyncTransport,
@@ -67,7 +80,6 @@ class SupabaseTransport
         FileCodeSearchTransport,
         RevenueHistoryTransport,
         MonthFetchTransport,
-        TailFetchTransport,
         ColdPatientReadTransport,
         RegistryMatchTransport,
         BatchedHistoryTransport,
@@ -425,9 +437,14 @@ class SupabaseTransport
   /// م474 — ذيلُ السحب (`pull_tail`): أحدثُ الصفوفِ حسب الإدخال. فارغٌ
   /// عند أيِّ فشل (خادمٌ أقدمُ بلا الدالّةِ أو أوفلاين) — لا استثناءَ يصعد.
   @override
-  Future<List<PullRow>> pullTail({int count = 1500}) async {
+  Future<List<PullRow>> pullTail({int count = 1500, String? knownLogoHlc}) async {
     try {
-      final data = await _rpc('pull_tail', {'p_count': count});
+      final light = knownLogoHlc == null || knownLogoHlc.isEmpty
+          ? null
+          : await _optionalRpc('startup_tail_v11', {
+              'p_count': count, 'p_logo_hlc': knownLogoHlc,
+            });
+      final data = light ?? await _rpc('pull_tail', {'p_count': count});
       return _toPullRows(data);
     } catch (_) {
       return const [];
@@ -1082,13 +1099,23 @@ class SupabaseTransport
     int? highWater,
     int limit = 1000,
     String? apptSince,
+    bool deferLogo = false,
+    bool logoOnly = false,
   }) async {
     if (_missingFns.contains('bootstrap_window')) {
       throw const BootstrapWindowUnavailable('cached: function missing');
     }
     final Object? data;
     try {
-      data = await _rpc('bootstrap_window', {
+      final split = (deferLogo || logoOnly) && after?.phase == 1 &&
+          after?.a == null && after?.b == null;
+      final light = split ? await _optionalRpc('startup_settings_v11', {
+        'p_since': since, 'p_hw': highWater, 'p_limit': limit, 'p_logo_only': logoOnly,
+      }) : null;
+      if (light is Map && light['error'] == null && light['deferred_logo'] is! bool) {
+        throw const FormatException('Missing startup image flag');
+      }
+      data = light ?? await _rpc('bootstrap_window', {
         'p_since': since,
         'p_phase': after?.phase ?? 0,
         'p_after_a': after?.a,
@@ -1130,6 +1157,7 @@ class SupabaseTransport
       throw const FormatException('Invalid startup cursor');
     }
     return BootstrapWindowPage(
+      deferredLogo: deferLogo && map['deferred_logo'] == true,
       rows: _toPullRows(map['rows']),
       next: n is Map
           ? BootstrapCursor(

@@ -20,7 +20,8 @@ String _hhmm(DateTime? t) {
   final l = t.toLocal();
   String two(int n) => n.toString().padLeft(2, '0');
   final now = DateTime.now();
-  final sameDay = l.year == now.year && l.month == now.month && l.day == now.day;
+  final sameDay =
+      l.year == now.year && l.month == now.month && l.day == now.day;
   final time = '${two(l.hour)}:${two(l.minute)}';
   return sameDay ? time : '${l.year}-${two(l.month)}-${two(l.day)} $time';
 }
@@ -36,43 +37,134 @@ String bookingReceiptTimesLine(BookingAlertEvent e) {
   return parts.join(' · ');
 }
 
-Future<void> showBookingReceiptInfo(BuildContext context, BookingAlertEvent e) {
-  final rows = e.recipients;
-  return showDialog<void>(
-    context: context,
-    builder: (ctx) => AlertDialog(
-      key: const Key('booking-receipt-info'),
-      title: const Text('معلومات التنبيه'),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
+Future<void> showBookingReceiptInfo(
+  BuildContext context,
+  BookingAlertEvent e,
+) => showDialog<void>(
+  context: context,
+  builder: (_) => BookingReceiptInfoDialog(event: e),
+);
+
+class BookingReceiptInfoDialog extends StatelessWidget {
+  const BookingReceiptInfoDialog({
+    super.key,
+    required this.event,
+    this.onResend,
+    this.busy = false,
+    this.message,
+    this.error = false,
+    this.offline = false,
+  });
+  final BookingAlertEvent event;
+  final VoidCallback? onResend;
+  final bool busy, error, offline;
+  final String? message;
+
+  @override
+  Widget build(BuildContext context) {
+    final e = event;
+    final readers = e.readBy
+        .map((r) => r.label.trim().isEmpty ? 'حساب العيادة' : r.label)
+        .join('، ');
+    final color = Theme.of(context).colorScheme;
+    Widget line(
+      String text,
+      DateTime? time,
+      bool confirmed, {
+      bool read = false,
+    }) => Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Row(
         children: [
-          Text('✓✓ تم التسليم: ${_hhmm(e.firstDeliveredAt ?? e.myDeliveredAt)}'),
-          const SizedBox(height: 6),
-          Text('✓✓ تمت القراءة: ${_hhmm(e.firstReadAt ?? e.myReadAt)}',
-              style: const TextStyle(color: Color(0xFF34B7F1))),
-          if (rows.isNotEmpty) const Divider(height: 20),
-          for (final r in rows)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 4),
-              child: Text(
-                '${r.label.trim().isEmpty ? 'حساب عيادة' : r.label}: '
-                'تسليم ${_hhmm(r.deliveredAt)} · قراءة ${_hhmm(r.readAt)}',
-                style: const TextStyle(fontSize: 13),
+          Icon(
+            confirmed ? Icons.done_all_rounded : Icons.schedule_rounded,
+            color: confirmed && read
+                ? const Color(0xFF2084C2)
+                : color.onSurfaceVariant,
+            size: 20,
+          ),
+          const SizedBox(width: 8),
+          Expanded(child: Text(text, style: const TextStyle(fontSize: 14))),
+          Text(
+            _hhmm(time),
+            textDirection: TextDirection.ltr,
+            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+          ),
+        ],
+      ),
+    );
+    return AlertDialog(
+      key: const Key('booking-receipt-info'),
+      insetPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 24),
+      scrollable: true,
+      title: const Text('حالة تنبيه الحجز'),
+      content: SizedBox(
+        width: 360,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              e.isRead
+                  ? (readers.isEmpty ? 'تمت القراءة' : 'قرأه: $readers')
+                  : e.deliveryLabel,
+              style: TextStyle(
+                color: color.primary,
+                fontWeight: FontWeight.w600,
               ),
             ),
-          if (e.deliveredAtNone)
-            const Text('لم يصل التنبيه إلى أي حساب بعد (✓ واحدة).'),
-        ],
+            const SizedBox(height: 8),
+            line(
+              'التسليم',
+              e.firstDeliveredAt ?? e.myDeliveredAt,
+              e.isDelivered,
+            ),
+            line('القراءة', e.firstReadAt ?? e.myReadAt, e.isRead, read: true),
+            if (e.recipients.isNotEmpty) const Divider(height: 20),
+            for (final r in e.recipients)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Text(
+                  '${r.label.trim().isEmpty ? 'حساب عيادة' : r.label} · تسليم ${_hhmm(r.deliveredAt)} · قراءة ${_hhmm(r.readAt)}',
+                  style: const TextStyle(fontSize: 13),
+                ),
+              ),
+            if (offline) const Text('آخر حالة مؤكدة · لا يوجد اتصال'),
+            if (message != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 10),
+                child: Text(
+                  message!,
+                  key: const Key('booking-alert-resend-status'),
+                  style: TextStyle(
+                    color: error ? color.error : color.primary,
+                    fontSize: 13,
+                  ),
+                ),
+              ),
+          ],
+        ),
       ),
       actions: [
         TextButton(
-          onPressed: () => Navigator.of(ctx).pop(),
+          onPressed: () => Navigator.of(context).pop(),
           child: const Text('إغلاق'),
         ),
+        if (onResend != null && !e.isRead)
+          FilledButton.icon(
+            key: const Key('booking-alert-resend'),
+            onPressed: busy ? null : onResend,
+            icon: busy
+                ? const SizedBox.square(
+                    dimension: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.notifications_active_outlined, size: 18),
+            label: const Text('إعادة إرسال التنبيه'),
+          ),
       ],
-    ),
-  );
+    );
+  }
 }
 
 class BookingAlertReadBadge extends StatelessWidget {
@@ -82,6 +174,7 @@ class BookingAlertReadBadge extends StatelessWidget {
     this.onResend,
     this.resending = false,
     this.compact = false,
+    this.interactive = true,
     this.statusMessage,
     this.messageIsError = false,
   });
@@ -90,6 +183,7 @@ class BookingAlertReadBadge extends StatelessWidget {
   final VoidCallback? onResend;
   final bool resending;
   final bool compact;
+  final bool interactive;
   final String? statusMessage;
   final bool messageIsError;
 
@@ -125,15 +219,11 @@ class BookingAlertReadBadge extends StatelessWidget {
       message: stateLabel,
       child: Semantics(
         label: stateLabel,
-        child: Icon(
-          icon,
-          size: compact ? 16 : 18,
-          color: color,
-        ),
+        child: Icon(icon, size: compact ? 16 : 18, color: color),
       ),
     );
     final ev = event;
-    if (ev != null && ev.status != '') {
+    if (interactive && ev != null && ev.status != '') {
       check = InkWell(
         key: const Key('booking-receipt-tap'),
         onTap: () => showBookingReceiptInfo(context, ev),
@@ -537,22 +627,27 @@ class BookingAlertDetailSheet extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Row(children: [
-              Text(
-                details.event.entity == 'queue_patients'
-                    ? 'تفاصيل حجز الدور'
-                    : 'تفاصيل الموعد',
-                style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
-              ),
-              if (details.event.isNewForMe) ...[
-                const SizedBox(width: 8),
-                Chip(
-                  key: const Key('booking-detail-new'),
-                  label: const Text('جديد'),
-                  visualDensity: VisualDensity.compact,
+            Row(
+              children: [
+                Text(
+                  details.event.entity == 'queue_patients'
+                      ? 'تفاصيل حجز الدور'
+                      : 'تفاصيل الموعد',
+                  style: const TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w800,
+                  ),
                 ),
+                if (details.event.isNewForMe) ...[
+                  const SizedBox(width: 8),
+                  Chip(
+                    key: const Key('booking-detail-new'),
+                    label: const Text('جديد'),
+                    visualDensity: VisualDensity.compact,
+                  ),
+                ],
               ],
-            ]),
+            ),
             const SizedBox(height: 14),
             _DetailLine(label: 'المريض', value: '$name'),
             _DetailLine(label: 'التاريخ', value: '$date'),

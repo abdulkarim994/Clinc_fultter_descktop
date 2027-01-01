@@ -36,6 +36,7 @@ import '../../data/rates/rate_snapshot.dart'
 import '../../data/rates/rate_period_actions.dart'
     show applyRateRulesToSavedRows, ratePeriodYmd, replaceRatePeriodRule;
 import '../records/record_saver.dart' show isProsthetic;
+import '../../data/cloud/supabase_transport.dart' show retryableStartupRead;
 import '../../data/sync/transport.dart' show AccountProbeTransport;
 import '../../data/sync/account_epoch.dart' show currentAccountEpoch;
 import '../../data/sync/recovery_reset.dart' show resetSyncReadPositions;
@@ -606,16 +607,23 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
   /// إلى زمن الإقلاع؛ والآن يجري أثناءهما فيقصر الانتظارُ الظاهر. يعيد
   /// `null` في الوضع المحليّ (لا مسبارَ أصلاً)، ولا يرمي أبداً (يُبتلع الفشل
   /// داخلياً كما في مسار `_resolveNewAccount`).
-  Future<Map<String, Object?>?>? _startAccountProbe() {
+  Future<Map<String, Object?>?>? _startAccountProbe(_StartupAttempt attempt) {
     final t = ref.read(transportProvider);
     if (t is! AccountProbeTransport) return null;
     final probe = t as AccountProbeTransport;
     return Future<Map<String, Object?>?>(() async {
-      try {
-        return await probe.accountConfigProbe();
-      } catch (_) {
-        return null;
+      // This probe is read-only. One short retry on a failed connection
+      // can finish while version and licence checks are still running.
+      for (var i = 0; i < 2; i++) {
+        if (!_isCurrent(attempt)) return null;
+        try {
+          return await probe.accountConfigProbe();
+        } catch (error) {
+          if (i != 0 || !retryableStartupRead(error)) return null;
+          await Future<void>.delayed(const Duration(milliseconds: 250));
+        }
       }
+      return null;
     });
   }
 
@@ -653,8 +661,19 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
     if (ref.read(membershipTransportProvider) != null) {
       final before = ref.read(membershipProvider);
       final controller = ref.read(membershipProvider.notifier);
+      // A periodic renewal must not stall a restored, verified owner's
+      // session. A new login and a missing or expired lease still wait.
+      final last = before.lastRenewedAt;
+      final now = ref.read(membershipClockProvider)();
+      final warmOwner = !ref.read(authProvider.notifier).justLoggedIn &&
+          before.isOwner && before.membership?.tenantId == initial.uid &&
+          initial.db.getOwnerUid() == initial.uid &&
+          last != null && !now.isBefore(last) &&
+          now.difference(last) < kMembershipRenewEvery &&
+          (int.tryParse('${getMetaValue(initial.db, cursorKey)}') ?? 0) > 0 &&
+          isSetupComplete(initial.db, initial.uid, _configFresh());
       if (!_canResumeCalendar() && (retryMembership || before.membership == null ||
-          before.locked || before.permissionLeaseExpired || controller.renewing)) {
+          before.locked || before.permissionLeaseExpired || (controller.renewing && !warmOwner))) {
         setState(() {
           _state = _GateState.verifying;
           _verifyError = '';
@@ -744,7 +763,7 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
     // م472-إقلاع — المسبارُ يُبدأ الآن فيجري بالتوازي مع فحصَي النسخة/الترخيص
     // أدناه (كان يُنتظر تسلسلياً بعدَهما). لا أثرَ له ولا يُعطّل شيئاً.
     final probeFut = scoped || _localSetupEvidence!.complete
-        ? null : _startAccountProbe();
+        ? null : _startAccountProbe(attempt);
     // م135 — حارس الترخيص أولاً: قبل أي ترحيبٍ أو إعداد.
     // المنتهي/المحظور/المجمَّد/بلا اشتراك ⇒ شاشةُ التفعيل.
     //
@@ -1005,6 +1024,13 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
     // failed cycle cannot make progress by polling SQLite for another 90s.
     final settled = Completer<void>();
     unawaited(startupLoad.ready.future.then((_) => settled.complete()));
+    // Wake on the access page as well, even when the first clinical page
+    // is slow. Missing settings still wait for definitive core completion.
+    final firstWake = Future.any<void>([
+      settled.future,
+      startupLoad.accessReady.future.then<void>((_) {}),
+    ]);
+    var waitingForAccess = true;
     // م472/ب — عدّادُ الثواني **حقيقيٌّ** (وقتٌ منقضٍ على ساعة الجدار) لا
     // ضربَ نبضات: كلُّ 250 مث نبضةُ فحص، وكان `ticks ~/ 4` يفترض انتظامَها
     // فينحرف الرقمُ عن الزمن الفعلي إن تجمّد مؤقّتٌ أو تعطّل إطارٌ تحت الحمل.
@@ -1023,8 +1049,9 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
     try {
       while (_isCurrent(attempt) && !expired) {
         if (!settled.isCompleted) {
-          await settled.future.timeout(const Duration(milliseconds: 250),
-              onTimeout: () {});
+          await (waitingForAccess ? firstWake : settled.future)
+              .timeout(const Duration(milliseconds: 250), onTimeout: () {});
+          waitingForAccess = !startupLoad.accessReady.isCompleted;
         }
         if (!_isCurrent(attempt)) return false;
         final freshCfg = _configFresh();
