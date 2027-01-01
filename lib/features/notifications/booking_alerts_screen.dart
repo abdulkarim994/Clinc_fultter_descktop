@@ -97,7 +97,7 @@ class BookingAlertReadBadge extends StatelessWidget {
   Widget build(BuildContext context) {
     final read = event?.isRead ?? false;
     // WhatsApp semantics. ✓ sent · grey ✓✓ delivered to any clinic account ·
-    // blue ✓✓ read by any account. Never regresses (server status is sticky).
+    // blue ✓✓ read by any account.
     final (IconData icon, Color color) = event == null
         ? (Icons.schedule_rounded, Colors.grey.shade500)
         : read
@@ -108,7 +108,7 @@ class BookingAlertReadBadge extends StatelessWidget {
         ? (Icons.done_all_rounded, Colors.grey.shade600)
         : event!.status == 'sent'
         ? (Icons.done_rounded, Colors.grey.shade600)
-        : (Icons.done_all_rounded, Colors.grey.shade500);
+        : (Icons.done_rounded, Colors.grey.shade500);
     final labels =
         event?.readBy
             .map((receipt) => receipt.label)
@@ -288,17 +288,6 @@ class _BookingAlertsInboxScreenState extends State<BookingAlertsInboxScreen> {
         after: more ? _cursor : null,
       );
       if (!mounted || widget.canOpenBooking?.call() == false) return;
-      // Delivery is per account: acknowledge every event THIS account has not
-      // yet acknowledged, the moment it reaches the notifications screen.
-      final receivedIds = page.events
-          .where(
-            (event) =>
-                event.myDeliveredAt == null &&
-                event.myReadAt == null &&
-                event.readBy.isEmpty,
-          )
-          .map((event) => event.eventId)
-          .toSet();
       final loadedEvents = page.events;
       setState(() {
         if (!more) {
@@ -333,9 +322,6 @@ class _BookingAlertsInboxScreenState extends State<BookingAlertsInboxScreen> {
         _loading = false;
         _loadingMore = false;
       });
-      // Render the inbox as soon as its page arrives. Recording the app-level
-      // receipt is secondary and must not hold the screen behind a slow RPC.
-      if (receivedIds.isNotEmpty) unawaited(_recordReceipts(receivedIds));
     } catch (error) {
       if (!mounted || widget.canOpenBooking?.call() == false) return;
       setState(() {
@@ -343,34 +329,6 @@ class _BookingAlertsInboxScreenState extends State<BookingAlertsInboxScreen> {
         _loading = false;
         _loadingMore = false;
       });
-    }
-  }
-
-  Future<void> _recordReceipts(Set<String> eventIds) async {
-    try {
-      final received = await widget.repository.markReceivedMany(
-        eventIds.toList(growable: false),
-      );
-      if (!mounted ||
-          widget.canOpenBooking?.call() == false ||
-          received.isEmpty) {
-        return;
-      }
-      setState(() {
-        for (var index = 0; index < _events.length; index++) {
-          final current = _events[index];
-          if (received.contains(current.eventId)) {
-            _events[index] = current.copyWith(
-              deliveryState: 'received',
-              myDeliveredAt: DateTime.now(),
-              status: current.status == 'sent' ? 'delivered' : null,
-            );
-          }
-        }
-      });
-    } catch (_) {
-      // A failed acknowledgement keeps the server delivery state visible; the
-      // next inbox refresh may retry it without delaying the loaded page.
     }
   }
 

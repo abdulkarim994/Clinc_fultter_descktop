@@ -30,6 +30,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../../app/providers.dart';
 import '../../notifications/owner_booking_alerts.dart';
+import '../../notifications/clinic_delivery_acker.dart';
 // م212 — تنبيهُ العيادة المحميّة الموحّد (مصدرُه م210).
 import '../../settings/readonly_notice.dart'
     show blockedByReadOnly, showReadOnlyClinicNotice;
@@ -66,7 +67,7 @@ import '../../appointments/appointments_tab.dart'
         apptBookDraftProvider,
         apptCopiedAppointmentProvider,
         apptFlaggedTablesProvider,
-        apptGoDayProvider,
+        apptGoDayProvider,apptGoFocusProvider,
         apptPatientDebt,
         apptRevProvider;
 import '../../patients/patients_tab.dart' show patientsRevProvider;
@@ -147,6 +148,10 @@ class _DesktopAppointmentsScreenState
       // م171 — يوم هبوطٍ من بطاقة المريض: نفرض عرض الأسبوع (الجدولة
       // تستهلك اليوم نفسه في initState فتبدأ أسبوعها منه).
       if (ref.read(apptGoDayProvider).isNotEmpty) {
+        final clinic=ref.read(apptGoFocusProvider)?['clinic'];
+        if(clinic is String && clinicsOf(ref.read(appConfigProvider)).contains(clinic)){
+          saveDesktopPref(ref,_kClinicKey,clinic,immediate:true);
+        }
         saveDesktopPref(ref, _kViewKey, 'week', immediate: true);
         setState(() {});
       }
@@ -1150,6 +1155,14 @@ class _DesktopAppointmentsScreenState
     final centerName = '${jsOr(cfg['centerName'], 'المركز')}';
     final currency = ref.watch(currencyProvider);
 
+    ref.listen(apptGoDayProvider,(_,day){
+      if(day.isEmpty)return;
+      final clinic=ref.read(apptGoFocusProvider)?['clinic'];
+      if(clinic is String && clinicsOf(cfg).contains(clinic)){
+        saveDesktopPref(ref,_kClinicKey,clinic,immediate:true);
+      }
+      if(_view==_ApptView.list)saveDesktopPref(ref,_kViewKey,'week',immediate:true);
+    });
     final view = _view;
 
     final switcher = _ViewSwitcher(
@@ -1261,6 +1274,8 @@ class _DesktopAppointmentsScreenState
   /// الدورية وكل اختبارات القائمة).
   Widget _buildListView(String centerName, String currency) {
     final appts = _filteredAppts();
+    observeVisibleBookings(ref,appts);
+    final highlights=ref.watch(newBookingBadgeProvider);
     final groups = _grouped(appts);
 
     final master = Column(
@@ -1304,7 +1319,7 @@ class _DesktopAppointmentsScreenState
                             itemsBuilder: () => _appointmentContextItems(a),
                             child: _ApptTile(
                               row: a,
-                              selected: _selectedId == '${a['id']}',
+                              selected: _selectedId == '${a['id']}' || highlights.contains(a['id']),
                               onTap: () =>
                                   setState(() => _selectedId = '${a['id']}'),
                             ),

@@ -76,6 +76,27 @@ void main() {
     syncFlags.resetForTest();
   });
 
+  test('priority booking writes retain ordinary receipts and never push unrelated edits',()async{
+    final kicks=<bool>[];
+    a.db.setSyncKicker(()=>kicks.add(a.db.bookingKick));
+    a.repos.patients.upsertLocal({'id':'patient','name':'test'});
+    final row={'id':'booking','name':'test','date':'2027-01-01','clinic':'A'};
+    a.db.transaction(()=>a.repos.appointments.upsertLocal(row));
+    expect(kicks.last,isTrue);
+    expect(a.db.bookingKick,isFalse);
+    final result=await pushOnce(a.ctx,newBookingsOnly:true);
+    expect(result.pushed,1);
+    expect(getPendingCount(a.ctx),1);
+    expect(server.rows['appointments']!.length,1);
+    a.repos.appointments.upsertLocal({...row,'time':'09:00'});
+    expect((await pushOnce(a.ctx,newBookingsOnly:true)).attempted,0);
+    expect(getPendingCount(a.ctx),2);
+    await a.sync();
+    await b.sync();
+    expect(b.repos.appointments.getById('booking')?['time'],'09:00');
+    expect(server.rows['appointments']!.length,1);
+  });
+
   /// دورة تقارب كاملة: أ يدفع ويسحب، ب يدفع (وقد يدمج) ويسحب، ثم أ يسحب
   /// نتيجة الدمج — وهي الرقصة القياسية لثلاث دورات.
   Future<void> converge() async {

@@ -320,7 +320,7 @@ Deno.test("authenticated empty-queue smoke exercises sender without sending FCM"
     }
     throw new Error("unexpected_test_url");
   });
-  const response = await handleRequest(
+  const invoke = () => handleRequest(
     new Request(
       "https://example.supabase.co/functions/v1/booking-push-sender",
       {
@@ -346,6 +346,10 @@ Deno.test("authenticated empty-queue smoke exercises sender without sending FCM"
     },
     fetcher,
   );
+  const [response, concurrent] = await Promise.all([invoke(),invoke()]);
+  assertEquals(concurrent.status,200);
+  assertEquals((await invoke()).status,200);
+  assertEquals(requested.filter((url)=>url==="https://oauth2.googleapis.com/token").length,1);
   assertEquals(response.status, 200);
   assertEquals(await response.json(), {
     ok: true,
@@ -408,4 +412,12 @@ Deno.test("service-account OAuth request mints a short-lived Firebase messaging 
   );
   assert(sawCorrectScope);
   assertEquals(result.accessToken, "short-lived-access-token");
+});
+
+Deno.test("v9 posts data only so Android acknowledges after tray display", () => {
+  const payload = buildFcmMessage("token","id","delivery",{devicePosted:true,bookingStatus:"cancelled"});
+  const msg = payload.message as Record<string,unknown>;
+  assert(!("notification" in msg));
+  assert(!("notification" in (msg.android as Record<string,unknown>)));
+  assertEquals((msg.data as Record<string,string>).schema,"9");
 });

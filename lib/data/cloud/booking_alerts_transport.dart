@@ -80,6 +80,11 @@ class SupabaseBookingAlertsTransport implements BookingAlertsRepository {
   final Duration timeout;
   final http.Client _http;
 
+  // Only actual INSERTs into the delivery outbox signal a tray notification.
+  // Broadcast reconnects and calendar invalidations must never alert.
+  final _signals=StreamController<Map<String,dynamic>>.broadcast();
+  Stream<Map<String,dynamic>> get traySignals=>_signals.stream;
+
   void _validateSessionToken(String? token) {
     if (token == null || token.isEmpty) {
       throw const BookingAlertsException('unauthorized');
@@ -226,6 +231,14 @@ class SupabaseBookingAlertsTransport implements BookingAlertsRepository {
           await client.realtime.setAuth(token);
           if (cancelled || controller.isClosed) return;
           channel = client.channel(topic, opts: const RealtimeChannelConfig(private: true));
+          if(event=='booking_alert_new'){
+            channel!.onBroadcast(event:'booking_tray_v9',callback:(payload){
+              if(!cancelled && !controller.isClosed) {
+                final body=payload['payload'];
+                _signals.add(body is Map? Map<String,dynamic>.from(body):payload);
+              }
+            });
+          }
           channel!
               .onBroadcast(
                 event: event,
@@ -233,7 +246,12 @@ class SupabaseBookingAlertsTransport implements BookingAlertsRepository {
                   if (!cancelled && !controller.isClosed) controller.add(null);
                 },
               )
-              .subscribe();
+              .subscribe((status, error) {
+                if (status == RealtimeSubscribeStatus.subscribed &&
+                    !cancelled && !controller.isClosed) {
+                  controller.add(null);
+                }
+              });
           // Renew the realtime JWT before it expires and tell the consumer to
           // re-read once, so nothing missed while the socket was stale is lost.
           renew = Timer.periodic(realtimeTokenRefresh, (_) async {
@@ -327,6 +345,12 @@ class SupabaseBookingAlertsTransport implements BookingAlertsRepository {
     );
   }
 
+  Future<Set<String>> readBatch(List<String> eventIds) async {
+    if (eventIds.isEmpty) return {};
+    final result=await _rpc('read_booking_batch_v9',{'p_events':eventIds});
+    return (result['read'] as List).whereType<String>().toSet();
+  }
+
   @override
   Future<BookingReadReceipt> markRead(String eventId, int revision) async {
     final data = await _rpc('mark_booking_event_read_v2', {
@@ -363,7 +387,7 @@ class SupabaseBookingAlertsTransport implements BookingAlertsRepository {
       final batch = ids.sublist(start, (start + 100).clamp(0, ids.length));
       final data = await _rpc('ack_booking_events_delivered', {
         'p_event_ids': batch,
-        'p_via': 'inbox',
+        'p_via': 'realtime',
       });
       final acked = data['acked'];
       if (acked is! List || acked.any((id) => id is! String)) {

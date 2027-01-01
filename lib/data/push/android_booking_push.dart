@@ -11,7 +11,138 @@ import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
+import 'package:flutter/widgets.dart' show WidgetsBinding, AppLifecycleState;
+import 'package:http/http.dart' as http;
 import '../cloud/booking_alerts_transport.dart';
+import '../cloud/session_store.dart' show SecureStorageKv, SecureSessionStore;
+import '../cloud/gotrue_client.dart' show GotrueSession;
+import '../cloud/supabase_boot.dart' show sdkSessionKeyFor;
+
+const _scopeKey = 'booking-push.scope.v9';
+const _kv = SecureStorageKv();
+const _cancelChannel = 'booking_cancel_v9';
+
+// Bounded opaque receipts also cover foreground → background isolate handover.
+// A slot collision may replace an old marker but never suppress a different id.
+String _postKey(String delivery) =>
+    'booking.posted.v9.${bookingNotificationId(delivery) % 128}';
+Future<void> _rememberPost(String delivery) async {
+  try {
+    await _kv.write(_postKey(delivery), delivery);
+  } catch (_) {}
+}
+
+int bookingNotificationId(String id) => id.codeUnits.fold<int>(
+  5381,
+  (hash, unit) => (hash * 33 + unit) & 0x7fffffff,
+);
+
+typedef BookingNotice = ({String title, String body});
+
+BookingNotice? bookingNotificationCopy(BookingEventDetails details) {
+  final booking = details.booking;
+  final event = details.event;
+  final status = booking[event.entity == 'queue_patients' ? 'state' : 'status'];
+  final cancelled = event.bookingStatus == 'cancelled';
+  if (event.isRead ||
+      cancelled != (status == 'cancelled') ||
+      const {'completed', 'done', 'no_show', 'archived'}.contains(status)) {
+    return null;
+  }
+  final subject = bookingSubjectLine(booking) ?? 'حجز';
+  final raw = (booking['time'] ?? booking['est_time'] ?? '').toString();
+  final match = RegExp(
+    r'^(\d{1,2}):([0-5]\d)(?::\d{2})?$',
+  ).firstMatch(raw.trim());
+  final hour = int.tryParse(match?[1] ?? '') ?? -1;
+  final label = hour >= 0 && hour < 24
+      ? 'الساعة ${hour % 12 == 0 ? 12 : hour % 12}:${match![2]} ${hour < 12 ? "صباحًا" : "مساءً"}'
+      : cancelled
+      ? 'لم يتم تعيين وقت'
+      : 'لم يتم تعيين وقت، بانتظارك لتعيين وقت للمريض';
+  return (title: cancelled ? 'إلغاء موعد · $subject' : subject, body: label);
+}
+
+// Only opaque identifiers travel over FCM. Fetch details under the recipient's
+// current session, including from the background isolate. Never rotate a refresh
+// token here (the authenticated app owns rotation and account changes).
+@pragma('vm:entry-point')
+Future<void> bookingBackgroundMessage(RemoteMessage message) async {
+  if (message.data['schema'] != '9') return;
+  final eventId = bookingEventIdFromPushData(message.data);
+  final deliveryId = bookingEventIdFromPushData({
+    'event_id': message.data['delivery_id'],
+  });
+  if (eventId == null || deliveryId == null) return;
+  final client = http.Client();
+  try {
+    final scope = await _kv.read(_scopeKey);
+    if (scope == null) return;
+    final config = jsonDecode(scope) as Map;
+    final url = config['url'] as String;
+    final raw =
+        await _kv.read(SecureSessionStore.storageKey) ??
+        await _kv.read(sdkSessionKeyFor(url));
+    if (raw == null) return;
+    final session = GotrueSession.fromJson(jsonDecode(raw));
+    if (session == null || session.userId != config['uid']) return;
+    final transport = SupabaseBookingAlertsTransport(
+      baseUrl: url,
+      anonKey: config['key'] as String,
+      accessToken: () async => session.accessToken,
+      expectedUserId: session.userId,
+      timeout: const Duration(seconds: 5),
+      httpClient: client,
+    );
+    if (await _kv.read(_postKey(deliveryId)) == deliveryId) return;
+    final platform = _FirebaseAndroidBookingPushPlatform();
+    await platform.initLocal((_) {});
+    BookingNotice? notice;
+    try {
+      notice = bookingNotificationCopy(
+        await transport.getEventDetails(eventId),
+      );
+    } on BookingAlertsException catch (e) {
+      if (e.statusCode != 401 && e.code != 'offline') return;
+      // Expired credentials or transient loss of network: no patient content.
+      notice = (
+        title: message.data['booking_status'] == 'cancelled'
+            ? 'إلغاء موعد'
+            : 'تنبيه حجز',
+        body: 'افتح جدول المواعيد للاطلاع على التفاصيل',
+      );
+    }
+    if (notice == null || await _kv.read(_scopeKey) != scope) return;
+    final id = bookingNotificationId(deliveryId);
+    await platform.showForeground(
+      eventId,
+      id,
+      title: notice.title,
+      body: notice.body,
+    );
+    if (await _kv.read(_scopeKey) != scope) {
+      await platform.cancelNotification(id);
+      return;
+    }
+    await _rememberPost(deliveryId);
+    for (final delay in [0, 1, 3]) {
+      if (delay > 0) await Future<void>.delayed(Duration(seconds: delay));
+      if (await _kv.read(_scopeKey) != scope) return;
+      try {
+        if (await transport.markReceived(eventId, deliveryId: deliveryId)) {
+          return;
+        }
+      } on BookingAlertsException catch (e) {
+        if (e.statusCode == 401) break;
+      }
+    }
+    await _kv.write('booking.receipt.${session.userId}.$deliveryId', eventId);
+  } catch (_) {
+    // A revoked membership or blocked channel cannot generate a receipt.
+  } finally {
+    client.close();
+  }
+}
 
 const bookingPushChannelId = 'booking_alerts';
 const _installationIdKey = 'booking-push.installation-id.v1';
@@ -117,6 +248,11 @@ class _FirebaseAndroidBookingPushPlatform
   @override
   Future<void> initialize(void Function(String?) onOpened) async {
     if (Firebase.apps.isEmpty) await Firebase.initializeApp();
+    FirebaseMessaging.onBackgroundMessage(bookingBackgroundMessage);
+    await initLocal(onOpened);
+  }
+
+  Future<void> initLocal(void Function(String?) onOpened) async {
     await _localNotifications.initialize(
       settings: const InitializationSettings(
         android: AndroidInitializationSettings('@mipmap/ic_launcher'),
@@ -179,22 +315,51 @@ class _FirebaseAndroidBookingPushPlatform
     int notificationId, {
     required String title,
     required String body,
-  }) => _localNotifications.show(
-    id: notificationId,
-    title: title,
-    body: body,
-    notificationDetails: const NotificationDetails(
-      android: AndroidNotificationDetails(
-        bookingPushChannelId,
-        'تنبيهات الحجوزات',
-        channelDescription: 'تنبيهات المواعيد وحجوزات الدور من المركز',
-        importance: Importance.high,
-        priority: Priority.high,
-        icon: '@mipmap/ic_launcher',
+  }) async {
+    final cancel = title.startsWith('إلغاء موعد');
+    await _localNotifications.show(
+      id: notificationId,
+      title: title,
+      body: body,
+      notificationDetails: NotificationDetails(
+        android: AndroidNotificationDetails(
+          cancel ? _cancelChannel : bookingPushChannelId,
+          cancel ? 'إلغاء الحجوزات' : 'تنبيهات الحجوزات',
+          visibility: NotificationVisibility.private,
+          onlyAlertOnce: true,
+          sound: cancel
+              ? const RawResourceAndroidNotificationSound('booking_cancel')
+              : null,
+          channelDescription: 'تنبيهات المواعيد وحجوزات الدور من المركز',
+          importance: Importance.high,
+          priority: Priority.high,
+          icon: '@mipmap/ic_launcher',
+        ),
       ),
-    ),
-    payload: jsonEncode({'event_id': eventId}),
-  );
+      payload: jsonEncode({'event_id': eventId}),
+    );
+    // Android may discard a post to a disabled notification channel silently.
+    for (final ms in [0, 80, 250]) {
+      if (ms > 0) await Future<void>.delayed(Duration(milliseconds: ms));
+      if ((await _localNotifications.getActiveNotifications()).any(
+        (n) => n.id == notificationId,
+      )) {
+        return;
+      }
+    }
+    throw StateError('booking notification was not posted');
+  }
+
+  Future<void> clearBookingNotifications() async {
+    for (final n in await _localNotifications.getActiveNotifications()) {
+      if (n.id != null &&
+          (n.channelId == bookingPushChannelId ||
+              n.channelId == _cancelChannel ||
+              bookingEventIdFromLocalPayload(n.payload) != null)) {
+        await cancelNotification(n.id!);
+      }
+    }
+  }
 
   @override
   Future<void> cancelNotification(int notificationId) =>
@@ -304,6 +469,32 @@ class AndroidBookingPushManager {
       final permission = await _platform.requestPermission();
       if (!_isCurrent(session) || !permission) return false;
       session.notificationsAllowed = true;
+      session.subscriptions.add(
+        transport.traySignals.listen((signal) {
+          if (!_isCurrent(session) ||
+              WidgetsBinding.instance.lifecycleState !=
+                  AppLifecycleState.resumed) {
+            return;
+          }
+          final event = bookingEventIdFromPushData(signal);
+          final delivery = bookingEventIdFromPushData({
+            'event_id': signal['delivery_id'],
+          });
+          if (event == null || delivery == null) return;
+          unawaited(
+            _showForeground(
+              session,
+              RemoteMessage(
+                data: {
+                  'schema': '9',
+                  'event_id': event,
+                  'delivery_id': delivery,
+                },
+              ),
+            ),
+          );
+        }, onError: _ignoreStreamError),
+      );
       // Listen before requesting the token: a refresh may arrive while the
       // original lookup is still pending, and must supersede its older value.
       session.subscriptions.add(
@@ -352,7 +543,22 @@ class AndroidBookingPushManager {
         if (!_isCurrent(session) || version != session.tokenVersion) {
           return false;
         }
-        await session.transport.registerInstallation(installationId, token);
+        if (_platform is _FirebaseAndroidBookingPushPlatform) {
+          await _kv.write(
+            _scopeKey,
+            jsonEncode({
+              'url': session.transport.baseUrl,
+              'key': session.transport.anonKey,
+              'uid': session.userId,
+            }),
+          );
+          if (!_isCurrent(session)) return false;
+          unawaited(_replayReceipts(session));
+        }
+        await session.transport.registerInstallation(
+          _serverId(installationId),
+          token,
+        );
         return _isCurrent(session) && version == session.tokenVersion;
       });
       return registered &&
@@ -370,6 +576,25 @@ class AndroidBookingPushManager {
     final result = _serverWork.then((_) => action());
     _serverWork = result.then<void>((_) {}, onError: _ignoreStreamError);
     return result;
+  }
+
+  String _serverId(String id) =>
+      _platform is _FirebaseAndroidBookingPushPlatform ? 'v9_$id' : id;
+
+  Future<void> _replayReceipts(_BookingPushSession session) async {
+    final prefix = 'booking.receipt.${session.userId}.';
+    try {
+      for (final entry in (await _storage.readAll()).entries) {
+        if (!_isCurrent(session)) return;
+        if (!entry.key.startsWith(prefix)) continue;
+        if (await session.transport.markReceived(
+          entry.value,
+          deliveryId: entry.key.substring(prefix.length),
+        )) {
+          await _kv.delete(entry.key);
+        }
+      }
+    } catch (_) {}
   }
 
   Future<String> _getInstallationId() =>
@@ -447,10 +672,7 @@ class AndroidBookingPushManager {
     final deliveryId = bookingEventIdFromPushData({
       'event_id': message.data['delivery_id'],
     });
-    // A delayed legacy push must not acknowledge the newest resend instead of
-    // the attempt that actually reached this app. Inbox fetches reconcile old
-    // pushes that do not have an opaque delivery identifier.
-    if (deliveryId != null) _acknowledgeReceipt(session, eventId, deliveryId);
+    // Realtime and FCM race for the same delivery. Manual resends get a new ID.
     if (!_isCurrent(session) || !session.notificationsAllowed) return;
     final displayKey = '$eventId:${deliveryId ?? eventId}';
     if (!session.displayedEvents.add(displayKey)) return;
@@ -460,17 +682,37 @@ class AndroidBookingPushManager {
     }
     // Native IDs identify this display attempt, so a late old show/cancel
     // cannot remove a new session's notification for the same booking event.
-    final notificationId = _nextNotificationId++ & 0x7fffffff;
+    final rich = message.data['schema'] == '9';
+    final notificationId = rich
+        ? bookingNotificationId(deliveryId ?? eventId)
+        : _nextNotificationId++ & 0x7fffffff;
     try {
+      if (rich &&
+          deliveryId != null &&
+          _platform is _FirebaseAndroidBookingPushPlatform &&
+          await _kv.read(_postKey(deliveryId)) == deliveryId) {
+        return;
+      }
       final data = Map<String, Object?>.from(message.data);
+      final notice = rich
+          ? bookingNotificationCopy(
+              await session.transport.getEventDetails(eventId),
+            )
+          : (title: bookingPushTitle(data), body: bookingPushBody(data));
+      if (!_isCurrent(session) || notice == null) return;
       await _platform.showForeground(
         eventId,
         notificationId,
-        title: bookingPushTitle(data),
-        body: bookingPushBody(data),
+        title: notice.title,
+        body: notice.body,
       );
       if (!_isCurrent(session)) {
         await _platform.cancelNotification(notificationId);
+      } else if (deliveryId != null) {
+        if (rich && _platform is _FirebaseAndroidBookingPushPlatform) {
+          unawaited(_rememberPost(deliveryId));
+        }
+        _acknowledgeReceipt(session, eventId, deliveryId);
       }
     } catch (_) {
       session.displayedEvents.remove(displayKey);
@@ -576,10 +818,18 @@ class AndroidBookingPushManager {
         // Reserve this position before reading storage; a new account's
         // registration must not be removed by a delayed logout cleanup.
         await _withServerOrder(() async {
+          if (_platform is _FirebaseAndroidBookingPushPlatform) {
+            await _kv.delete(_scopeKey);
+            try {
+              await _platform.clearBookingNotifications();
+            } catch (_) {}
+          }
           final installationId =
               _installationId ?? await _storage.read(key: _installationIdKey);
           if (installationId == null || installationId.trim().isEmpty) return;
-          await previous.transport.unregisterInstallation(installationId);
+          await previous.transport.unregisterInstallation(
+            _serverId(installationId),
+          );
         });
       }
     } catch (_) {

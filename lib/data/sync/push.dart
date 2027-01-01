@@ -420,7 +420,7 @@ class PushResult {
 }
 
 /// Drain dirty rows to the server once.
-Future<PushResult> pushOnce(SyncContext ctx, {Duration? requestTimeout}) async {
+Future<PushResult> pushOnce(SyncContext ctx, {Duration? requestTimeout, bool newBookingsOnly=false}) async {
   // م-خروج آمن — سياقٌ من حقبةِ حسابٍ انتهت (خروج/تبديل) لا يدفع ولا يختم
   // ساعاتٍ على صفوف القاعدة الحاضرة.
   if (ctx.isStaleEpoch || subscriptionReadOnly(ctx.db)) {
@@ -431,7 +431,7 @@ Future<PushResult> pushOnce(SyncContext ctx, {Duration? requestTimeout}) async {
 
   // Rank narrow keys across entities, with one lookahead for the next
   // batch. Only selected IDs are expanded, in one query per entity.
-  final keys = _pendingRows(ctx.db, quarantined, countOnly: false);
+  final keys = _pendingRows(ctx.db, quarantined, countOnly: false, newBookingsOnly:newBookingsOnly);
   if (keys.isEmpty) {
     return const PushResult(pushed: 0, failed: 0, attempted: 0, hasMore: false);
   }
@@ -768,13 +768,16 @@ List<Row> _pendingRows(
   LocalDb db,
   Set<Object?> quarantine, {
   required bool countOnly,
+  bool newBookingsOnly=false,
 }) {
   final args = <Object?>[];
   final parts = <String>[];
   for (final table in syncEntities) {
+    if (newBookingsOnly && table!='appointments' && table!='queue_patients') continue;
     final owner = db.ownerClause();
     args.addAll(owner.params);
     var filter = '${pendingWhere(db, table)} ${owner.sql}';
+    if(newBookingsOnly) filter += ' AND server_seq IS NULL AND _deleted=0';
     if (quarantine.isNotEmpty) {
       filter += " AND '$table:' || id NOT IN (SELECT value FROM json_each(?))";
       args.add(jsonEncode(quarantine.toList()));

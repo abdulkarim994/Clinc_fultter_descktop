@@ -951,7 +951,7 @@ final clinicDestinationAllowedProvider = Provider.family<bool, String>((
     'clinics' => ref.watch(
       clinicSectionAllowedProvider(ClinicSection.patientsRecords),
     ),
-    'finance' || 'treasury' || 'debts' || 'expenses' => ref.watch(
+    'finance' || 'treasury' || 'profits' || 'statement' || 'debts' || 'expenses' => ref.watch(
       clinicSectionAllowedProvider(ClinicSection.finance),
     ),
     _ => false,
@@ -2438,7 +2438,15 @@ final oauthSignInProvider = Provider<OAuthSignIn>(
 final appConfigProvider = Provider<Map<String, Object?>>((ref) {
   ref.watch(configRevProvider); // يعاد البناء عند أي كتابة إعدادات
   final v = ref.watch(reposProvider).settings.get('app.config');
-  return v is Map ? Map<String, Object?>.from(v) : <String, Object?>{};
+  final config = v is Map ? Map<String, Object?>.from(v) : <String, Object?>{};
+  final membership = ref.watch(membershipProvider).membership;
+  if (membership != null && membership.isClinicScoped) {
+    final assigned = membership.clinics.toList(growable:false);
+    config['clinics'] = assigned;
+    config['centerName'] = assigned.join(' · ');
+    config['setupStep'] = 3;
+  }
+  return config;
 });
 
 /// م264/د-8أ — الشعارُ مزوّدٌ **مستقلٌّ** عن الإعدادات.

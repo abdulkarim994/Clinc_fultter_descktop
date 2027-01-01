@@ -121,13 +121,15 @@ class LocalDb {
   // فتصير ركلةً واحدة للعملية كلها لا ركلةً لكل صف.
   int _txDepth = 0;
   bool _kickPending = false;
+  bool bookingKick = false;
 
   /// حالة للقراءة فقط: نجاح نقطة حفظ داخلية ليس التزاماً نهائياً.
   bool get isInTransaction => _txDepth > 0;
 
   /// Kick the delta sync engine after a local write (best-effort, never throws).
   /// أثناء معاملة: تؤجَّل الركلة إلى الالتزام النهائي.
-  void kickSync() {
+  void kickSync({bool booking=false}) {
+    bookingKick = bookingKick || booking;
     if (_txDepth > 0) {
       _kickPending = true;
       return;
@@ -136,6 +138,8 @@ class LocalDb {
       _syncKick?.call();
     } catch (_) {
       /* ignore */
+    } finally {
+      bookingKick = false;
     }
   }
 
@@ -151,6 +155,7 @@ class LocalDb {
     } else {
       db.execute('SAVEPOINT $sp');
     }
+    final priorBookingKick = bookingKick;
     final priorKick = _kickPending;
     _txDepth++;
     try {
@@ -165,15 +170,12 @@ class LocalDb {
       _txDepth--;
       if (outer && _kickPending) {
         _kickPending = false;
-        try {
-          _syncKick?.call();
-        } catch (_) {
-          /* ignore */
-        }
+        kickSync();
       }
       return result;
     } catch (e) {
       _txDepth--;
+      bookingKick = priorBookingKick;
       _kickPending = priorKick;
       if (outer) {
         if (!db.autocommit) db.execute('ROLLBACK');

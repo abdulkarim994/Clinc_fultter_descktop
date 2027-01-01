@@ -9,6 +9,9 @@ on:
       - 'tool/agent/test_single_session.py'
       - 'tool/agent/test_recycle_payroll.py'
       - 'tool/agent/test_ledger_booking.py'
+      - 'tool/agent/test_booking_events_v9.py'
+      - 'supabase/migrations/*_booking_day_events.sql'
+      - 'supabase/migrations/*_booking_tray_signal.sql'
       - 'supabase/migrations/*_ledger_booking.sql'
       - 'supabase/migrations/*_recycle_payroll.sql'
       - 'test/clinic_health_recovery_test.dart'
@@ -69,6 +72,7 @@ jobs:
         run: |
           python3 tool/agent/test_recycle_payroll.py
           python3 tool/agent/test_ledger_booking.py
+          python3 tool/agent/test_booking_events_v9.py
         env:
           PGHOST: 127.0.0.1
           PGUSER: postgres

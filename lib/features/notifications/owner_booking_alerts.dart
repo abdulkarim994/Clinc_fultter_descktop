@@ -10,6 +10,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/legacy.dart' show StateProvider;
 
 import '../../app/providers.dart';
+import '../../core/utils/js_compat.dart' show getCurrentDate;
 import '../../data/cloud/booking_alerts_transport.dart';
 import 'booking_alerts_screen.dart' show BookingAlertReadBadge;
 
@@ -45,6 +46,10 @@ void markOwnerBookingCreated(
 }) {
   final session = ref.read(ownerBookingAlertsSessionProvider);
   if (session == null || entity.isEmpty || bookingId.isEmpty) return;
+  if(entity=='appointments' && ref.exists(reposProvider)){
+    final day=ref.read(reposProvider).appointments.getById(bookingId)?['date'];
+    if(day!=null && day!=getCurrentDate()) return;
+  }
   final key = (session: session, entity: entity, bookingId: bookingId);
   ref
       .read(_optimisticOwnerBookingsProvider.notifier)
@@ -232,7 +237,10 @@ class _OwnerBookingAlertsScopeState
     }
     if (canQuery && ids.isNotEmpty) {
       ref.listen(_ownerBookingChangesProvider(session), (previous, next) {
-        if (next.hasValue) ref.invalidate(_batchProvider(request));
+        if (next.hasValue) {
+          ref.invalidate(_batchProvider(request));
+          if(ref.exists(syncEngineProvider)) ref.read(syncEngineProvider).kickSync(0);
+        }
       });
       ref.listen(_batchProvider(request), (previous, next) {
         final loaded = next.asData?.value;
@@ -286,7 +294,7 @@ class _OwnerBookingAlertsData extends InheritedWidget {
 
 /// Booking ids opened from a notification and not yet acknowledged on the card.
 /// Local UI state only; receipts/read state stay on the server per account.
-final newBookingBadgeProvider = StateProvider<Set<String>>((ref) => const {});
+final newBookingBadgeProvider = StateProvider<Set<String>>((ref) {ref.watch(accountEpochProvider);return const {};});
 
 /// «جديد» chip next to a booking card; tapping it (or opening the booking)
 /// clears it.

@@ -765,7 +765,7 @@ class BaseRepository {
         if (neverSynced) {
           db.execute('DELETE FROM $tableName WHERE id = ?', [id]);
           _auditLocal('delete', id);
-          db.kickSync();
+          db.kickSync(booking:tableName=='appointments' || tableName=='queue_patients');
           return;
         }
         throw ClinicReadonlyException(clinic);
@@ -782,7 +782,7 @@ class BaseRepository {
       };
       upsert(stamped);
       _auditLocal('delete', id);
-      db.kickSync();
+      db.kickSync(booking:tableName=='appointments' || tableName=='queue_patients');
       return;
     }
     // v32 — «الحذف ينتشر دائماً»: الصف غير الموجود محلياً (لم يصل بعد
@@ -799,7 +799,7 @@ class BaseRepository {
     };
     upsert(tomb);
     _auditLocal('delete', id);
-    db.kickSync();
+    db.kickSync(booking:tableName=='appointments' || tableName=='queue_patients');
   }
 
   /// Precise per-action local write: upsert a record stamped `_dirty = 1` with
@@ -938,7 +938,7 @@ class BaseRepository {
           ? 'delete'
           : storedLive == null ? 'add' : 'edit', '$id');
     }
-    db.kickSync();
+    db.kickSync(booking:tableName=='appointments' || tableName=='queue_patients');
   }
 
   /// م192/ب — صدّ الكتابة لعيادةٍ قراءة-فقط. تسكن العيادة الحقل 'clinic'

@@ -394,6 +394,16 @@ class SyncEngine {
         return CycleResult(ok: ok, status: ok ? 'sent' : 'pending',
             pushed: pushed, merged: 0);
       }
+      // Only new unacknowledged bookings may jump ahead of historical reads.
+      // Existing rows still merge the remote revision before being pushed.
+      if (reason == 'kick' && (int.tryParse('${getMetaValue(ctx.db, cursorKey)}') ?? 0)>0 &&
+          '${getMetaValue(ctx.db,pullResumeKey)??''}'.isEmpty) {
+        final urgent = await pushOnce(ctx,newBookingsOnly:true,requestTimeout:const Duration(seconds:8));
+        if (ctx.isStaleEpoch || genAtStart!=_engineGeneration) return _stoppedCycle;
+        pushed += urgent.pushed;
+        if (urgent.pushed>0) ctx.onLedgerReceipt?.call({'appointments','queue_patients'});
+        if (urgent.rejectedReadonly>0) await onReadonlyRejected?.call(urgent.rejectedReadonly);
+      }
       var fastDone = false;
       try {
         final fb = await runWindowBootstrap(ctx, retryStartup: _accessRequested, onProgress: (p) {
@@ -466,7 +476,7 @@ class SyncEngine {
       final pr =
           await pushOnce(ctx, requestTimeout: const Duration(milliseconds: cycleTimeoutMs));
       if (ctx.isStaleEpoch) return _stoppedCycle;
-      pushed = pr.pushed;
+      pushed += pr.pushed;
       // م472-بطء — «بقيت صفوف» من السحب أيضاً ⇒ دورةٌ فورية تُكمل (فيبقى
       // التطبيق حيّاً: كلُّ دورةٍ مقنَّنةٌ تُسلّم الخيط).
       // A batch rejected in full by newer server clocks needs a fresh
@@ -600,8 +610,9 @@ class SyncEngine {
           unawaited(active.then((_) {
             if (gen == _engineGeneration && !ctx.isStaleEpoch &&
                 !_pausedByLifecycle && _kickT == null && !_running &&
-                getPendingCount(ctx) > 0) {
-              kickSync();
+                (delay == 0 || getPendingCount(ctx) > 0)) {
+              // A realtime wake during a pull must not be lost on a clean device.
+              kickSync(35);
             }
           }));
         }
@@ -641,7 +652,9 @@ class SyncEngine {
     _started = true;
     _pausedByLifecycle = false;
     final gen = ++_engineGeneration;
-    ctx.db.setSyncKicker(kickSync);
+    ctx.db.setSyncKicker(() {
+      kickSync(ctx.db.bookingKick ? 35 : kickDebounceMs);
+    });
     _pollDelay = _pollBase;
     _schedulePoll(_pollDelay);
     _startTimer?.cancel();

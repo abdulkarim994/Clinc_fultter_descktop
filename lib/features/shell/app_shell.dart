@@ -22,7 +22,7 @@ import '../../core/locked_services.dart'
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/phone_glass_theme.dart';
 import '../desktop/desktop_gate.dart' show isDesktopUi;
-import '../desktop/desktop_shell.dart' show DesktopShell;
+import '../desktop/desktop_shell.dart' show DesktopShell, desktopTabProvider;
 import '../finance/debts_section.dart' show debtsClinicFilterProvider;
 import 'tab_icons.dart';
 import '../finance/finance_screen.dart'
@@ -61,12 +61,14 @@ import '../settings/settings_access.dart'
     show SettingsDestination, resolveSettingsDestination;
 import '../queue/queue_screen.dart';
 import '../notifications/booking_alerts_route.dart' show BookingAlertsRoute;
-import '../notifications/clinic_delivery_acker.dart' show clinicDeliveryAckerProvider;
+import '../notifications/clinic_delivery_acker.dart' show clinicDeliveryAckerProvider,bookingOpenRequestProvider;
+import '../notifications/owner_booking_alerts.dart' show newBookingBadgeProvider;
+import '../../data/cloud/booking_alerts_transport.dart' show BookingAlertsRepository,BookingEventDetails;
 import '../xrays/pending_uploads_dialog.dart';
 import '../../data/license/license_state.dart' show xrayAllowedProvider;
 import '../../core/utils/js_compat.dart';
 import 'net_chip.dart' show NetChip, syncNowWithProbe;
-import 'bootstrap_banner.dart' show BootstrapBanner;
+import 'bootstrap_banner.dart' show BootstrapBanner, ClinicReadOnlyNotice;
 import 'subscription_banner.dart' show SubscriptionBanner;
 import '../../core/widgets/app_toast.dart' show showAppToast;
 
@@ -401,7 +403,11 @@ class _AppShellScreenState extends ConsumerState<AppShellScreen> {
   }
 
   void _openPushedBooking(String userId, String eventId) {
-    if (!mounted || _pushInboxOpen) return;
+    if (!mounted) return;
+    if (_pushInboxOpen) {
+      _pendingPush=(userId:userId,eventId:eventId);
+      return;
+    }
     final auth = ref.read(authProvider);
     final membership = ref.read(membershipProvider);
     final repository = ref.read(bookingAlertsRepositoryProvider);
@@ -420,18 +426,55 @@ class _AppShellScreenState extends ConsumerState<AppShellScreen> {
     }
     _pendingPush = null;
     _pushInboxOpen = true;
-    Navigator.of(context)
-        .push<void>(
-          MaterialPageRoute(
-            builder: (_) => BookingAlertsRoute(
-              repository: repository,
-              initialEventId: eventId,
-              userId: userId,
-              epoch: membership.membership?.epoch,
-            ),
-          ),
-        )
-        .whenComplete(() => _pushInboxOpen = false);
+    unawaited(_routeBooking(userId,eventId,membership.membership?.epoch,repository).whenComplete((){
+      _pushInboxOpen=false;
+      if(!mounted || ref.read(lockedProvider)) return;
+      final next=_pendingPush;
+      if(next!=null) _openPushedBooking(next.userId,next.eventId);
+    }));
+  }
+
+  Future<void> _routeBooking(String uid,String eventId,int? epoch,BookingAlertsRepository repository)async{
+    if(ref.exists(syncEngineProvider)) ref.read(syncEngineProvider).kickSync(0);
+    BookingEventDetails? details;
+    try{
+      details=await repository.getEventDetails(eventId);
+    }catch(_){
+      // Offline: land on the locally cached calendar without claiming a read.
+    }
+    if(!mounted) return;
+    if(ref.read(lockedProvider)){
+      _pendingPush=(userId:uid,eventId:eventId);
+      return;
+    }
+    if(!bookingAlertsSessionAllowed(ref,uid,epoch))return;
+    final day='${details?.booking['date']??details?.booking['appointment_date']??''}';
+    if(details!=null && day.length<10){
+      // Legacy events with no calendar anchor still have a guarded detail view.
+      await Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>BookingAlertsRoute(
+        repository:repository,initialEventId:eventId,userId:uid,epoch:epoch)));
+      return;
+    }
+    final event=details?.event;
+    if(event!=null && !ref.read(membershipProvider).membership!.clinics.contains(event.clinicId)) return;
+    Navigator.of(context).popUntil((r)=>r.isFirst);
+    if(event!=null){
+      ref.read(newBookingBadgeProvider.notifier).state={...ref.read(newBookingBadgeProvider),event.bookingId};
+      if(event.entity=='appointments'){
+        ref.read(apptClinicProvider.notifier).state=event.clinicId;
+        ref.read(apptGoFocusProvider.notifier).state={
+          'id':event.bookingId,'clinic':event.clinicId,
+          'archive':const {'cancelled','completed','no_show'}.contains(details!.booking['status'])};
+        ref.read(apptGoDayProvider.notifier).state=day.substring(0,10);
+      }else{
+        ref.read(queueGoFocusIdProvider.notifier).state=event.bookingId;
+        ref.read(queueViewProvider.notifier)
+          ..openClinic(event.clinicId)..setDate(day.substring(0,10))
+          ..setPeriod(details!.booking['period']=='evening'?'evening':'morning');
+      }
+    }
+    ref.read(activeTabProvider.notifier).state='calendar';
+    if(isDesktopUi(context)) ref.read(desktopTabProvider.notifier).state='calendar';
   }
 
   void _scheduleBootTasksOnce(int epoch) {
@@ -486,6 +529,11 @@ class _AppShellScreenState extends ConsumerState<AppShellScreen> {
   Widget build(BuildContext context) {
     _scheduleBookingPush();
     ref.watch(clinicDeliveryAckerProvider);
+    ref.listen(bookingOpenRequestProvider,(_,next){
+      if(next==null) return;
+      ref.read(bookingOpenRequestProvider.notifier).state=null;
+      _openPushedBooking(next.uid,next.id);
+    });
     // م195 — حارسُ التغيّر البعيد: أيُّ تحديثٍ لوصول العيادات (تفعيلُ كود،
     // تحقُّق ترخيصٍ دوري، أو تغييرٌ أجرته اللوحة وسحبته المزامنة) يُعاد
     // فحصُه هنا فوراً — فإن أوجب الحدُّ الجديد اختياراً ظهرت الشاشة
@@ -765,7 +813,6 @@ class _AppShellScreenState extends ConsumerState<AppShellScreen> {
                                 ],
                               ),
                             ),
-                            const _ClinicBookingsInboxButton(),
                             const _PendingXrayBadgeButton(glass: false),
                             const _SyncHeaderButton(),
                             const SizedBox(width: 8),
@@ -827,6 +874,8 @@ class _AppShellScreenState extends ConsumerState<AppShellScreen> {
                 // أعلاه ومثلُه: ودجةٌ واحدةٌ تخدم الهاتفَ والمكتبَ معاً (م240).
                 const SubscriptionBanner(),
                 const BootstrapBanner(),
+              if (active != 'calendar' && ref.watch(membershipProvider).membership?.isClinicScoped == true)
+                const ClinicReadOnlyNotice(),
 
                 if (!tabBottom) tabBar,
 
@@ -1011,34 +1060,6 @@ class _SyncHeaderButton extends ConsumerWidget {
 }
 
 /// Lets a clinic account open its booking inbox from the shared app header.
-class _ClinicBookingsInboxButton extends ConsumerWidget {
-  const _ClinicBookingsInboxButton();
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final clinic =
-        ref.watch(membershipProvider).membership?.isClinicScoped == true;
-    final repository = ref.watch(bookingAlertsRepositoryProvider);
-    final auth = ref.watch(authProvider);
-    final userId = auth is SignedIn ? auth.user.uid : null;
-    final epoch = ref.watch(membershipProvider).membership?.epoch;
-    if (!clinic || repository == null) return const SizedBox.shrink();
-    return _HdrCircleBtn(
-      tooltip: 'تنبيهات الحجوزات',
-      icon: Icons.notifications_active_outlined,
-      onTap: () => Navigator.of(context).push(
-        MaterialPageRoute<void>(
-          builder: (_) => BookingAlertsRoute(
-            repository: repository,
-            userId: userId,
-            epoch: epoch,
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 /// Phone glass chrome only. The center name/status and every existing header
 /// action remain real, with a second wrapping line for the month at large text.
 class _GlassShellHeader extends StatelessWidget {
@@ -1083,7 +1104,6 @@ class _GlassShellHeader extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(width: 8),
-                  const _ClinicBookingsInboxButton(),
                   const _PendingXrayBadgeButton(glass: true),
                   const _SyncHeaderButton(),
                   const SizedBox(width: 6),

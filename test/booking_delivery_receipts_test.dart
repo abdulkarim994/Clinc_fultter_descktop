@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'package:dental_clinic_flutter/core/utils/js_compat.dart' show getCurrentDate;
+import 'package:dental_clinic_flutter/data/push/android_booking_push.dart';
 
 import 'package:dental_clinic_flutter/data/cloud/booking_alerts_transport.dart';
 import 'package:dental_clinic_flutter/data/sync/booking_alert_event.dart';
@@ -97,19 +99,47 @@ void main() {
     expect(find.textContaining('karem'), findsOneWidget);
   });
 
-  test('acker confirms only undelivered, unread events; realtime ping re-syncs', () async {
-    final repo = _Repo([
-      BookingAlertEvent.fromJson(_ev('u1')),
-      BookingAlertEvent.fromJson(_ev('u2', delivered: '2026-12-23T10:00:00Z')),
-      BookingAlertEvent.fromJson(_ev('u3', read: '2026-12-23T10:00:00Z')),
-    ]);
+  test('only a newly posted tray alert earns a delivery receipt',()async{
     TestWidgetsFlutterBinding.ensureInitialized();
-    final a = ClinicDeliveryAcker(repo, poll: const Duration(hours: 1))..start();
-    await Future<void>.delayed(const Duration(milliseconds: 50));
-    expect(repo.acked, ['u1']);
+    BookingAlertEvent event(int seq)=>BookingAlertEvent.fromJson({
+      ..._ev('u$seq',booking:{'date':getCurrentDate()}),
+      'event_seq':seq,'notify_kind':'created','auto_send':true,
+    });
+    final repo=_Repo([event(1)]);
+    final displayed=<String>[];
+    final monitor=ClinicDeliveryAcker(repo,post:(e)async{
+      displayed.add(e.eventId);return e.eventId=='u2';
+    });
+    await monitor.sync();
+    expect(repo.acked,isEmpty);
+    repo.events.insertAll(0,[event(3),event(2)]);
+    await monitor.sync();
+    await monitor.sync();
+    expect(displayed,['u2','u3']);
+    expect(repo.acked,['u2']);
+    monitor.dispose();
+  });
+
+  test('poll and realtime updates are never delivery on their own',()async{
+    TestWidgetsFlutterBinding.ensureInitialized();
+    final repo=_Repo([BookingAlertEvent.fromJson(_ev('u1'))]);
+    final monitor=ClinicDeliveryAcker(repo)..start();
     repo.changes.add(null);
-    await Future<void>.delayed(const Duration(milliseconds: 50));
-    expect(repo.acked, ['u1', 'u1']); // server is idempotent; client re-asks only what the page still shows undelivered
-    a.dispose();
+    await Future<void>.delayed(Duration.zero);
+    expect(repo.acked,isEmpty);
+    monitor.dispose();
+  });
+
+  test('detailed notice has accurate time, distinct cancellation and no stale alerts',(){
+    BookingNotice? copy(String time,String status,{bool cancel=false})=>
+      bookingNotificationCopy(BookingEventDetails(event:BookingAlertEvent.fromJson({
+        ..._ev('1'),'booking_status':cancel?'cancelled':'scheduled'}),
+        booking:{'name':'مريض','service':'حشو','time':time,'status':status}));
+    expect(copy('18:00','pending'),(title:'مريض / حشو',body:'الساعة 6:00 مساءً'));
+    expect(copy('00:05','pending')!.body,'الساعة 12:05 صباحًا');
+    expect(copy('','pending')!.body,contains('بانتظارك'));
+    expect(copy('','cancelled',cancel:true)!.title,startsWith('إلغاء موعد'));
+    expect(copy('18:00','completed'),isNull);
+    expect(copy('18:00','cancelled'),isNull);
   });
 }

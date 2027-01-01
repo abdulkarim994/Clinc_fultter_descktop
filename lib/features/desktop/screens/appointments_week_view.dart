@@ -77,6 +77,7 @@ import '../../appointments/appointments_tab.dart'
         apptRevProvider;
 import '../../patients/patients_tab.dart' show patientsRevProvider;
 import '../../notifications/owner_booking_alerts.dart';
+import '../../notifications/clinic_delivery_acker.dart';
 import '../desktop_prefs.dart' show desktopPrefsProvider, saveDesktopPref;
 import '../../../core/widgets/app_toast.dart' show showAppToast;
 
@@ -429,6 +430,7 @@ class _WeeklySchedulerState extends ConsumerState<WeeklyScheduler> {
         if (r['_src'] == 'rec') r else ({...r}..remove('_src')),
     ];
 
+    observeVisibleBookings(ref,rows);
     final byDay = <String, List<JMap>>{};
     final noTime = <JMap>[]; // بلا وقتٍ أو خارج مدى الدوام.
     for (final r in rows) {
@@ -887,14 +889,15 @@ class _DayHeaderCell extends StatelessWidget {
 
 // ── شريط «بلا وقت» ───────────────────────────────────────────────────────────
 
-class _NoTimeBar extends StatelessWidget {
+class _NoTimeBar extends ConsumerWidget {
   const _NoTimeBar({required this.rows, required this.onTap});
 
   final List<JMap> rows;
   final void Function(JMap) onTap;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final highlighted=ref.watch(newBookingBadgeProvider);
     return Container(
       key: const Key('appt-week-notime'),
       width: double.infinity,
@@ -934,7 +937,7 @@ class _NoTimeBar extends StatelessWidget {
                     decoration: BoxDecoration(
                         color: _statusColor(
                           '${a['status'] ?? 'pending'}',
-                        ).withValues(alpha: .12),
+                        ).withValues(alpha: highlighted.contains(a['id']) ? .28 : .12),
                       borderRadius: BorderRadius.circular(8),
                       border: Border.all(
                           color: _statusColor(
@@ -1492,7 +1495,7 @@ Color _statusColor(String status) => apptStatusColor(normApptStatus(status));
 
 // ── بطاقة الموعد ─────────────────────────────────────────────────────────────
 
-class _ApptCardWidget extends StatefulWidget {
+class _ApptCardWidget extends ConsumerStatefulWidget {
   const _ApptCardWidget({
     super.key,
     required this.row,
@@ -1529,10 +1532,10 @@ class _ApptCardWidget extends StatefulWidget {
   final VoidCallback onResizeEnd;
 
   @override
-  State<_ApptCardWidget> createState() => _ApptCardWidgetState();
+  ConsumerState<_ApptCardWidget> createState() => _ApptCardWidgetState();
 }
 
-class _ApptCardWidgetState extends State<_ApptCardWidget> {
+class _ApptCardWidgetState extends ConsumerState<_ApptCardWidget> {
   bool _hovered = false;
 
   @override
@@ -1558,8 +1561,9 @@ class _ApptCardWidgetState extends State<_ApptCardWidget> {
       ..write('  ·  ${widget.durationMin} د');
     if (service.isNotEmpty) tooltip.write('\n$service');
 
+    final highlighted=widget.isFocused||ref.watch(newBookingBadgeProvider).contains(a['id']);
     Widget card = Opacity(
-      opacity: widget.isFocused
+      opacity: highlighted
           ? .96
           : (completed || cancelled)
           ? .65
@@ -1569,15 +1573,15 @@ class _ApptCardWidgetState extends State<_ApptCardWidget> {
         margin: const EdgeInsets.symmetric(horizontal: 1, vertical: .5),
         clipBehavior: Clip.hardEdge,
         decoration: BoxDecoration(
-          color: color.withValues(alpha: widget.isFocused ? .24 : .12),
+          color: color.withValues(alpha: highlighted ? .24 : .12),
           borderRadius: BorderRadius.circular(6),
           border: Border.all(
-            color: widget.isFocused
+            color: highlighted
                 ? const Color(0xFFC9A24B)
                 : color.withValues(alpha: .30),
-            width: widget.isFocused ? 2.2 : .8,
+            width: highlighted ? 2.2 : .8,
           ),
-          boxShadow: widget.isFocused
+          boxShadow: highlighted
               ? const [
                   BoxShadow(
                     color: Color(0x33C9A24B),

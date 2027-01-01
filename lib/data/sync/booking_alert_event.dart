@@ -110,6 +110,8 @@ class BookingAlertEvent {
     this.firstReadAt,
     this.recipients = const [],
     this.subject,
+    this.bookingDate,
+    this.notifyKind,
   });
 
   final String eventId;
@@ -128,8 +130,7 @@ class BookingAlertEvent {
 
   /// Server-computed WhatsApp-style status: `sent` (✓), `delivered` (grey ✓✓),
   /// `read` (blue ✓✓) or `no_recipients`. Empty on servers without 0147.
-  /// It is sticky: once any clinic account received/read an earlier event of
-  /// the same booking the owner's checks never go back.
+  /// A cancellation has its own receipt chain.
   final String status;
   final int? eventSeq;
 
@@ -148,6 +149,8 @@ class BookingAlertEvent {
 
   /// Clinic view: «اسم المريض / نوع العلاج» (null when the booking is gone).
   final String? subject;
+  final String? bookingDate;
+  final String? notifyKind;
 
   bool get isReadByMe => myReadAt != null;
 
@@ -174,6 +177,8 @@ class BookingAlertEvent {
     firstReadAt: firstReadAt,
     recipients: recipients,
     subject: subject,
+    bookingDate:bookingDate,
+    notifyKind:notifyKind,
     eventId: eventId,
     entity: entity,
     bookingId: bookingId,
@@ -252,6 +257,8 @@ class BookingAlertEvent {
           if (r is Map) BookingRecipientStatus.fromJson(r),
       ]),
       subject: bookingSubjectLine(json['booking']),
+      bookingDate: json['booking'] is Map ? (json['booking'] as Map)['date']?.toString() : null,
+      notifyKind:json['notify_kind']?.toString(),
     );
   }
 }

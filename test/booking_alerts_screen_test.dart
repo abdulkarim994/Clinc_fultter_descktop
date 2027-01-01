@@ -182,7 +182,7 @@ void main() {
   );
 
   testWidgets(
-    'inbox renders before the receipt call finishes and updates its stage',
+    'fetching or refreshing the inbox never claims OS delivery',
     (tester) async {
       final repo = _FakeBookingAlertsRepository([
         _event(deliveryState: 'sent', bookingKind: 'review'),
@@ -192,13 +192,13 @@ void main() {
         MaterialApp(home: BookingAlertsInboxScreen(repository: repo)),
       );
       await tester.pumpAndSettle();
-      expect(repo.received, ['evt-1']);
+      expect(repo.received, isEmpty);
       expect(find.text('موعد متابعة'), findsOneWidget);
       expect(find.textContaining('الحالة: مجدول'), findsOneWidget);
       expect(find.textContaining('تم قبول الإرسال'), findsOneWidget);
       repo.receiptGate!.complete({'evt-1'});
       await tester.pumpAndSettle();
-      expect(find.textContaining('تم الاستلام داخل التطبيق'), findsOneWidget);
+      expect(find.textContaining('تم الاستلام داخل التطبيق'), findsNothing);
     },
   );
 
@@ -267,7 +267,7 @@ void main() {
       MaterialApp(home: BookingAlertsInboxScreen(repository: repo)),
     );
     await tester.pumpAndSettle();
-    expect(repo.received, ['evt-1']); // delivered on reaching the screen
+    expect(repo.received, isEmpty);
     expect(find.byKey(const Key('booking-alert-new-evt-1')), findsOneWidget);
     await tester.tap(find.byKey(const Key('booking-alert-evt-1')));
     await tester.pumpAndSettle();

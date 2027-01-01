@@ -43,3 +43,20 @@ class BootstrapBanner extends ConsumerWidget {
     );
   }
 }
+
+/// Accounts with a separate clinic login can edit bookings only.
+class ClinicReadOnlyNotice extends StatelessWidget {
+  const ClinicReadOnlyNotice({super.key});
+  @override
+  Widget build(BuildContext context){
+    final color=Theme.of(context).colorScheme.primary;
+    return ColoredBox(
+      color:color.withValues(alpha:.07),
+      child:Padding(padding:const EdgeInsets.symmetric(vertical:5,horizontal:10),
+        child:Row(mainAxisAlignment:MainAxisAlignment.center,children:[
+          Icon(Icons.visibility_outlined,color:color,size:16),
+          const SizedBox(width:6),
+          Flexible(child:Text('قراءة فقط · حساب العيادة',style:TextStyle(color:color,fontSize:12,fontWeight:FontWeight.w600))),
+        ])));
+  }
+}

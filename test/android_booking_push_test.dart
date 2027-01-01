@@ -4,6 +4,7 @@ import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter/widgets.dart' show AppLifecycleState;
 import 'package:dental_clinic_flutter/data/push/android_booking_push.dart';
 import 'package:dental_clinic_flutter/data/cloud/booking_alerts_transport.dart';
 
@@ -97,6 +98,53 @@ void main() {
           transport: _PushTransport(server, userId),
           onOpened: opened.add,
         );
+
+    test('private signal and FCM race display one tray notification', () async {
+      TestWidgetsFlutterBinding.ensureInitialized()
+          .handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      expect(await register(), isTrue);
+      const signal = {'event_id': _eventId, 'delivery_id': _otherEventId};
+      server.signals.add(signal);
+      await _flush();
+      expect(platform.shown, [_eventId]);
+      platform.foreground.add(
+        const RemoteMessage(data: {...signal, 'schema': '9'}),
+      );
+      await _flush();
+      expect(platform.shown, [_eventId]);
+      expect(server.receipts.length, 1);
+    });
+
+    test(
+      'rich foreground post is authorized and only earns a receipt after display',
+      () async {
+        expect(await register(), isTrue);
+        const message = RemoteMessage(
+          data: {
+            'event_id': _eventId,
+            'delivery_id': _otherEventId,
+            'schema': '9',
+          },
+        );
+        platform.showError = StateError('disabled');
+        platform.foreground.add(message);
+        await _flush();
+        expect(server.receipts, isEmpty);
+        platform.showError = null;
+        platform.showGate = Completer<void>();
+        platform.foreground.add(message);
+        await _flush();
+        expect(server.receipts, isEmpty);
+        platform.showGate!.complete();
+        await _flush();
+        expect(platform.titles.last, 'مريض / تنظيف');
+        expect(platform.bodies.last, 'الساعة 1:00 مساءً');
+        expect(server.receipts.single.deliveryId, _otherEventId);
+        platform.foreground.add(message);
+        await _flush();
+        expect(platform.shown, [_eventId]);
+      },
+    );
 
     void registerInFakeTime(FakeAsync clock) {
       // The server-order future and native stream listeners must be created
@@ -731,6 +779,7 @@ class _MemoryStorage extends FlutterSecureStorage {
 }
 
 class _PushServer {
+  final signals = StreamController<Map<String, dynamic>>.broadcast();
   final installations = <String, String>{};
   final receipts = <({String eventId, String? deliveryId})>[];
   Completer<void>? registerGate;
@@ -747,6 +796,21 @@ class _PushTransport extends SupabaseBookingAlertsTransport {
 
   final _PushServer server;
   final String userId;
+  @override
+  Stream<Map<String, dynamic>> get traySignals => server.signals.stream;
+
+  @override
+  Future<BookingEventDetails> getEventDetails(String eventId) async =>
+      BookingEventDetails(
+        event: BookingAlertEvent(
+          eventId: eventId,
+          entity: 'appointments',
+          bookingId: 'b1',
+          clinicId: 'clinic',
+          revision: 1,
+        ),
+        booking: const {'name': 'مريض', 'service': 'تنظيف', 'time': '13:00'},
+      );
 
   @override
   Future<void> registerInstallation(

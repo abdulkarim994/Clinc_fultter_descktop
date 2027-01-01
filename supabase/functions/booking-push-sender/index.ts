@@ -144,7 +144,8 @@ function cachedAccessToken(
   clock: () => number = Date.now,
 ): () => Promise<string> {
   let cached: { value: string; expiresAt: number } | undefined;
-  return async () => {
+  let inFlight: Promise<string> | undefined;
+  const issue = async () => {
     const now = clock();
     if (cached && cached.expiresAt > now + 60_000) return cached.value;
     const result = await createGoogleAccessToken(
@@ -158,7 +159,15 @@ function cachedAccessToken(
     };
     return cached.value;
   };
+  return () => inFlight ??= issue().finally(() => { inFlight = undefined; });
 }
+
+// Share one short-lived grant only within this worker and credential set.
+let warmSender: {
+  credentials: string;
+  fetcher: Fetcher;
+  token: () => Promise<string>;
+} | undefined;
 
 async function safeJson(response: Response): Promise<JsonMap> {
   try {
@@ -179,6 +188,7 @@ export function buildFcmMessage(
     entity?: string;
     bookingKind?: string;
     bookingStatus?: string;
+    devicePosted?: boolean;
   } = {},
 ): JsonMap {
   const isQueue = details.entity === "queue_patients";
@@ -207,12 +217,13 @@ export function buildFcmMessage(
   return {
     message: {
       token,
-      notification: {
+      ...(!details.devicePosted && {notification: {
         title,
         body: `الحالة: ${status}`,
-      },
+      }}),
       data: {
         type: "booking_alert",
+        ...(details.devicePosted && { schema: "9" }),
         event_id: eventId,
         delivery_id: deliveryId,
         entity: isQueue ? "queue_patients" : "appointments",
@@ -226,10 +237,10 @@ export function buildFcmMessage(
       },
       android: {
         priority: "HIGH",
-        notification: {
+        ...(details.devicePosted ? { ttl: "900s" } : {notification: {
           channel_id: "booking_alerts",
           tag: eventId,
-        },
+        }}),
       },
     },
   };
@@ -331,6 +342,7 @@ async function deliverOne(
       },
       body: JSON.stringify(
         buildFcmMessage(installation.token, job.event_id, job.outbox_id, {
+          devicePosted: installation.installation_id.startsWith("v9_"),
           entity: job.entity,
           bookingKind: job.booking_kind,
           bookingStatus: job.booking_status,
@@ -537,8 +549,10 @@ export async function handleRequest(
 
   try {
     const account = parseServiceAccount(credentialsRaw);
-    const getAccessToken = cachedAccessToken(account, fetcher);
-    const accessToken = await getAccessToken();
+    if (warmSender?.credentials !== credentialsRaw || warmSender.fetcher !== fetcher) {
+      warmSender = {credentials: credentialsRaw, fetcher, token: cachedAccessToken(account, fetcher)};
+    }
+    const accessToken = await warmSender.token();
     const stats = await dispatchBookingPushes({
       baseUrl,
       serviceKey,

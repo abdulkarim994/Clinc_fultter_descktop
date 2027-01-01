@@ -24,6 +24,7 @@ import 'package:flutter_riverpod/legacy.dart';
 
 import '../../app/providers.dart';
 import '../notifications/owner_booking_alerts.dart';
+import '../notifications/clinic_delivery_acker.dart';
 import '../../core/utils/js_compat.dart';
 import '../../core/utils/uid.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -1239,6 +1240,7 @@ class _QueueBoardScreenState extends ConsumerState<QueueBoardScreen>
       ..sort((a, b) => jsNumOr0(a['seq']).compareTo(jsNumOr0(b['seq'])));
 
     // م177 — الرجوع بعد انغلاق المسار يصفّر العيادة (لوحة ⇒ اختيار).
+    observeVisibleBookings(ref,waiting,entity:'queue_patients');
     return OwnerBookingAlertsScope(
       entity: 'queue_patients',
       bookingIds: [for (final row in rows) '${row['id'] ?? ''}'],

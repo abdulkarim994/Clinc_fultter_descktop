@@ -44,7 +44,7 @@ import '../settings/account_section.dart' show ClinicMemberAccountScreen;
 import '../settings/settings_access.dart'
     show SettingsDestination, resolveSettingsDestination;
 import '../shell/app_shell.dart' show LocalModeBanner;
-import '../shell/bootstrap_banner.dart' show BootstrapBanner;
+import '../shell/bootstrap_banner.dart' show BootstrapBanner, ClinicReadOnlyNotice;
 import '../shell/subscription_banner.dart' show SubscriptionBanner;
 import '../staff/staff_account_screen.dart' show StaffAccountScreen;
 import '../staff/staff_gate.dart' show gateStaff;
@@ -63,8 +63,6 @@ import 'screens/finance_desktop.dart';
 import 'screens/home_desktop.dart';
 import 'screens/queue_desktop.dart';
 import '../queue/queue_screen.dart' show queueViewProvider;
-import '../notifications/booking_alerts_route.dart' show BookingAlertsRoute;
-import '../notifications/clinic_delivery_acker.dart' show clinicDeliveryAckerProvider;
 import 'screens/records_desktop.dart';
 import 'screens/treasury_desktop.dart';
 import '../shell/net_chip.dart' show NetChip, syncNowWithProbe;
@@ -250,6 +248,8 @@ class DesktopShell extends ConsumerWidget {
               // م371 — نفسُ شريط الاشتراك بعينه (ودجةٌ واحدةٌ للمنصّتين).
               const SubscriptionBanner(),
               const BootstrapBanner(),
+              if (active != 'calendar' && ref.watch(membershipProvider).membership?.isClinicScoped == true)
+                const ClinicReadOnlyNotice(),
               Expanded(
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -460,14 +460,6 @@ class _DesktopHeader extends ConsumerWidget {
     final pendingX = ref.watch(xrayAllowedProvider)
         ? ref.watch(pendingXrayUploadsProvider)
         : 0;
-    final isClinicAccount =
-        ref.watch(membershipProvider).membership?.isClinicScoped == true;
-    ref.watch(clinicDeliveryAckerProvider);
-    final bookingAlertsRepository = ref.watch(bookingAlertsRepositoryProvider);
-    final bookingAuth = ref.watch(authProvider);
-    final bookingUserId = bookingAuth is SignedIn ? bookingAuth.user.uid : null;
-    final bookingEpoch = ref.watch(membershipProvider).membership?.epoch;
-
     return Container(
       decoration: const BoxDecoration(gradient: BrandColors.brandGradient),
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
@@ -495,23 +487,6 @@ class _DesktopHeader extends ConsumerWidget {
             ),
           ),
           const Spacer(),
-          if (isClinicAccount && bookingAlertsRepository != null)
-            IconButton(
-              tooltip: 'تنبيهات الحجوزات',
-              icon: const Icon(
-                Icons.notifications_active_outlined,
-                color: Color(0xFFFBBF24),
-              ),
-              onPressed: () => Navigator.of(context).push(
-                MaterialPageRoute<void>(
-                  builder: (_) => BookingAlertsRoute(
-                    repository: bookingAlertsRepository,
-                    userId: bookingUserId,
-                    epoch: bookingEpoch,
-                  ),
-                ),
-              ),
-            ),
           if (pendingX > 0) ...[
             IconButton(
               key: const Key('desk-pending-uploads'),

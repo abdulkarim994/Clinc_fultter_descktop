@@ -49,6 +49,24 @@ void main() {
     dir.deleteSync(recursive: true);
   });
 
+  test('assigned name and finance permissions work before config bootstrap',()async{
+    transport.current=member(permissions:const ClinicPermissions(finance:true,patientsRecords:true));
+    await container.read(membershipProvider.notifier).renewIfDue(force:true);
+    expect(container.read(centerNameProvider),'A');
+    expect(container.read(appConfigProvider)['clinics'],['A']);
+    expect(container.read(clinicsProvider),['A']);
+    for(final id in ['profits','statement','treasury','finance','clinics','calendar']){
+      expect(container.read(clinicDestinationAllowedProvider(id)),isTrue,reason:id);
+    }
+    expect(container.read(clinicMutationAllowedProvider),isFalse);
+    elapsed=const Duration(minutes:15);
+    container.read(membershipProvider.notifier).recompute();
+    for(final id in ['profits','statement','treasury','finance','clinics']){
+      expect(container.read(clinicDestinationAllowedProvider(id)),isFalse,reason:id);
+    }
+    expect(container.read(clinicDestinationAllowedProvider('calendar')),isTrue);
+  });
+
   test(
     'membership parses permissions and permission epoch, old responses deny',
     () {

@@ -59,6 +59,7 @@ bool gateStaff(BuildContext context, String perm) {
     }
     if (member.membership?.isClinicScoped == true &&
         !const {'appointments.manage', 'queue.manage'}.contains(perm)) {
+      showAppToast(context, 'هذا القسم متاح للقراءة فقط في حساب العيادة.');
       return false;
     }
   }

@@ -33,6 +33,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../app/providers.dart';
 import '../../core/utils/exclusive_action.dart';
 import '../notifications/owner_booking_alerts.dart';
+import '../notifications/clinic_delivery_acker.dart';
 import '../../data/db/local_db.dart' show parseRowDataInPlace;
 import '../../data/repositories/base_repository.dart' show BaseRepository;
 import '../../data/repositories/repositories.dart' show Repositories;
@@ -438,6 +439,10 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
     with SingleTickerProviderStateMixin {
   String selectedDay = '';
   String _focusAppointmentId = '';
+  Set<String> _highlights=const {};
+  final _scheduleScroll=ScrollController();
+  final _archiveScroll=ScrollController();
+  bool _focusRequested=false;
   final GlobalKey _focusAppointmentKey = GlobalKey();
 
   /// م173 — متحكم التبويبات الثلاثة (الجدول/أرشيف اليوم/القادمة) بمؤشر
@@ -490,6 +495,7 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
         if (jsTruthy(bp['name'])) {
           _openWizard(
             preset: {
+              'patient_id': bp['patient_id'],
               'name': bp['name'],
               'phone': bp['phone'],
               'clinic': clinic,
@@ -510,6 +516,8 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
 
   @override
   void dispose() {
+    _scheduleScroll.dispose();
+    _archiveScroll.dispose();
     _tabCtl.dispose();
     super.dispose();
   }
@@ -545,18 +553,7 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
       _focusAppointmentId = id;
     });
     _tabCtl.animateTo(0);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      final target = _focusAppointmentKey.currentContext;
-      if (!mounted || target == null) return;
-      unawaited(
-        Scrollable.ensureVisible(
-          target,
-          duration: const Duration(milliseconds: 320),
-          curve: Curves.easeOutCubic,
-          alignment: .42,
-        ),
-      );
-    });
+    _focusRequested=true;
   }
 
   /// م171 — الهبوط على يوم الحجز القادم من مربع مواعيد بطاقة المريض.
@@ -568,22 +565,40 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
     ref.read(apptGoFocusProvider.notifier).state = null;
     _focusAppointmentId = '${focus?['id'] ?? ''}';
     // م173 — يوم الهبوط يخص الجدول: يُفتح تبويبه أياً كان المفتوح.
-    _tabCtl.index = 0;
+    _tabCtl.index = focus?['archive']==true?1:0;
+    _archFilter='all';
     setState(() => selectedDay = go);
-    if (_focusAppointmentId.isNotEmpty) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        final target = _focusAppointmentKey.currentContext;
-        if (!mounted || target == null) return;
-        unawaited(
-          Scrollable.ensureVisible(
-            target,
-            duration: const Duration(milliseconds: 320),
-            curve: Curves.easeOutCubic,
-            alignment: .42,
-          ),
-        );
+    _focusRequested=_focusAppointmentId.isNotEmpty;
+  }
+
+  // Lazy lists do not mount a distant row until we scroll near it. Seek from
+  // the visible index range, then align the actual card after layout.
+  final _paintedIndices=<int,Set<int>>{};
+  void _seekFocus(int tab,ScrollController controller,int index,int count){
+    if(!_focusRequested || index<0 || _tabCtl.index!=tab) return;
+    final id=_focusAppointmentId;
+    final positions=_paintedIndices[tab]=<int>{};
+    void align(int attempts){
+      WidgetsBinding.instance.addPostFrameCallback((_){
+        if(!mounted || !_focusRequested || _focusAppointmentId!=id || _tabCtl.index!=tab || !controller.hasClients)return;
+        final target=_focusAppointmentKey.currentContext;
+        if(target!=null){
+          _focusRequested=false;
+          unawaited(Scrollable.ensureVisible(target,alignment:.42,duration:const Duration(milliseconds:260),curve:Curves.easeOutCubic));
+          return;
+        }
+        if(attempts>=6)return;
+        final position=controller.position;
+        final delta=positions.isEmpty?0:index-(positions.reduce((a,b)=>a+b)/positions.length);
+        final projected=position.maxScrollExtent*index/count;
+        final offset=attempts==0||positions.isEmpty?projected:position.pixels+delta*68;
+        positions.clear();
+        controller.jumpTo(offset.clamp(0.0,position.maxScrollExtent).toDouble());
+        align(attempts+1);
+        WidgetsBinding.instance.scheduleFrame();
       });
     }
+    align(0);
   }
 
   /// م171 — فتح المعالج معبأً بمسودة حجزٍ من سجل المريض (الثلاث نقاط/
@@ -781,6 +796,12 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
         return ta.compareTo(tb);
       });
     final (active, archived) = splitDayRows(dayAll);
+    final tab=widget.dayOnly?0:ref.watch(apptViewTabProvider);
+    if(selectedDay==today && tab!=2){
+      observeVisibleBookings(ref,tab==0?active:archived.where((a)=>
+        _archFilter=='all'||normApptStatus(a['status'])==_archFilter));
+    }
+    _highlights=ref.watch(newBookingBadgeProvider);
     // م470 — الديونُ لا تُستشار إلا بأسماء صفوف `active` (ورقةُ الإجراءات
     // السريعة ← `getPatientDebt`) ⇒ ديونُ هذه الأسماء أوسعُ مضمون.
     final debts = ref.watch(
@@ -1181,7 +1202,7 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 5),
               decoration: BoxDecoration(
-                color: GlassColors.of(context).gold.withValues(alpha: .18),
+                color: GlassColors.of(context).brand.withValues(alpha: .22),
                 borderRadius: BorderRadius.circular(8),
                 border: Border.all(
                   color: GlassColors.of(context).gold.withValues(alpha: .45),
@@ -1253,7 +1274,12 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
         ? 2
         : (2 + (active.isEmpty ? 1 : entries.length));
 
+    if(_focusRequested){
+      final target=entries.indexWhere((e)=>e.row?['id']==_focusAppointmentId);
+      if(target>=0)_seekFocus(0,_scheduleScroll,target+2,itemCount);
+    }
     return ListView.builder(
+      controller:_scheduleScroll,
       key: const Key('appt-view-schedule'),
       // م165 — هوامش مشدودة: استغلال أفضل لعرض الهاتف.
       padding: const EdgeInsets.fromLTRB(10, 8, 10, 84),
@@ -1478,6 +1504,7 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
           );
         }
 
+        if(_focusRequested)_paintedIndices[0]?.add(i);
         return _timelineEntryCard(entries[i - 2], debts, centerName, currency);
       },
     );
@@ -1536,11 +1563,17 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
       );
     }
 
+    if(_focusRequested){
+      final target=rows.indexWhere((r)=>r['id']==_focusAppointmentId);
+      if(target>=0)_seekFocus(1,_archiveScroll,target+1,rows.length+1);
+    }
     return ListView.builder(
+      controller:_archiveScroll,
       key: const Key('appt-view-archive'),
       padding: const EdgeInsets.fromLTRB(10, 8, 10, 84),
       itemCount: 1 + (rows.isEmpty ? 1 : rows.length),
       itemBuilder: (context, i) {
+        if(_focusRequested)_paintedIndices[1]?.add(i);
         if (i == 0) {
           return Card(
             child: Padding(
@@ -1891,7 +1924,7 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
           color: selected
               ? GlassColors.of(context).brand600
               : isToday
-              ? GlassColors.of(context).gold.withValues(alpha: .18)
+              ? GlassColors.of(context).brand.withValues(alpha: .22)
               : GlassColors.of(context).surface2,
           border: Border.all(
             color: selected
@@ -2034,7 +2067,7 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
     String currency,
   ) {
     final id = '${a['id']}';
-    final focused = _focusAppointmentId == id;
+    final focused = _focusAppointmentId == id || _highlights.contains(id);
     final time = '${a['time'] ?? ''}';
     final isRec = a['_src'] == 'rec';
     final isBreak = isBreakRow(a);
@@ -2078,7 +2111,7 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
     if (isBreak) {
       // ── الاستراحة ☕ — لون كهرماني مميز، ليست مريضاً ──
       return Padding(
-        key: focused ? _focusAppointmentKey : null,
+        key: _focusAppointmentId==id ? _focusAppointmentKey : null,
         padding: const EdgeInsets.symmetric(vertical: 3),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -2088,7 +2121,7 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
             Expanded(
               child: Material(
                 color: focused
-                    ? GlassColors.of(context).gold.withValues(alpha: .18)
+                    ? GlassColors.of(context).brand.withValues(alpha: .22)
                     : (GlassColors.active(context)
                           ? GlassColors.of(
                               context,
@@ -2156,7 +2189,7 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
 
     final status = normApptStatus(a['status']);
     return Padding(
-      key: focused ? _focusAppointmentKey : null,
+      key: _focusAppointmentId==id ? _focusAppointmentKey : null,
       padding: const EdgeInsets.symmetric(vertical: 3),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -2166,7 +2199,7 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
           Expanded(
             child: Material(
               color: focused
-                  ? GlassColors.of(context).gold.withValues(alpha: .13)
+                  ? GlassColors.of(context).brand.withValues(alpha: .22)
                   : GlassColors.of(context).surface2,
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(12),
@@ -2292,10 +2325,12 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
     final id = '${a['id']}';
     final isBreak = isBreakRow(a);
     return Container(
+      key:_focusAppointmentId==id?_focusAppointmentKey:null,
       margin: const EdgeInsets.symmetric(vertical: 2),
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
       decoration: BoxDecoration(
-        color: GlassColors.of(context).surface2.withValues(alpha: .6),
+        color:_focusAppointmentId==id||_highlights.contains(id)?
+          GlassColors.of(context).brand.withValues(alpha:.22):GlassColors.of(context).surface2.withValues(alpha:.6),
         borderRadius: BorderRadius.circular(10),
         border: Border.all(color: GlassColors.of(context).line),
       ),

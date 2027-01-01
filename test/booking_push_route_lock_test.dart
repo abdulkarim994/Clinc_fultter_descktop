@@ -1,4 +1,8 @@
 import 'dart:io';
+import 'package:dental_clinic_flutter/core/utils/js_compat.dart'
+    show getCurrentDate;
+import 'package:dental_clinic_flutter/features/notifications/clinic_delivery_acker.dart';
+import 'package:dental_clinic_flutter/features/notifications/owner_booking_alerts.dart';
 
 import 'package:dental_clinic_flutter/app/providers.dart';
 import 'package:dental_clinic_flutter/data/cloud/booking_alerts_transport.dart';
@@ -117,6 +121,68 @@ class _Alerts implements BookingAlertsRepository {
 }
 
 void main() {
+  testWidgets(
+    'only today’s displayed rows from this clinic are highlighted and read once',
+    (tester) async {
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      final today = getCurrentDate();
+      final alerts = _Alerts();
+      final events = [
+        for (final id in ['a', 'b', 'c', 'd', 'e'])
+          BookingAlertEvent(
+            eventId: 'evt-$id',
+            entity: 'appointments',
+            bookingId: id,
+            clinicId: id == 'c' ? 'B' : 'A',
+            revision: 1,
+            bookingDate: id == 'd' ? '2000-01-01' : today,
+            bookingStatus: id == 'e' ? 'cancelled' : 'scheduled',
+          ),
+      ];
+      final scope = ProviderContainer(
+        overrides: [
+          authProvider.overrideWith(_Auth.new),
+          membershipProvider.overrideWith(_Membership.new),
+          bookingAlertsRepositoryProvider.overrideWithValue(alerts),
+          clinicDeliveryAckerProvider.overrideWith(
+            (ref) => Stream.value(events),
+          ),
+        ],
+      );
+      addTearDown(scope.dispose);
+      scope.read(lockedProvider.notifier).state = true;
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: scope,
+          child: MaterialApp(
+            home: Consumer(
+              builder: (_, ref, child) {
+                observeVisibleBookings(ref, [
+                  for (final e in events)
+                    {'id': e.bookingId, 'date': today, 'status': 'scheduled'},
+                ]);
+                return Text(ref.watch(newBookingBadgeProvider).join(','));
+              },
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(alerts.reads, 0);
+      scope.read(lockedProvider.notifier).state = false;
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 40));
+      expect(scope.read(clinicDeliveryAckerProvider).hasValue, isTrue);
+      expect(scope.read(lockedProvider), isFalse);
+      expect(scope.read(membershipProvider).permissionLeaseExpired, isFalse);
+      expect(alerts.reads, 2);
+      expect(scope.read(newBookingBadgeProvider), {'a', 'b'});
+      scope.invalidate(clinicDeliveryAckerProvider);
+      await tester.pumpAndSettle();
+      expect(alerts.reads, 2);
+    },
+  );
+
   testWidgets(
     'push tap waits for PIN unlock and relock closes booking details',
     (tester) async {

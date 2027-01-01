@@ -91,6 +91,10 @@ class FinanceSectionScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final scoped=ref.watch(membershipProvider).membership?.isClinicScoped==true;
+    if(scoped && !ref.watch(clinicDestinationAllowedProvider(id))){
+      return Scaffold(appBar:AppBar(),body:const Center(child:Text('هذا القسم غير متاح ضمن الصلاحيات الحالية')));
+    }
     final item = _finItems.firstWhere((e) => e.id == id,
         orElse: () => _finItems.first);
     return PopScope(
@@ -102,7 +106,7 @@ class FinanceSectionScreen extends ConsumerWidget {
       child: Scaffold(
         backgroundColor: GlassColors.of(context).paper,
         appBar: AppBar(
-          title: Text(item.title,style:const TextStyle(fontWeight:FontWeight.w800,fontSize:18)),
+          title: Text(scoped ? '${item.title} · قراءة فقط' : item.title,style:const TextStyle(fontWeight:FontWeight.w800,fontSize:18)),
           backgroundColor: GlassColors.of(context).brand,
           foregroundColor: Colors.white,
         ),
