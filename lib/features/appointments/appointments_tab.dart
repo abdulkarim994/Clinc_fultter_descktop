@@ -578,14 +578,23 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
     if (!_focusRequested || index < 0 || _tabCtl.index != tab) return;
     final id = _focusAppointmentId;
     final positions = _paintedIndices[tab] = <int>{};
-    void align(int attempts) {
+    void align(int attempts, [int attachFrames = 0]) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted ||
             !_focusRequested ||
             _focusAppointmentId != id ||
-            _tabCtl.index != tab ||
-            !controller.hasClients)
+            _tabCtl.index != tab) {
           return;
+        }
+        // The destination list may still be offstage while TabBarView
+        // transitions from Upcoming. Wait for it to attach and lay out.
+        if (!controller.hasClients || !controller.position.hasContentDimensions) {
+          if (attachFrames < 32) {
+            align(attempts, attachFrames + 1);
+            WidgetsBinding.instance.scheduleFrame();
+          }
+          return;
+        }
         final target = _focusAppointmentKey.currentContext;
         if (target != null) {
           _focusRequested = false;

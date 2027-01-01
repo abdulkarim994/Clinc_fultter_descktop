@@ -1603,61 +1603,74 @@ class _ApptCardWidgetState extends ConsumerState<_ApptCardWidget> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Row(
-                      children: [
-                      if (time.isNotEmpty) ...[
-                        Text(
-                          to12h(time),
-                          style: TextStyle(
-                              fontSize: 9.5,
-                              fontWeight: FontWeight.w700,
-                              color: color,
+                    LayoutBuilder(
+                      builder: (context, constraints) {
+                        // Overlapping bookings share a column. Fit the whole
+                        // heading, including the time and receipt icons.
+                        final width = constraints.maxWidth;
+                        final heading = Row(
+                          children: [
+                            if (time.isNotEmpty) ...[
+                              Text(
+                                to12h(time),
+                                style: TextStyle(
+                                  fontSize: 9.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: color,
+                                ),
+                              ),
+                              const SizedBox(width: 4),
+                            ],
+                            if (isRecurring) ...[
+                              Icon(
+                                Icons.repeat_rounded,
+                                key: Key('appt-week-recur-${a['id']}'),
+                                size: 10,
+                                color: BrandColors.goldText,
+                              ),
+                              const SizedBox(width: 2),
+                            ],
+                            Flexible(
+                              child: Text(
+                                name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w800,
+                                  color: BrandColors.brandText,
+                                ),
+                              ),
                             ),
-                        ),
-                        const SizedBox(width: 4),
-                      ],
-                      if (isRecurring) ...[
-                          Icon(
-                            Icons.repeat_rounded,
-                            key: Key('appt-week-recur-${a['id']}'),
-                            size: 10,
-                            color: BrandColors.goldText,
-                          ),
-                        const SizedBox(width: 2),
-                      ],
-                      Flexible(
-                        child: Text(
-                          name,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                              fontSize: 10.5,
-                              fontWeight: FontWeight.w800,
-                              color: BrandColors.brandText,
-                            ),
-                          ),
-                        ),
-                      // م-مرحلة6 — كُتب محلياً ولم يُقِرّه الخادم بعد.
-                      if (!isBreak && a['_src'] != 'rec')
-                          OwnerBookingAlertStatus(
-                            bookingId: '${a['id']}',
-                            compact: true,
-                          ),
-                        if (apptPendingUpload(a)) ...[
-                        const SizedBox(width: 2),
-                        // تنكمش في البطاقة الضيقة بدل تجاوز عرضها.
-                        Flexible(
-                          child: FittedBox(
-                            fit: BoxFit.scaleDown,
-                            child: ApptPendingBadge(
-                              key: Key('appt-week-pending-${a['id']}'),
-                              compact: true,
-                            ),
-                          ),
-                        ),
-                      ],
-                      ],
-                      ),
+                            // م-مرحلة6 — كُتب محلياً ولم يُقِرّه الخادم بعد.
+                            if (!isBreak && a['_src'] != 'rec')
+                              OwnerBookingAlertStatus(
+                                bookingId: '${a['id']}',
+                                compact: true,
+                              ),
+                            if (apptPendingUpload(a)) ...[
+                              const SizedBox(width: 2),
+                              // تنكمش في البطاقة الضيقة بدل تجاوز عرضها.
+                              Flexible(
+                                child: FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  child: ApptPendingBadge(
+                                    key: Key('appt-week-pending-${a['id']}'),
+                                    compact: true,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ],
+                        );
+                        if (width >= 112) return heading;
+                        return FittedBox(
+                          alignment: AlignmentDirectional.centerStart,
+                          fit: BoxFit.scaleDown,
+                          child: SizedBox(width: 112, child: heading),
+                        );
+                      },
+                    ),
                     if (showService)
                       Padding(
                         padding: const EdgeInsets.only(top: 1),
