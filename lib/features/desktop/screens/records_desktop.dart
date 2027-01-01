@@ -1160,7 +1160,7 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
                         _openServerHit(h.id, h.name, clinicName),
                     historyBuilder: (empty) => LegacyHistorySearchSection(
                       empty: empty,
-                      query: _searchCtl.text,
+                      query: _session.query,
                       clinic: _clinicFilter,
                       intentGeneration: _session.token,
                       isIntentCurrent: (generation) => mounted && _session.token == generation,

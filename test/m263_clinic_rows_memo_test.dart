@@ -495,17 +495,33 @@ void main() {
         ];
         const sources = <String, List<String>>{
           'lib/features/finance/treasury_section.dart': [
-            'monthMoneyTablesProvider(',
+            'treasuryLocalTablesProvider(',
             'prosCaseLinkTables(',
           ],
           'lib/features/desktop/screens/treasury_desktop.dart': [
-            'monthMoneyTablesProvider(',
+            'treasuryLocalTablesProvider(',
             'prosCaseLinkTables(',
           ],
           'lib/features/finance/statement_section.dart': [
-            'statementTablesFilteredProvider(', // E2
+            'statementTables(',
+            'ref.watch(_statementGroups(',
           ],
         };
+        // Both treasury screens use this dedicated month reader. Guard
+        // carried income dates and linked debts as well as the UI callers.
+        final ledger = liveCode('lib/features/finance/treasury_read.dart');
+        for (final source in [
+          'repos.records.getForRange(',
+          'repos.prosthetics',
+          'repos.debts.getByIds(',
+          'incomeDate',
+          'repos.db.ownerClause()',
+        ]) {
+          expect(ledger.contains(source), isTrue, reason: source);
+        }
+        for (final bad in clinicScoped) {
+          expect(ledger.contains(bad), isFalse, reason: bad);
+        }
         expect(sources.keys.toSet(), finance.toSet());
         for (final f in finance) {
           final live = liveCode(f);

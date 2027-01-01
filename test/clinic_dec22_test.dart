@@ -92,6 +92,7 @@ void main() {
     addTearDown(remote.close);
     await tester.pumpWidget(ProviderScope(
       overrides: [
+        dbDirProvider.overrideWithValue(f.directory.path),
         localDbProvider.overrideWithValue(f.db),
         authProvider.overrideWith(_Owner.new),
         membershipProvider.overrideWith(_Access.new),
@@ -294,6 +295,7 @@ void main() {
       addTearDown(client.close);
       final c = ProviderContainer(
         overrides: [
+          dbDirProvider.overrideWithValue(f.directory.path),
           localDbProvider.overrideWithValue(f.db),
           authProvider.overrideWith(_Owner.new),
           membershipProvider.overrideWith(_Access.new),
@@ -410,6 +412,7 @@ void main() {
       addTearDown(remote.close);
       final container = ProviderContainer(
         overrides: [
+          dbDirProvider.overrideWithValue(f.directory.path),
           localDbProvider.overrideWithValue(f.db),
           authProvider.overrideWith(_Owner.new),
           membershipProvider.overrideWith(_Access.new),
@@ -480,6 +483,7 @@ void main() {
       for (final reopening in [false, true]) {
         final container = ProviderContainer(
           overrides: [
+            dbDirProvider.overrideWithValue(f.directory.path),
             localDbProvider.overrideWithValue(f.db),
             authProvider.overrideWith(_Owner.new),
             membershipProvider.overrideWith(_Access.new),
