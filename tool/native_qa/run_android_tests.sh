@@ -30,7 +30,9 @@ fi
 # Keep normal flutter test (and its reporter/exit status) as the acceptance
 # authority. The prewarm setup is not a test result. Poll only observed ADB
 # state and resource counters while tests run.
-flutter test --no-track-widget-creation integration_test/native_clinic_qa_test.dart -d emulator-5554 --reporter expanded &
+# The headless AVD uses software GLES with Vulkan disabled. Keep the
+# integration runner on Skia for that target only. Release builds are unchanged.
+flutter test --no-enable-impeller --no-track-widget-creation integration_test/native_clinic_qa_test.dart -d emulator-5554 --reporter expanded &
 test_pid=$!
 cleanup() {
   if kill -0 "$test_pid" 2>/dev/null; then kill "$test_pid" 2>/dev/null || true; fi

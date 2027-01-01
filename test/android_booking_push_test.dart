@@ -21,6 +21,22 @@ const _message = RemoteMessage(
 
 void main() {
   group('booking push payload', () {
+    test('a delayed delivery can still navigate without a stale alert', () {
+      const details = BookingEventDetails(
+        event: BookingAlertEvent(
+          eventId: _eventId,
+          entity: 'appointments',
+          bookingId: 'moved',
+          clinicId: 'A',
+          revision: 1,
+        ),
+        booking: {'id': 'moved', 'status': 'pending', 'time': '09:30'},
+        trayEligible: false,
+      );
+      expect(bookingNotificationCopy(details), isNull);
+      expect(details.booking['id'], 'moved');
+    });
+
     test('accepts only a UUID event id for tap routing', () {
       expect(
         bookingEventIdFromPushData(const {

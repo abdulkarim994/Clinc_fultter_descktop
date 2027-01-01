@@ -338,6 +338,7 @@ class SupabaseBookingAlertsTransport implements BookingAlertsRepository {
       throw const FormatException('booking details missing');
     }
     return BookingEventDetails(
+      trayEligible: data['tray_eligible'] != false,
       event: BookingAlertEvent.fromJson(data['event'] as Map),
       booking: Map.unmodifiable(
         Map<String, Object?>.from(data['booking'] as Map),

@@ -44,7 +44,8 @@ BookingNotice? bookingNotificationCopy(BookingEventDetails details) {
   final event = details.event;
   final status = booking[event.entity == 'queue_patients' ? 'state' : 'status'];
   final cancelled = event.bookingStatus == 'cancelled';
-  if (event.isRead ||
+  if (!details.trayEligible ||
+      event.isRead ||
       cancelled != (status == 'cancelled') ||
       const {'completed', 'done', 'no_show', 'archived'}.contains(status)) {
     return null;

@@ -271,7 +271,14 @@ class BookingAlertPage {
 }
 
 class BookingEventDetails {
-  const BookingEventDetails({required this.event, required this.booking});
+  const BookingEventDetails({
+    required this.event,
+    required this.booking,
+    this.trayEligible = true,
+  });
+
+  /// Checked in the clinic's time zone at fetch time, independent of tap access.
+  final bool trayEligible;
   final BookingAlertEvent event;
 
   /// Current booking, obtained only after the server checks current membership.

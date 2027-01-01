@@ -11,9 +11,11 @@ c.execute("select to_regnamespace('auth') is null and current_database()='clinic
 assert c.fetchone()[0], "Requires empty disposable database"
 c.execute(Path('supabase/tests/fixtures/booking_delivery_local.sql.inc').read_text())
 c.execute('create table app_private.clinic_close_zones(tenant_id uuid,clinic_key text,zone text)')
-for version in ['0144','0145','0147','20270101032000','20270101034000','20270101102000']:
+for version in ['0144','0145','0147','20270101032000','20270101034000','20270101102000','20270101103000']:
     if version=='20270101032000':
         c.execute('create schema clinic_rpc_v5; alter function public.get_owner_booking_alerts_v2(text,text[]) set schema clinic_rpc_v5; alter function clinic_rpc_v5.get_owner_booking_alerts_v2(text,text[]) rename to f2_get_owner_booking_alerts_v2')
+    if version=='20270101103000':
+        c.execute('alter function public.get_booking_event_details(uuid) set schema clinic_rpc_v5; alter function clinic_rpc_v5.get_booking_event_details(uuid) rename to f1_get_booking_event_details')
     if version=='20270101102000':
         for name,args in [('ack_booking_events_delivered','uuid[],text'),('mark_booking_push_received','uuid,uuid')]:
             c.execute(f'alter function public.{name}({args}) set schema clinic_rpc_v5; alter function clinic_rpc_v5.{name}({args}) rename to f2_{name}')
@@ -43,6 +45,14 @@ set local request.jwt.claim.sub='00000000-0000-0000-0000-000000000002';
 select clinic_rpc_v5.f2_ack_booking_events_delivered(array(select event_id from app_private.booking_events),'inbox')
 """)
 assert c.fetchone()[0]['acked']==[]
+def tray():
+    c.execute('select clinic_rpc_v5.f1_get_booking_event_details(event_id) from app_private.booking_events order by event_seq')
+    return [d['tray_eligible'] for (d,) in c.fetchall()]
+assert tray()==[True]
+c.execute("update public.sync_rows set payload=payload||jsonb_build_object('date',current_date+1) where id='0'")
+assert tray()==[False]
+c.execute("update public.sync_rows set payload=payload||jsonb_build_object('date',current_date) where id='0'")
+assert tray()==[True]
 c.execute('select clinic_rpc_v5.f2_mark_booking_push_received(event_id,gen_random_uuid()) from app_private.booking_events')
 assert not c.fetchone()[0]['received']
 c.execute('select delivered_at from app_private.booking_event_recipients')
@@ -53,6 +63,7 @@ c.execute("""
 select public.read_booking_batch_v9(array(select event_id from app_private.booking_events))
 """)
 assert len(c.fetchone()[0]['read'])==1
+assert tray()==[False]
 c.execute("""
 set local request.jwt.claim.sub='00000000-0000-0000-0000-000000000001';
 update public.sync_rows set payload=payload||'{"status":"cancelled"}' where id='0';
@@ -61,6 +72,8 @@ select clinic_rpc_v5.f2_get_owner_booking_alerts_v2('appointments',array['0'])
 """)
 assert c.fetchone()[0]['events'][0]['status']=='sent'
 assert events()==[('created',1),('cancelled',1)]
+c.execute("set local request.jwt.claim.sub='00000000-0000-0000-0000-000000000002'")
+assert tray()==[False,True]
 c.execute("""
 select count(*),bool_and(b.private and b.topic='clinic-inbox:'||o.recipient_id::text
    and o.event_id::text=b.payload->>'event_id'
