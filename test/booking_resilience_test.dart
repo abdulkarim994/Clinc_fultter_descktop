@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:dental_clinic_flutter/core/utils/js_compat.dart'
     show getCurrentDate;
 import 'package:dental_clinic_flutter/data/cloud/booking_alerts_transport.dart';
-import 'package:dental_clinic_flutter/data/sync/booking_alert_event.dart';
 import 'package:dental_clinic_flutter/data/sync/feature_flags.dart';
 import 'package:dental_clinic_flutter/data/sync/push.dart';
 import 'package:dental_clinic_flutter/data/sync/transport.dart';
@@ -54,6 +53,14 @@ class _SlowServer extends FakeSyncServer {
 class _Reads implements BookingAlertsRepository {
   bool offline = true;
   final calls = <String>[];
+  final received = <String>[];
+  @override
+  Future<Set<String>> markReceivedMany(List<String> ids) async {
+    if (offline) throw TimeoutException('unavailable');
+    received.addAll(ids);
+    return ids.toSet();
+  }
+
   @override
   Future<BookingReadReceipt> markRead(String id, int revision) async {
     calls.add('$id-$revision');
@@ -119,7 +126,7 @@ void main() {
       final d = Device('reads', FakeSyncServer());
       addTearDown(d.dispose);
       final repo = _Reads();
-      BookingReadQueue open() => BookingReadQueue(
+      BookingAckQueue open() => BookingAckQueue(
         repo,
         db: d.db,
         uid: 'actor',
@@ -157,8 +164,8 @@ void main() {
       addTearDown(d.dispose);
       d.db.setOwnerUid('actor');
       final repo = _Reads()..offline = false;
-      BookingReadQueue open() =>
-          BookingReadQueue(repo, db: d.db, uid: 'actor', storageKey: 'slow');
+      BookingAckQueue open() =>
+          BookingAckQueue(repo, db: d.db, uid: 'actor', storageKey: 'slow');
       final today = getCurrentDate();
       final first = open();
       first.rememberDisplayed({
@@ -198,6 +205,33 @@ void main() {
     },
   );
 
+  test(
+    'Windows tray retry across restarts is delivery, never a read',
+    () async {
+      final d = Device('tray', FakeSyncServer());
+      addTearDown(d.dispose);
+      d.db.setOwnerUid('actor');
+      final repo = _Reads();
+      BookingAckQueue open() => BookingAckQueue(
+        repo,
+        db: d.db,
+        uid: 'actor',
+        storageKey: 'tray',
+        deliveryOnly: true,
+      );
+      final first = open();
+      first.delivered('posted');
+      await Future<void>.delayed(Duration.zero);
+      first.dispose();
+      repo.offline = false;
+      final next = open();
+      addTearDown(next.dispose);
+      await Future<void>.delayed(Duration.zero);
+      expect(repo.received, ['posted']);
+      expect(repo.calls, isEmpty);
+      expect(next.pending, isEmpty);
+    },
+  );
   for (final lose in [false, true]) {
     test(
       'new booking bypasses a stalled read, lost response = $lose',
@@ -217,8 +251,9 @@ void main() {
         s.dropReply = lose;
         d.engine.startEngine();
         d.ctx.onLedgerReceipt = (entities) {
-          if (entities.contains('appointments') && !receipt.isCompleted)
+          if (entities.contains('appointments') && !receipt.isCompleted) {
             receipt.complete();
+          }
         };
         unawaited(d.sync());
         await s.started.future.timeout(const Duration(seconds: 2));

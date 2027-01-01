@@ -33,6 +33,7 @@ class ClinicDeliveryAcker with WidgetsBindingObserver {
     this.onEvents,
     this.onWake,
     this.post,
+    this.onPosted,
   });
   final BookingAlertsRepository repository;
   final Duration poll;
@@ -40,6 +41,7 @@ class ClinicDeliveryAcker with WidgetsBindingObserver {
   final void Function(List<BookingAlertEvent>)? onEvents;
   final VoidCallback? onWake;
   final Future<bool> Function(BookingAlertEvent)? post;
+  final void Function(String eventId)? onPosted;
   StreamSubscription<void>? _sub;
   Timer? _timer, _retry;
   int _failures = 0;
@@ -110,7 +112,12 @@ class ClinicDeliveryAcker with WidgetsBindingObserver {
             }
             try {
               if (await post!(event) && !_disposed) {
-                _confirmed.add(event.eventId);
+                final handler = onPosted;
+                if (handler == null) {
+                  _confirmed.add(event.eventId);
+                } else {
+                  handler(event.eventId);
+                }
               }
             } catch (e) {
               onError?.call(e);
@@ -260,16 +267,42 @@ final clinicDeliveryAckerProvider =
       final desktop = Platform.isWindows
           ? _WindowsBookingNotifications.instance
           : null;
+      final deliveries = desktop == null
+          ? null
+          : BookingAckQueue(
+              repository,
+              uid: auth.user.uid,
+              db: ref.exists(localDbProvider)
+                  ? ref.read(localDbProvider)
+                  : null,
+              storageKey:
+                  'booking.tray.v10.${auth.user.uid}.${access.tenant}.${access.epoch}.${access.permission}',
+              deliveryOnly: true,
+            );
       var disposed = false;
       StreamSubscription<Map<String, dynamic>>? signals;
       final posted = <String>{};
       Future<bool> showWindows(String eventId) async {
         if (disposed || desktop == null || !posted.add(eventId)) return false;
         try {
-          final details = await repository.getEventDetails(eventId);
-          if (disposed) return false;
-          if (posted.length > 256) posted.remove(posted.first);
-          return await desktop.post(details, () => !disposed);
+          for (final delay in [0, 1, 3]) {
+            if (delay != 0) {
+              await Future<void>.delayed(Duration(seconds: delay));
+            }
+            if (disposed) return false;
+            BookingEventDetails details;
+            try {
+              details = await repository.getEventDetails(eventId);
+            } on BookingAlertsException catch (e) {
+              if (e.code == 'offline' || (e.statusCode ?? 0) >= 500) continue;
+              rethrow;
+            }
+            if (disposed) return false;
+            if (posted.length > 256) posted.remove(posted.first);
+            return await desktop.post(details, () => !disposed);
+          }
+          posted.remove(eventId);
+          return false;
         } catch (_) {
           posted.remove(eventId);
           return false;
@@ -291,17 +324,14 @@ final clinicDeliveryAckerProvider =
           signals = repository.traySignals.listen((data) async {
             final id = bookingEventIdFromPushData(data);
             if (id == null || !await showWindows(id) || disposed) return;
-            try {
-              await repository.markReceivedMany([id]);
-            } catch (_) {
-              // No local read is inferred on an unavailable connection.
-            }
+            deliveries?.delivered(id);
           });
         }
       }
       final monitor = ClinicDeliveryAcker(
         repository,
         poll: const Duration(seconds: 15),
+        onPosted: deliveries?.delivered,
         onEvents: (events) {
           if (disposed ||
               !ref.mounted ||
@@ -329,6 +359,7 @@ final clinicDeliveryAckerProvider =
         ref.listen(onlineProvider, (before, online) {
           if (online && before != true && !disposed) {
             reads?.resume();
+            deliveries?.resume();
             unawaited(monitor.sync());
           }
         });
@@ -336,6 +367,7 @@ final clinicDeliveryAckerProvider =
       ref.onDispose(() {
         disposed = true;
         signals?.cancel();
+        deliveries?.dispose();
         desktop?.detach(open);
         monitor.dispose();
         stream.close();
@@ -361,12 +393,13 @@ final _bookingAccess = Provider<({String tenant, int epoch, int permission})?>((
 
 /// Persist only opaque, already observed event revisions. Retrying a failed
 /// read cannot turn a later cancellation blue. A new scope gets a new queue.
-class BookingReadQueue {
-  BookingReadQueue(
+class BookingAckQueue {
+  BookingAckQueue(
     this.repo, {
     this.db,
     required this.uid,
     required this.storageKey,
+    this.deliveryOnly = false,
   }) {
     if (db != null && db!.getOwnerUid() == uid) {
       final saved = getMetaJson<Map>(db!, storageKey, const {});
@@ -374,7 +407,7 @@ class BookingReadQueue {
         if (e.key is String && e.value is int) pending[e.key] = e.value;
       }
     }
-    if (db != null && db!.getOwnerUid() == uid) {
+    if (!deliveryOnly && db != null && db!.getOwnerUid() == uid) {
       final saved = getMetaJson<Map>(db!, '$storageKey.displayed', const {});
       if (saved['day'] == _day && saved['rows'] is Map) {
         for (final entry in (saved['rows'] as Map).entries) {
@@ -390,6 +423,7 @@ class BookingReadQueue {
   final BookingAlertsRepository repo;
   final LocalDb? db;
   final String uid, storageKey;
+  final bool deliveryOnly;
   final pending = <String, int>{};
   final claimed = <String>{};
   bool _disposed = false, _busy = false;
@@ -464,8 +498,17 @@ class BookingReadQueue {
     return {for (final e in confirmed) e.bookingId};
   }
 
+  // A confirmed Windows tray entry has its own durable queue. It must
+  // never be replayed through the read RPC, even after a restart.
+  void delivered(String eventId) {
+    if (!deliveryOnly || _disposed || !claimed.add(eventId)) return;
+    pending[eventId] = 0;
+    _save();
+    resume();
+  }
+
   void enqueue(List<BookingAlertEvent> events) {
-    if (_disposed) return;
+    if (deliveryOnly || _disposed) return;
     for (final e in events) {
       if (claimed.add(e.eventId)) pending[e.eventId] = e.revision;
     }
@@ -485,8 +528,12 @@ class BookingReadQueue {
       while (!_disposed && pending.isNotEmpty) {
         final batch = pending.keys.take(100).toList();
         final source = repo;
-        if (source is SupabaseBookingAlertsTransport) {
-          final confirmed = await source.readBatch(batch);
+        if (deliveryOnly || source is SupabaseBookingAlertsTransport) {
+          final confirmed = deliveryOnly
+              ? await source.markReceivedMany(batch)
+              : await (source as SupabaseBookingAlertsTransport).readBatch(
+                  batch,
+                );
           if (_disposed) return;
           // A completed response omits events the caller can no longer access.
           for (final id in batch) {
@@ -524,14 +571,14 @@ class BookingReadQueue {
   }
 }
 
-final _readQueue = Provider<BookingReadQueue?>((ref) {
+final _readQueue = Provider<BookingAckQueue?>((ref) {
   ref.watch(accountEpochProvider);
   final access = ref.watch(_bookingAccess);
   final auth = ref.watch(authProvider);
   final repo = ref.watch(bookingAlertsRepositoryProvider);
   if (access == null || auth is! SignedIn || repo == null) return null;
   final uid = auth.user.uid;
-  final queue = BookingReadQueue(
+  final queue = BookingAckQueue(
     repo,
     uid: uid,
     db: ref.exists(localDbProvider) ? ref.read(localDbProvider) : null,
