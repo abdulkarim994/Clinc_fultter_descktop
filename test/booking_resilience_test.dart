@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:dental_clinic_flutter/core/utils/js_compat.dart'
+    show getCurrentDate;
 import 'package:dental_clinic_flutter/data/cloud/booking_alerts_transport.dart';
 import 'package:dental_clinic_flutter/data/sync/booking_alert_event.dart';
 import 'package:dental_clinic_flutter/data/sync/feature_flags.dart';
@@ -148,6 +150,54 @@ void main() {
       expect(open().pending, isEmpty);
     },
   );
+  test(
+    'late inbox after restart acknowledges only the rendered clinic and version',
+    () async {
+      final d = Device('delay', FakeSyncServer());
+      addTearDown(d.dispose);
+      d.db.setOwnerUid('actor');
+      final repo = _Reads()..offline = false;
+      BookingReadQueue open() =>
+          BookingReadQueue(repo, db: d.db, uid: 'actor', storageKey: 'slow');
+      final today = getCurrentDate();
+      final first = open();
+      first.rememberDisplayed({
+        first.displayKey('appointments', 'b', 'A', false): 9,
+      }, today);
+      first.dispose();
+      final reopened = open();
+      addTearDown(reopened.dispose);
+      BookingAlertEvent event(
+        String id, {
+        String clinic = 'A',
+        int seq = 8,
+        String status = 'scheduled',
+      }) => BookingAlertEvent(
+        eventId: id,
+        entity: 'appointments',
+        bookingId: 'b',
+        clinicId: clinic,
+        revision: seq,
+        bookingDate: today,
+        bookingStatus: status,
+      );
+      expect(
+        reopened.resolveDisplayed([
+          event('other-clinic', clinic: 'B'),
+          event('future', seq: 10),
+          event('cancel', status: 'cancelled'),
+        ]),
+        isEmpty,
+      );
+      expect(repo.calls, isEmpty);
+      expect(reopened.resolveDisplayed([event('seen')]), {'b'});
+      await Future<void>.delayed(Duration.zero);
+      expect(repo.calls, ['seen-8']);
+      expect(reopened.resolveDisplayed([event('seen')]), isEmpty);
+      expect(open().resolveDisplayed([event('seen')]), isEmpty);
+    },
+  );
+
   for (final lose in [false, true]) {
     test(
       'new booking bypasses a stalled read, lost response = $lose',

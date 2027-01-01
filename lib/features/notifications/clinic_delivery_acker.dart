@@ -303,6 +303,18 @@ final clinicDeliveryAckerProvider =
         repository,
         poll: const Duration(seconds: 15),
         onEvents: (events) {
+          if (disposed ||
+              !ref.mounted ||
+              !identical(reads, ref.read(_readQueue))) {
+            return;
+          }
+          final late = reads?.resolveDisplayed(events) ?? const <String>{};
+          if (late.isNotEmpty) {
+            ref.read(newBookingBadgeProvider.notifier).state = {
+              ...ref.read(newBookingBadgeProvider),
+              ...late,
+            };
+          }
           reads?.resume();
           stream.add(events);
         },
@@ -362,6 +374,16 @@ class BookingReadQueue {
         if (e.key is String && e.value is int) pending[e.key] = e.value;
       }
     }
+    if (db != null && db!.getOwnerUid() == uid) {
+      final saved = getMetaJson<Map>(db!, '$storageKey.displayed', const {});
+      if (saved['day'] == _day && saved['rows'] is Map) {
+        for (final entry in (saved['rows'] as Map).entries) {
+          if (entry.key is String && entry.value is int) {
+            _displayed[entry.key] = entry.value;
+          }
+        }
+      }
+    }
     claimed.addAll(pending.keys);
     resume();
   }
@@ -377,6 +399,69 @@ class BookingReadQueue {
     if (!_disposed && db != null && db!.getOwnerUid() == uid) {
       setMetaValue(db!, storageKey, jsonEncode(pending), uid);
     }
+  }
+
+  // A user can leave the schedule before the event lookup finishes. Remember
+  // only visible server revisions, never names, services or unconfirmed rows.
+  final _displayed = <String, int>{};
+  String _day = getCurrentDate();
+
+  void _saveDisplayed() {
+    if (!_disposed && db != null && db!.getOwnerUid() == uid) {
+      setMetaValue(
+        db!,
+        '$storageKey.displayed',
+        jsonEncode({'day': _day, 'rows': _displayed}),
+        uid,
+      );
+    }
+  }
+
+  String displayKey(String entity, String id, String clinic, bool cancelled) =>
+      jsonEncode([entity, id, clinic, cancelled]);
+
+  void rememberDisplayed(Map<String, int> rows, String day) {
+    if (_disposed || day != getCurrentDate()) return;
+    if (_day != day) {
+      _displayed.clear();
+      _day = day;
+    }
+    var changed = false;
+    for (final row in rows.entries) {
+      if ((_displayed[row.key] ?? 0) >= row.value) continue;
+      _displayed[row.key] = row.value;
+      changed = true;
+    }
+    if (changed) _saveDisplayed();
+  }
+
+  Set<String> resolveDisplayed(List<BookingAlertEvent> events) {
+    if (_disposed || _displayed.isEmpty || _day != getCurrentDate()) return {};
+    final confirmed = <BookingAlertEvent>[];
+    var changed = false;
+    for (final event in events) {
+      final key = displayKey(
+        event.entity,
+        event.bookingId,
+        event.clinicId,
+        event.bookingStatus == 'cancelled',
+      );
+      final seq = _displayed[key];
+      if (seq == null ||
+          event.bookingDate != _day ||
+          event.revision > seq ||
+          event.revision <= 0) {
+        continue;
+      }
+      if (!event.isReadByMe && !claimed.contains(event.eventId)) {
+        confirmed.add(event);
+      }
+      _displayed.remove(key);
+      changed = true;
+    }
+    if (confirmed.isNotEmpty) enqueue(confirmed);
+    if (changed) _saveDisplayed();
+    return {for (final e in confirmed) e.bookingId};
   }
 
   void enqueue(List<BookingAlertEvent> events) {
@@ -469,8 +554,9 @@ void observeVisibleBookings(
       ModalRoute.of(ref.context)?.isCurrent == false) {
     return;
   }
-  final page = ref.watch(clinicDeliveryAckerProvider).asData?.value;
-  if (page == null || page.isEmpty) return;
+  final page =
+      ref.watch(clinicDeliveryAckerProvider).asData?.value ??
+      const <BookingAlertEvent>[];
   final uid = ref.watch(authProvider);
   if (uid is! SignedIn) return;
   final today = getCurrentDate();
@@ -481,21 +567,50 @@ void observeVisibleBookings(
   final queue = ref.watch(_readQueue);
   if (queue == null) return;
   final claimed = queue.claimed;
+  final observed = <String, int>{};
+  for (final entry in display.entries) {
+    final row = entry.value;
+    final seq = row['server_seq'];
+    final clinic = row['clinic_id'];
+    if (seq is! int ||
+        seq <= 0 ||
+        clinic is! String ||
+        !member!.clinics.contains(clinic) ||
+        row['_dirty'] == 1 ||
+        row['_src'] == 'rec' ||
+        row['isBreak'] == true) {
+      continue;
+    }
+    observed[queue.displayKey(
+          entity,
+          entry.key,
+          clinic,
+          row[entity == 'queue_patients' ? 'state' : 'status'] == 'cancelled',
+        )] =
+        seq;
+  }
   final unseen = page.where((e) {
     final row = display[e.bookingId];
     if (row == null ||
         e.entity != entity ||
-        e.isReadByMe ||
-        claimed.contains(e.eventId) ||
         e.bookingDate != today ||
         !member!.clinics.contains(e.clinicId)) {
       return false;
     }
     // Never read a cancellation before the corresponding row has arrived.
-    return (e.bookingStatus == 'cancelled') ==
-        ((row['status'] ?? row['state']) == 'cancelled');
+    final cancelled = e.bookingStatus == 'cancelled';
+    final status = row[entity == 'queue_patients' ? 'state' : 'status'];
+    if (cancelled != (status == 'cancelled') ||
+        (row['clinic_id'] != null && row['clinic_id'] != e.clinicId) ||
+        (row['server_seq'] is int && (row['server_seq'] as int) < e.revision)) {
+      return false;
+    }
+    observed.remove(
+      queue.displayKey(entity, e.bookingId, e.clinicId, cancelled),
+    );
+    return !e.isReadByMe && !claimed.contains(e.eventId);
   }).toList();
-  if (unseen.isEmpty) return;
+  if (unseen.isEmpty && observed.isEmpty) return;
   WidgetsBinding.instance.addPostFrameCallback((_) async {
     if (!ref.context.mounted ||
         !bookingAlertsSessionAllowed(ref, uid.user.uid, member?.epoch) ||
@@ -504,6 +619,20 @@ void observeVisibleBookings(
         ModalRoute.of(ref.context)?.isCurrent == false ||
         !identical(queue, ref.read(_readQueue))) {
       return;
+    }
+    if (observed.isNotEmpty) {
+      queue.rememberDisplayed(observed, today);
+      // The lookup can have completed between build and the displayed frame.
+      final latest = ref.read(clinicDeliveryAckerProvider).asData?.value;
+      if (latest != null && !identical(page, latest)) {
+        final late = queue.resolveDisplayed(latest);
+        if (late.isNotEmpty) {
+          ref.read(newBookingBadgeProvider.notifier).state = {
+            ...ref.read(newBookingBadgeProvider),
+            ...late,
+          };
+        }
+      }
     }
     final batch = unseen.where((e) => !claimed.contains(e.eventId)).toList();
     if (batch.isEmpty) return;
