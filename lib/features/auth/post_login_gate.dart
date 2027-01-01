@@ -183,6 +183,8 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
   int _welcomeRevision = 0;
   int _decision = 0;
   bool _membershipFailure = false;
+  Timer? _membershipRetry;
+  int _membershipRetries = 0;
   _StartupAttempt? _startup;
   // إعدادات وصلت أثناء الاستعادة ليست دليلاً محلياً سابقاً عند إعادة المحاولة.
   ({String uid, LocalDb db, int epoch, bool complete})? _localSetupEvidence;
@@ -478,6 +480,7 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
 
   @override
   void dispose() {
+    _membershipRetry?.cancel();
     _cancelStartup();
     WidgetsBinding.instance.removeObserver(this);
     _pokeSub?.cancel();
@@ -617,7 +620,28 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
   }
 
   /// القرار على الإقلاع — توأم onMounted في الأصل.
+  // MembershipController has already checked local_actor_uid, revocation
+  // and scope holds. Only the calendar uses the longer offline lease.
+  bool _canResumeCalendar() {
+    final access = ref.read(membershipProvider);
+    final member = access.membership;
+    final last = access.lastRenewedAt;
+    if (member == null || !member.active || !member.isClinicScoped ||
+        member.clinics.isEmpty || member.leaseDays <= 0 || last == null ||
+        access.locked || ref.read(authProvider.notifier).justLoggedIn) {
+      return false;
+    }
+    final now = ref.read(membershipClockProvider)();
+    final r = _r;
+    return !now.isBefore(last) &&
+        now.difference(last) < Duration(days: member.leaseDays) &&
+        r.uid.isNotEmpty && r.db.getOwnerUid() == r.uid &&
+        (int.tryParse('${getMetaValue(r.db, cursorKey)}') ?? 0) > 0 &&
+        '${getMetaValue(r.db, pullResumeKey) ?? ''}'.isEmpty;
+  }
+
   Future<void> _decide() async {
+    _membershipRetry?.cancel();
     _cancelStartup();
     final decision = ++_decision;
     final initial = _r;
@@ -629,8 +653,8 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
     if (ref.read(membershipTransportProvider) != null) {
       final before = ref.read(membershipProvider);
       final controller = ref.read(membershipProvider.notifier);
-      if (retryMembership || before.membership == null || before.locked ||
-          before.permissionLeaseExpired || controller.renewing) {
+      if (!_canResumeCalendar() && (retryMembership || before.membership == null ||
+          before.locked || before.permissionLeaseExpired || controller.renewing)) {
         setState(() {
           _state = _GateState.verifying;
           _verifyError = '';
@@ -650,7 +674,8 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
       }
       final access = ref.read(membershipProvider);
       final m = access.membership;
-      if (m == null || !m.active || access.locked || access.permissionLeaseExpired ||
+      if (m == null || !m.active || access.locked ||
+          (access.permissionLeaseExpired && !_canResumeCalendar()) ||
           initial.db.getOwnerUid() != initial.uid ||
           (m.isOwner && m.tenantId != initial.uid) ||
           (m.isClinicScoped && m.clinics.isEmpty)) {
@@ -665,8 +690,18 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
                   ? 'لم يتم تعيين عيادة لهذا الحساب. راجع مدير المركز.'
                   : 'تعذر التحقق من صلاحيات الحساب. تحقق من الاتصال وأعد المحاولة.';
         });
+        if (!access.revoked && !access.scopeHeld && _membershipRetries < 3 &&
+            (m == null || (m.active && (!m.isClinicScoped || m.clinics.isNotEmpty)))) {
+          _membershipRetry = Timer(Duration(seconds: 2 << _membershipRetries++), () {
+            if (mounted && decision == _decision && _membershipFailure &&
+                identical(ref.read(authProvider), actor)) {
+              unawaited(_decide());
+            }
+          });
+        }
         return;
       }
+      _membershipRetries = 0;
     }
     final scoped = ref.read(membershipProvider).membership?.isClinicScoped == true;
     final evidence = _localSetupEvidence;
@@ -688,6 +723,19 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
     _refreshAllCaches();
     _resetUiState();
     if (!scoped && _resumeConfiguredSessionFromCache()) return;
+    if (scoped && _canResumeCalendar()) {
+      final license = ref.read(licenseServiceProvider);
+      if (!license.hasCloudTransport || license.hasCachedSnapshot) {
+        final snapshot = license.evaluateCached();
+        if (snapshot.allowed || snapshot.readOnlyEntry) {
+          _license = snapshot;
+          ref.read(currentLicenseProvider.notifier).state = snapshot;
+          _enterAssignedClinic(attempt);
+          unawaited(_refreshCachedSecurity(attempt));
+          return;
+        }
+      }
+    }
     // إصلاح تبديل الحساب (حرج): بذر حصة/استهلاك الحساب الحالي من الخادم فور
     // العبور. خريطة الأحجام المحلية فارغةٌ لحسابٍ جديد على الجهاز نفسه، فلولا
     // هذا البذر لظهر حسابٌ ممتلئ على الخادم فارغاً محلياً وسُمح له بالرفع.
@@ -790,7 +838,8 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
     final access = ref.read(membershipProvider);
     final member = access.membership;
     if (member == null || !member.active || !member.isClinicScoped ||
-        member.clinics.isEmpty || access.locked || access.permissionLeaseExpired ||
+        member.clinics.isEmpty || access.locked ||
+          (access.permissionLeaseExpired && !_canResumeCalendar()) ||
         attempt.db.getOwnerUid() != attempt.uid) {
       setState(() {
         _membershipFailure = true;
@@ -810,6 +859,9 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
       ref.read(lockedProvider.notifier).state = true;
     }
     _goHome();
+    if (access.permissionLeaseExpired) {
+      unawaited(ref.read(membershipProvider.notifier).renewIfDue(force: true));
+    }
     final load = _startStartupLoad(attempt);
     if (cold) {
       unawaited(load.ready.future.then((ready) {

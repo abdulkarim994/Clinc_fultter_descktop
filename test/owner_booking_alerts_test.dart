@@ -308,6 +308,30 @@ void main() {
     await _dispose(tester, repo);
   });
 
+  testWidgets('a partial refresh and late grey snapshots never erase a read check',
+      (tester) async {
+    final repo = _Repository()..events = [_event(read: true)];
+    await tester.pumpWidget(_app(repo, compact: true));
+    await tester.pumpAndSettle();
+    for (final page in <List<BookingAlertEvent>>[[], [_event()], [_event(deliveryState: 'received')]]) {
+      repo.events = page;
+      repo.changes.add(null);
+      await tester.pump();
+      await tester.pumpAndSettle();
+      expect(tester.widget<Icon>(find.byIcon(Icons.done_all_rounded)).color,
+          const Color(0xFF34B7F1));
+    }
+    expect(repo.calls.length, 4);
+    repo.events = [const BookingAlertEvent(
+        eventId:'new',entity:'appointments',bookingId:'a',clinicId:'clinic',
+        revision:2,bookingStatus:'cancelled',status:'sent')];
+    repo.changes.add(null);
+    await tester.pump();
+    await tester.pumpAndSettle();
+    expect(find.byIcon(Icons.done_rounded), findsOneWidget);
+    await _dispose(tester,repo);
+  });
+
   testWidgets('offline preserves the last confirmed blue receipt', (
     tester,
   ) async {

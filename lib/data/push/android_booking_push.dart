@@ -5,6 +5,9 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io' show Platform;
 import 'dart:math';
+import 'dart:typed_data';
+import 'package:pointycastle/export.dart'
+    show AESEngine, AEADParameters, GCMBlockCipher, KeyParameter;
 
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
@@ -50,6 +53,10 @@ BookingNotice? bookingNotificationCopy(BookingEventDetails details) {
       const {'completed', 'done', 'no_show', 'archived'}.contains(status)) {
     return null;
   }
+  return _formatNotice(booking, cancelled);
+}
+
+BookingNotice _formatNotice(Map<String, Object?> booking, bool cancelled) {
   final subject = bookingSubjectLine(booking) ?? 'حجز';
   final raw = (booking['time'] ?? booking['est_time'] ?? '').toString();
   final match = RegExp(
@@ -64,9 +71,42 @@ BookingNotice? bookingNotificationCopy(BookingEventDetails details) {
   return (title: cancelled ? 'إلغاء موعد · $subject' : subject, body: label);
 }
 
-// Only opaque identifiers travel over FCM. Fetch details under the recipient's
-// current session, including from the background isolate. Never rotate a refresh
-// token here (the authenticated app owns rotation and account changes).
+// The device key never travels via FCM. A message cannot be replayed under
+// another delivery id, or on a device/account with a different key.
+BookingNotice? openBookingNotice(
+  String sealed,
+  String key,
+  String eventId,
+  String deliveryId, {
+  DateTime? now,
+}) {
+  try {
+    final bytes = base64Url.decode(base64Url.normalize(sealed));
+    if (bytes.length <= 28 || bytes.length > 3000) return null;
+    final aes = GCMBlockCipher(AESEngine())
+      ..init(
+        false,
+        AEADParameters(
+          KeyParameter(base64.decode(key)),
+          128,
+          bytes.sublist(0, 12),
+          Uint8List.fromList(utf8.encode('booking10:$eventId:$deliveryId')),
+        ),
+      );
+    final plain = aes.process(bytes.sublist(12));
+    final notice = jsonDecode(utf8.decode(plain)) as Map<String, dynamic>;
+    if ((notice['expires'] as int) * 1000 <=
+        (now ?? DateTime.now()).millisecondsSinceEpoch) {
+      return null;
+    }
+    return _formatNotice(notice, notice['cancelled'] as bool);
+  } catch (_) {
+    return null;
+  }
+}
+
+// Delivery and display use the session already bound to this installation.
+// Never rotate a refresh token in the background isolate.
 @pragma('vm:entry-point')
 Future<void> bookingBackgroundMessage(RemoteMessage message) async {
   if (message.data['schema'] != '9') return;
@@ -98,20 +138,30 @@ Future<void> bookingBackgroundMessage(RemoteMessage message) async {
     if (await _kv.read(_postKey(deliveryId)) == deliveryId) return;
     final platform = _FirebaseAndroidBookingPushPlatform();
     await platform.initLocal((_) {});
-    BookingNotice? notice;
-    try {
-      notice = bookingNotificationCopy(
-        await transport.getEventDetails(eventId),
-      );
-    } on BookingAlertsException catch (e) {
-      if (e.statusCode != 401 && e.code != 'offline') return;
-      // Expired credentials or transient loss of network: no patient content.
-      notice = (
-        title: message.data['booking_status'] == 'cancelled'
-            ? 'إلغاء موعد'
-            : 'تنبيه حجز',
-        body: 'افتح جدول المواعيد للاطلاع على التفاصيل',
-      );
+    final sealed = message.data['sealed'];
+    BookingNotice? notice = sealed is String
+        ? openBookingNotice(
+            sealed,
+            config['noticeKey'] as String? ?? '',
+            eventId,
+            deliveryId,
+          )
+        : null;
+    // Older senders or a just-rotated device key require an authorized lookup.
+    // Never replace a clinical notice with a generic prompt on a failed fetch.
+    if (notice == null) {
+      for (final delay in [0, 1, 2]) {
+        if (delay > 0) await Future<void>.delayed(Duration(seconds: delay));
+        if (await _kv.read(_scopeKey) != scope) return;
+        try {
+          notice = bookingNotificationCopy(
+            await transport.getEventDetails(eventId),
+          );
+          break;
+        } on BookingAlertsException catch (e) {
+          if (e.code != 'offline' && (e.statusCode ?? 0) < 500) return;
+        }
+      }
     }
     if (notice == null || await _kv.read(_scopeKey) != scope) return;
     final id = bookingNotificationId(deliveryId);
@@ -126,18 +176,22 @@ Future<void> bookingBackgroundMessage(RemoteMessage message) async {
       return;
     }
     await _rememberPost(deliveryId);
+    final pendingKey = 'booking.receipt.${session.userId}.$deliveryId';
+    try {
+      await _kv.write(pendingKey, eventId);
+    } catch (_) {}
     for (final delay in [0, 1, 3]) {
       if (delay > 0) await Future<void>.delayed(Duration(seconds: delay));
       if (await _kv.read(_scopeKey) != scope) return;
       try {
         if (await transport.markReceived(eventId, deliveryId: deliveryId)) {
+          await _kv.delete(pendingKey);
           return;
         }
       } on BookingAlertsException catch (e) {
         if (e.statusCode == 401) break;
       }
     }
-    await _kv.write('booking.receipt.${session.userId}.$deliveryId', eventId);
   } catch (_) {
     // A revoked membership or blocked channel cannot generate a receipt.
   } finally {
@@ -517,13 +571,40 @@ class AndroidBookingPushManager {
         final registered = await session.latestRegistration ?? false;
         return registered && _isCurrent(session);
       }
-      if (token == null || token.trim().isEmpty) return false;
+      if (token == null || token.trim().isEmpty) {
+        _retryDevice(session, tokenVersion);
+        return false;
+      }
       final registered = await _registerToken(session, token, tokenVersion);
       return registered && _isCurrent(session);
     } catch (_) {
-      // Registration is retried on the next session/app start and token change.
+      if (session.notificationsAllowed) {
+        _retryDevice(session, session.tokenVersion);
+      }
       return false;
     }
+  }
+
+  void _retryDevice(_BookingPushSession session, int version) {
+    if (!_isCurrent(session) ||
+        version != session.tokenVersion ||
+        _platform is! _FirebaseAndroidBookingPushPlatform) {
+      return;
+    }
+    session.registrationTimer?.cancel();
+    final seconds = [2, 5, 15, 30, 60][session.attempts.clamp(0, 4)];
+    session.attempts++;
+    session.registrationTimer = Timer(Duration(seconds: seconds), () async {
+      if (!_isCurrent(session) || version != session.tokenVersion) return;
+      try {
+        final token = await _platform.getToken();
+        if (token != null && token.trim().isNotEmpty) {
+          await _registerToken(session, token, version);
+          return;
+        }
+      } catch (_) {}
+      _retryDevice(session, version);
+    });
   }
 
   bool _isCurrent(_BookingPushSession session) =>
@@ -545,27 +626,53 @@ class AndroidBookingPushManager {
           return false;
         }
         if (_platform is _FirebaseAndroidBookingPushPlatform) {
+          final oldScope = await _kv.read(_scopeKey);
+          final old = oldScope == null ? null : jsonDecode(oldScope) as Map;
+          final key =
+              (old != null &&
+                      old['uid'] == session.userId &&
+                      old['url'] == session.transport.baseUrl
+                  ? (old['noticeKey'] as String?)
+                  : null) ??
+              base64.encode(
+                List<int>.generate(32, (_) => _random.nextInt(256)),
+              );
+          if (!_isCurrent(session)) return false;
+          session.noticeKey = key;
           await _kv.write(
             _scopeKey,
             jsonEncode({
               'url': session.transport.baseUrl,
               'key': session.transport.anonKey,
               'uid': session.userId,
+              'noticeKey': key,
             }),
           );
           if (!_isCurrent(session)) return false;
           unawaited(_replayReceipts(session));
+          await session.transport.registerNoticeDevice(
+            _serverId(installationId),
+            token,
+            key,
+          );
+        } else {
+          await session.transport.registerInstallation(
+            _serverId(installationId),
+            token,
+          );
         }
-        await session.transport.registerInstallation(
-          _serverId(installationId),
-          token,
-        );
         return _isCurrent(session) && version == session.tokenVersion;
       });
-      return registered &&
-          _isCurrent(session) &&
-          version == session.tokenVersion;
+      if (!registered ||
+          !_isCurrent(session) ||
+          version != session.tokenVersion) {
+        return false;
+      }
+      session.registrationTimer?.cancel();
+      session.attempts = 0;
+      return true;
     } catch (_) {
+      _retryDevice(session, version);
       return false;
     }
   }
@@ -580,19 +687,33 @@ class AndroidBookingPushManager {
   }
 
   String _serverId(String id) =>
-      _platform is _FirebaseAndroidBookingPushPlatform ? 'v9_$id' : id;
+      _platform is _FirebaseAndroidBookingPushPlatform ? 'v10_$id' : id;
 
   Future<void> _replayReceipts(_BookingPushSession session) async {
     final prefix = 'booking.receipt.${session.userId}.';
     try {
-      for (final entry in (await _storage.readAll()).entries) {
+      final saved = await _kv.entriesWithPrefix(prefix);
+      for (final entry in saved.entries) {
         if (!_isCurrent(session)) return;
-        if (!entry.key.startsWith(prefix)) continue;
-        if (await session.transport.markReceived(
-          entry.value,
-          deliveryId: entry.key.substring(prefix.length),
-        )) {
-          await _kv.delete(entry.key);
+        final delivery = entry.key.substring(prefix.length);
+        // A failed or retired event must never block the other receipts.
+        try {
+          final ok = await session.transport.markReceived(
+            entry.value,
+            deliveryId: delivery,
+          );
+          if (!_isCurrent(session)) return;
+          if (ok) {
+            await _kv.delete(entry.key);
+          } else {
+            _acknowledgeReceipt(session, entry.value, delivery);
+          }
+        } on BookingAlertsException catch (e) {
+          if (e.code == 'event_unavailable' || e.code == 'forbidden') {
+            await _kv.delete(entry.key);
+          } else {
+            _acknowledgeReceipt(session, entry.value, delivery);
+          }
         }
       }
     } catch (_) {}
@@ -676,7 +797,22 @@ class AndroidBookingPushManager {
     // Realtime and FCM race for the same delivery. Manual resends get a new ID.
     if (!_isCurrent(session) || !session.notificationsAllowed) return;
     final displayKey = '$eventId:${deliveryId ?? eventId}';
-    if (!session.displayedEvents.add(displayKey)) return;
+    final sealed = message.data['sealed'];
+    final embedded =
+        sealed is String && deliveryId != null && session.noticeKey != null
+        ? openBookingNotice(sealed, session.noticeKey!, eventId, deliveryId)
+        : null;
+    // A realtime wake can be waiting on a failing HTTP call when FCM arrives.
+    // Let the verified payload win, even if the first request is still in flight.
+    final first = session.displayedEvents.add(displayKey);
+    if (!first &&
+        (embedded == null || !session.loadingDetails.contains(displayKey))) {
+      return;
+    }
+    if (embedded == null && message.data['schema'] == '9') {
+      session.loadingDetails.add(displayKey);
+    }
+    if (embedded != null) session.loadingDetails.remove(displayKey);
     // Bound deduplication memory for a long-running clinic session.
     if (session.displayedEvents.length > 128) {
       session.displayedEvents.remove(session.displayedEvents.first);
@@ -684,6 +820,7 @@ class AndroidBookingPushManager {
     // Native IDs identify this display attempt, so a late old show/cancel
     // cannot remove a new session's notification for the same booking event.
     final rich = message.data['schema'] == '9';
+    var posting = false;
     final notificationId = rich
         ? bookingNotificationId(deliveryId ?? eventId)
         : _nextNotificationId++ & 0x7fffffff;
@@ -695,12 +832,20 @@ class AndroidBookingPushManager {
         return;
       }
       final data = Map<String, Object?>.from(message.data);
-      final notice = rich
-          ? bookingNotificationCopy(
-              await session.transport.getEventDetails(eventId),
-            )
-          : (title: bookingPushTitle(data), body: bookingPushBody(data));
+      final notice =
+          embedded ??
+          (rich
+              ? bookingNotificationCopy(
+                  await session.transport.getEventDetails(eventId),
+                )
+              : (title: bookingPushTitle(data), body: bookingPushBody(data)));
+      if (embedded == null &&
+          rich &&
+          !session.loadingDetails.remove(displayKey)) {
+        return;
+      }
       if (!_isCurrent(session) || notice == null) return;
+      posting = true;
       await _platform.showForeground(
         eventId,
         notificationId,
@@ -716,7 +861,14 @@ class AndroidBookingPushManager {
         _acknowledgeReceipt(session, eventId, deliveryId);
       }
     } catch (_) {
-      session.displayedEvents.remove(displayKey);
+      if (posting ||
+          embedded != null ||
+          !rich ||
+          session.loadingDetails.remove(displayKey)) {
+        session.displayedEvents.remove(displayKey);
+      }
+    } finally {
+      if (embedded == null) session.loadingDetails.remove(displayKey);
     }
   }
 
@@ -724,6 +876,9 @@ class AndroidBookingPushManager {
     Duration(seconds: 1),
     Duration(seconds: 3),
     Duration(seconds: 10),
+    Duration(seconds: 30),
+    Duration(seconds: 60),
+    Duration(seconds: 120),
   ];
 
   void _acknowledgeReceipt(
@@ -751,6 +906,14 @@ class AndroidBookingPushManager {
     int attempt,
   ) async {
     if (!_isCurrent(session)) return;
+    final pendingKey = 'booking.receipt.${session.userId}.$deliveryId';
+    final persist = _platform is _FirebaseAndroidBookingPushPlatform;
+    if (attempt == 0 && persist) {
+      try {
+        await _kv.write(pendingKey, eventId);
+      } catch (_) {}
+      if (!_isCurrent(session)) return;
+    }
     var confirmed = false;
     try {
       confirmed = await session.transport.markReceived(
@@ -763,6 +926,11 @@ class AndroidBookingPushManager {
     }
     if (!_isCurrent(session)) return;
     if (confirmed) {
+      if (persist) {
+        try {
+          await _kv.delete(pendingKey);
+        } catch (_) {}
+      }
       session.pendingReceipts.remove(key);
       session.receivedEvents.add(key);
       if (session.receivedEvents.length > 128) {
@@ -770,7 +938,7 @@ class AndroidBookingPushManager {
       }
       return;
     }
-    if (attempt >= _receiptRetryDelays.length) {
+    if (attempt >= (persist ? _receiptRetryDelays.length : 3)) {
       session.pendingReceipts.remove(key);
       return;
     }
@@ -791,6 +959,7 @@ class AndroidBookingPushManager {
         timer.cancel();
       }
       previous.receiptTimers.clear();
+      previous.registrationTimer?.cancel();
       previous.pendingReceipts.clear();
     }
     return previous;
@@ -866,7 +1035,11 @@ class _BookingPushSession {
   final pendingReceipts = <String>{};
   final receiptTimers = <String, Timer>{};
   final displayedEvents = <String>{};
+  final loadingDetails = <String>{};
+  String? noticeKey;
   bool notificationsAllowed = false;
+  Timer? registrationTimer;
+  int attempts = 0;
   int tokenVersion = 0;
   Future<bool>? latestRegistration;
 }

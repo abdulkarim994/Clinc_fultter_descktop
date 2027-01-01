@@ -1435,7 +1435,16 @@ final syncEngineProvider = Provider<SyncEngine>((ref) {
   // متقاربةٌ ⇒ إعادةُ حسابٍ واحدة، وجدولٌ لا يخصّ الشاشةَ لا يُعيد رسمها.
   final pulses = ref.read(syncPulseCoalescerProvider);
   engine.ctx.onLedgerReceipt = (entities) {
-    if (ref.mounted && !engine.ctx.isStaleEpoch) pulses.add(entities);
+    if (!ref.mounted || engine.ctx.isStaleEpoch) return;
+    const bookings = {'appointments', 'queue_patients'};
+    final confirmed = entities.intersection(bookings);
+    if (confirmed.isNotEmpty) {
+      // Clear pending badges at the committed receipt, independently of a
+      // slow or failed history pull and its coalesced UI notifications.
+      applySyncPulse(confirmed, (p) => ref.read(p.notifier).state++);
+    }
+    final other = entities.difference(bookings);
+    if (other.isNotEmpty) pulses.add(other);
   };
   engine.projectionListeners.add((info) {
     if (isConfigClassPulse(info.entities)) {

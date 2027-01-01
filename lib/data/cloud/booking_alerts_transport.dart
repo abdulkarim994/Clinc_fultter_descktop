@@ -82,8 +82,8 @@ class SupabaseBookingAlertsTransport implements BookingAlertsRepository {
 
   // Only actual INSERTs into the delivery outbox signal a tray notification.
   // Broadcast reconnects and calendar invalidations must never alert.
-  final _signals=StreamController<Map<String,dynamic>>.broadcast();
-  Stream<Map<String,dynamic>> get traySignals=>_signals.stream;
+  final _signals = StreamController<Map<String, dynamic>>.broadcast();
+  Stream<Map<String, dynamic>> get traySignals => _signals.stream;
 
   void _validateSessionToken(String? token) {
     if (token == null || token.isEmpty) {
@@ -179,11 +179,16 @@ class SupabaseBookingAlertsTransport implements BookingAlertsRepository {
   }
 
   @override
-  Stream<void> ownerChanges(String ownerId) {
+  Stream<void> ownerChanges(String ownerId) =>
+      ownerUpdates(ownerId).map<void>((_) {});
+
+  /// A clinic edit sends an empty object. Receipt broadcasts identify the
+  /// booking, and only need the small receipt query, never a full sync.
+  Stream<bool> ownerUpdates(String ownerId) {
     if (ownerId.isEmpty ||
         expectedUserId == null ||
         expectedUserId != ownerId) {
-      return const Stream<void>.empty();
+      return const Stream<bool>.empty();
     }
     return _broadcastStream(
       topic: 'owner-booking-alerts:$ownerId',
@@ -198,7 +203,7 @@ class SupabaseBookingAlertsTransport implements BookingAlertsRepository {
     return _broadcastStream(
       topic: 'clinic-inbox:$uid',
       event: 'booking_alert_new',
-    );
+    ).map<void>((_) {});
   }
 
   /// How often the realtime socket token is re-validated. Supabase access
@@ -206,78 +211,104 @@ class SupabaseBookingAlertsTransport implements BookingAlertsRepository {
   /// delivering, which looked like "notifications arrive late".
   static const realtimeTokenRefresh = Duration(minutes: 10);
 
-  Stream<void> _broadcastStream({
+  Stream<bool> _broadcastStream({
     required String topic,
     required String event,
   }) {
-    late final StreamController<void> controller;
+    late final StreamController<bool> controller;
     RealtimeChannel? channel;
-    late final SupabaseClient client;
+    late SupabaseClient client;
     var renewing = false;
     Timer? renew;
     String? lastToken;
     var cancelled = false;
-    controller = StreamController<void>(
-      onListen: () async {
-        try {
-          // This app's authenticated transport owns the access token. Set it
-          // explicitly before joining the private channel so its RLS
-          // identity matches the same user as the RPC calls.
-          final token = await accessToken();
-          if (cancelled || controller.isClosed) return;
-          _validateSessionToken(token);
-          lastToken = token;
-          client = Supabase.instance.client;
-          await client.realtime.setAuth(token);
-          if (cancelled || controller.isClosed) return;
-          channel = client.channel(topic, opts: const RealtimeChannelConfig(private: true));
-          if(event=='booking_alert_new'){
-            channel!.onBroadcast(event:'booking_tray_v9',callback:(payload){
-              if(!cancelled && !controller.isClosed) {
-                final body=payload['payload'];
-                _signals.add(body is Map? Map<String,dynamic>.from(body):payload);
+    Timer? retry;
+    Future<void> connect() async {
+      try {
+        // This app's authenticated transport owns the access token. Set it
+        // explicitly before joining the private channel so its RLS
+        // identity matches the same user as the RPC calls.
+        final token = await accessToken();
+        if (cancelled || controller.isClosed) return;
+        _validateSessionToken(token);
+        lastToken = token;
+        client = Supabase.instance.client;
+        await client.realtime.setAuth(token);
+        if (cancelled || controller.isClosed) return;
+        channel = client.channel(
+          topic,
+          opts: const RealtimeChannelConfig(private: true),
+        );
+        if (event == 'booking_alert_new') {
+          channel!.onBroadcast(
+            event: 'booking_tray_v9',
+            callback: (payload) {
+              if (!cancelled && !controller.isClosed) {
+                final body = payload['payload'];
+                _signals.add(
+                  body is Map ? Map<String, dynamic>.from(body) : payload,
+                );
+              }
+            },
+          );
+        }
+        channel!
+            .onBroadcast(
+              event: event,
+              callback: (data) {
+                if (cancelled || controller.isClosed) return;
+                final payload = data['payload'];
+                final value = payload is Map ? payload : data;
+                controller.add(value['booking_id'] == null);
+              },
+            )
+            .subscribe((status, error) {
+              if (status == RealtimeSubscribeStatus.subscribed &&
+                  !cancelled &&
+                  !controller.isClosed) {
+                controller.add(true);
               }
             });
-          }
-          channel!
-              .onBroadcast(
-                event: event,
-                callback: (_) {
-                  if (!cancelled && !controller.isClosed) controller.add(null);
-                },
-              )
-              .subscribe((status, error) {
-                if (status == RealtimeSubscribeStatus.subscribed &&
-                    !cancelled && !controller.isClosed) {
-                  controller.add(null);
-                }
-              });
-          // Renew the realtime JWT before it expires and tell the consumer to
-          // re-read once, so nothing missed while the socket was stale is lost.
-          renew = Timer.periodic(realtimeTokenRefresh, (_) async {
-            if (renewing || cancelled) return;
-            renewing = true;
-            try {
-              final fresh = await accessToken();
-              if (cancelled || controller.isClosed) return;
-              _validateSessionToken(fresh);
-              if (fresh != lastToken) {
-                await client.realtime.setAuth(fresh);
-                lastToken = fresh;
-                if (!cancelled && !controller.isClosed) controller.add(null);
-              }
-            } catch (_) {
-              // Transient: the next tick retries; RPC polling still works.
-            } finally {
-              renewing = false;
+        // Renew the realtime JWT before it expires and tell the consumer to
+        // re-read once, so nothing missed while the socket was stale is lost.
+        renew = Timer.periodic(realtimeTokenRefresh, (_) async {
+          if (renewing || cancelled) return;
+          renewing = true;
+          try {
+            final fresh = await accessToken();
+            if (cancelled || controller.isClosed) return;
+            _validateSessionToken(fresh);
+            if (fresh != lastToken) {
+              await client.realtime.setAuth(fresh);
+              lastToken = fresh;
+              if (!cancelled && !controller.isClosed) controller.add(true);
             }
-          });
-        } catch (error, stack) {
-          if (!cancelled && !controller.isClosed) controller.addError(error, stack);
+          } catch (_) {
+            // Transient: the next tick retries; RPC polling still works.
+          } finally {
+            renewing = false;
+          }
+        });
+      } catch (error, stack) {
+        if (!cancelled && !controller.isClosed) {
+          controller.addError(error, stack);
+          final previous = channel;
+          channel = null;
+          if (previous != null) {
+            try {
+              await client.removeChannel(previous);
+            } catch (_) {}
+          }
+          if (!cancelled) retry = Timer(const Duration(seconds: 5), connect);
         }
-      },
+      }
+    }
+
+    controller = StreamController<bool>(
+      onListen: connect,
       onCancel: () async {
         cancelled = true;
+        retry?.cancel();
         renew?.cancel();
         final current = channel;
         channel = null;
@@ -316,7 +347,9 @@ class SupabaseBookingAlertsTransport implements BookingAlertsRepository {
     String? next;
     if (raw is List && raw.length >= lim) {
       final seq = (raw.last as Map)['event_seq'];
-      if (raw.length > lim || seq is! int || seq <= 0 ||
+      if (raw.length > lim ||
+          seq is! int ||
+          seq <= 0 ||
           (before != null && seq >= before)) {
         throw const FormatException('invalid booking page boundary');
       }
@@ -348,8 +381,13 @@ class SupabaseBookingAlertsTransport implements BookingAlertsRepository {
 
   Future<Set<String>> readBatch(List<String> eventIds) async {
     if (eventIds.isEmpty) return {};
-    final result=await _rpc('read_booking_batch_v9',{'p_events':eventIds});
-    return (result['read'] as List).whereType<String>().toSet();
+    final result = await _rpc('read_booking_batch_v9', {'p_events': eventIds});
+    final ack = result['read'];
+    if (ack is! List ||
+        ack.any((id) => id is! String || !eventIds.contains(id))) {
+      throw const FormatException('invalid booking read acknowledgement');
+    }
+    return ack.cast<String>().toSet();
   }
 
   @override
@@ -434,6 +472,22 @@ class SupabaseBookingAlertsTransport implements BookingAlertsRepository {
       throw const FormatException(
         'booking alert preference acknowledgement missing',
       );
+    }
+  }
+
+  Future<BookingAlertPage> daySignals() async {
+    final data = await _rpc('booking_signals_v10', const {});
+    return BookingAlertPage(events: _events(data['events']));
+  }
+
+  Future<void> registerNoticeDevice(String id, String token, String key) async {
+    final data = await _rpc('register_booking_device_v10', {
+      'p_installation_id': id,
+      'p_token': token,
+      'p_notice_key': key,
+    });
+    if (data['ok'] != true) {
+      throw const FormatException('device registration failed');
     }
   }
 

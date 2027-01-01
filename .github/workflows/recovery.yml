@@ -10,6 +10,11 @@ on:
       - 'tool/agent/test_recycle_payroll.py'
       - 'tool/agent/test_ledger_booking.py'
       - 'tool/agent/test_booking_events_v9.py'
+      - 'supabase/migrations/*_booking_inbox_load.sql'
+      - 'supabase/migrations/*_booking_notice_keys.sql'
+      - 'supabase/migrations/*_booking_sender_wake.sql'
+      - 'test/booking_resilience_test.dart'
+      - 'test/owner_booking_alerts_test.dart'
       - 'supabase/migrations/*_booking_day_events.sql'
       - 'supabase/migrations/*_booking_tray_signal.sql'
       - 'supabase/migrations/*_booking_tray_receipts.sql'
@@ -101,6 +106,7 @@ jobs:
       - run: flutter pub get
       - run: |
           flutter test --no-pub --no-track-widget-creation --concurrency=3 -r expanded \
+            test/booking_resilience_test.dart test/owner_booking_alerts_test.dart \
             test/m418_patient_delete_xrays_test.dart test/m355c_xray_config_retired_test.dart \
             test/clinic_health_recovery_test.dart test/clinic_trash_relations_test.dart \
             test/phase6*_test.dart test/phase2_record_save_test.dart test/schema_parity_test.dart \

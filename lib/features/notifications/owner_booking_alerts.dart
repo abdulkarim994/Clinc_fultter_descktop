@@ -4,7 +4,8 @@ library;
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:flutter/foundation.dart' show defaultTargetPlatform, TargetPlatform;
+import 'package:flutter/foundation.dart'
+    show defaultTargetPlatform, TargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/legacy.dart' show StateProvider;
@@ -12,6 +13,7 @@ import 'package:flutter_riverpod/legacy.dart' show StateProvider;
 import '../../app/providers.dart';
 import '../../core/utils/js_compat.dart' show getCurrentDate;
 import '../../data/cloud/booking_alerts_transport.dart';
+import 'booking_receipt_cache.dart';
 import 'booking_alerts_screen.dart' show BookingAlertReadBadge;
 
 /// A changed identity discards the previous owner's receipts immediately.
@@ -92,6 +94,15 @@ typedef _BatchRequest = ({
   Object? revision,
 });
 
+final _receiptCache = Provider<BookingReceiptCache?>((ref) {
+  final uid = ref.watch(ownerBookingAlertsSessionProvider);
+  if (uid == null) return null;
+  return BookingReceiptCache(
+    uid,
+    ref.exists(localDbProvider) ? ref.watch(localDbProvider) : null,
+  );
+});
+
 final _batchProvider = FutureProvider.autoDispose
     .family<Map<String, BookingAlertEvent>, _BatchRequest>((
       ref,
@@ -106,31 +117,55 @@ final _batchProvider = FutureProvider.autoDispose
       if (ids.isEmpty) return const {};
       // Poll only while a visible, resumed screen watches this batch. Never issue
       // one request per card, and respect the server's 500-booking request bound.
-      final timer = Timer(const Duration(seconds: 30), ref.invalidateSelf);
-      ref.onDispose(timer.cancel);
-      final events = <String, BookingAlertEvent>{};
+      final cache = ref.watch(_receiptCache);
+      if (cache == null) return const {};
+      final events = cache.load(request.entity, ids);
       for (var start = 0; start < ids.length; start += 500) {
         if (!ref.mounted) return const {};
         final end = (start + 500).clamp(0, ids.length);
         final batch = ids.sublist(start, end);
         final allowed = batch.toSet();
-        for (final event in await repository.getOwnerAlerts(
-          request.entity,
-          batch,
-        )) {
-          if (event.entity == request.entity &&
-              allowed.contains(event.bookingId)) {
-            events[event.bookingId] = event;
-          }
+        final fresh = await repository.getOwnerAlerts(request.entity, batch);
+        if (!ref.mounted ||
+            ref.read(ownerBookingAlertsSessionProvider) != request.session) {
+          return const {};
         }
+        cache.accept(
+          events,
+          fresh.where(
+            (event) =>
+                event.entity == request.entity &&
+                allowed.contains(event.bookingId),
+          ),
+        );
       }
+      // Poll as a fallback to Realtime, never invalidate a slow in-flight RPC.
+      final waiting = events.values.any(
+        (event) => !event.isRead && event.status != 'no_recipients',
+      );
+      final timer = Timer(
+        Duration(seconds: waiting ? 8 : 30),
+        ref.invalidateSelf,
+      );
+      ref.onDispose(timer.cancel);
       return Map.unmodifiable(events);
     });
 
 final _ownerBookingChangesProvider = StreamProvider.autoDispose
-    .family<void, String>((ref, ownerId) {
+    .family<int, String>((ref, ownerId) {
       final repository = ref.watch(bookingAlertsRepositoryProvider);
-      return repository?.ownerChanges(ownerId) ?? const Stream<void>.empty();
+      if (repository == null) return const Stream<int>.empty();
+      final stream = repository is SupabaseBookingAlertsTransport
+          ? repository.ownerUpdates(ownerId)
+          : repository.ownerChanges(ownerId).map((_) => false);
+      // Every wake must be distinct: StreamProvider may coalesce equal nulls.
+      var serial = 0;
+      return stream.map((rowChanged) {
+        if (ref.mounted && rowChanged && ref.exists(syncEngineProvider)) {
+          ref.read(syncEngineProvider).wakeForBookings();
+        }
+        return ++serial;
+      });
     });
 
 class OwnerBookingAlertsScope extends ConsumerStatefulWidget {
@@ -156,6 +191,7 @@ class _OwnerBookingAlertsScopeState
     extends ConsumerState<OwnerBookingAlertsScope>
     with WidgetsBindingObserver {
   bool _resumed = true;
+  Timer? _refresh;
   bool get _isDesktop =>
       defaultTargetPlatform == TargetPlatform.windows ||
       defaultTargetPlatform == TargetPlatform.linux ||
@@ -185,6 +221,7 @@ class _OwnerBookingAlertsScopeState
 
   @override
   void dispose() {
+    _refresh?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -195,6 +232,7 @@ class _OwnerBookingAlertsScopeState
     // only pauses querying. Clearing the displayed receipts here is what made
     // the checks vanish.
     final session = ref.watch(ownerBookingAlertsSessionProvider);
+    final cache = ref.watch(_receiptCache);
     final visible = _resumed && TickerMode.valuesOf(context).enabled;
     final canQuery = session != null && visible && ref.watch(onlineProvider);
     final ids = widget.bookingIds.where((id) => id.isNotEmpty).toSet().toList()
@@ -237,13 +275,26 @@ class _OwnerBookingAlertsScopeState
         };
       }
       _lastRequest = request;
+      _lastEvents = {...?cache?.load(widget.entity, ids), ...?_lastEvents};
     }
     if (canQuery && ids.isNotEmpty) {
       ref.listen(_ownerBookingChangesProvider(session), (previous, next) {
-        if (next.hasValue) {
+        if (!next.hasValue) return;
+        if (ref.read(bookingAlertsRepositoryProvider)
+            is! SupabaseBookingAlertsTransport) {
           ref.invalidate(_batchProvider(request));
-          if(ref.exists(syncEngineProvider)) ref.read(syncEngineProvider).wakeForBookings();
+          return;
         }
+        if (_refresh?.isActive == true) return;
+        _refresh = Timer(const Duration(milliseconds: 90), () {
+          final current = _lastRequest;
+          if (mounted &&
+              _resumed &&
+              current != null &&
+              current.session == session) {
+            ref.invalidate(_batchProvider(current));
+          }
+        });
       });
       ref.listen(_batchProvider(request), (previous, next) {
         final loaded = next.asData?.value;
@@ -261,9 +312,15 @@ class _OwnerBookingAlertsScopeState
     final latest = canQuery && ids.isNotEmpty
         ? ref.watch(_batchProvider(request)).asData?.value
         : null;
-    if (latest != null) _lastEvents = latest;
+    if (latest != null && !identical(_lastEvents, latest)) {
+      _lastEvents = {
+        ...?_lastEvents,
+        for (final e in latest.entries)
+          e.key: BookingReceiptCache.advance(_lastEvents?[e.key], e.value),
+      };
+    }
     return _OwnerBookingAlertsData(
-      events: latest ?? _lastEvents ?? const <String, BookingAlertEvent>{},
+      events: _lastEvents ?? const <String, BookingAlertEvent>{},
       pendingBookingIds: pending.map((item) => item.bookingId).toSet(),
       repository: !canQuery ? null : ref.watch(bookingAlertsRepositoryProvider),
       reload: () {
@@ -328,7 +385,11 @@ class NewBookingChip extends ConsumerWidget {
         ),
         child: const Text(
           'جديد',
-          style: TextStyle(color: Colors.white, fontSize: 9.5, fontWeight: FontWeight.w800),
+          style: TextStyle(
+            color: Colors.white,
+            fontSize: 9.5,
+            fontWeight: FontWeight.w800,
+          ),
         ),
       ),
     );
@@ -563,7 +624,7 @@ class _DeliveryStatus extends StatelessWidget {
                 receipt.label.trim().isEmpty ? 'حساب العيادة' : receipt.label,
           )
           .join('، ');
-      return Text('قرأه: $readers');
+      return Text(readers.isEmpty ? 'تمت القراءة' : 'قرأه: $readers');
     }
     return Text(event.deliveryLabel);
   }

@@ -10,6 +10,7 @@ import {
   createGoogleAccessToken,
   dispatchBookingPushes,
   handleRequest,
+  sealBookingNotice,
 } from "./index.ts";
 
 function stubFetch(
@@ -420,4 +421,20 @@ Deno.test("v9 posts data only so Android acknowledges after tray display", () =>
   assert(!("notification" in msg));
   assert(!("notification" in (msg.android as Record<string,unknown>)));
   assertEquals((msg.data as Record<string,string>).schema,"9");
+});
+
+Deno.test("sealed notice binds appointment to the correct delivery without plaintext in FCM", async () => {
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  const key = await crypto.subtle.importKey("raw", bytes, "AES-GCM", false, ["decrypt"]);
+  const notice = {name: "Test Person", service: "Test Service", time: "18:01", expires: 7890};
+  const notice_key = btoa(String.fromCharCode(...bytes));
+  const sealed = await sealBookingNotice({
+    installation_id: "v10_synthetic", token:"fcm",notice_key,notice,
+  }, "event", "delivery", true);
+  const data = JSON.stringify(buildFcmMessage("fcm","event","delivery",{devicePosted:true,sealed}));
+  for (const value of [notice.name, notice.service, notice.time, notice_key]) assert(!data.includes(value));
+  const buf = Uint8Array.from(atob(sealed.replaceAll("-","+").replaceAll("_","/")), c=>c.charCodeAt(0));
+  const result = await crypto.subtle.decrypt({name:"AES-GCM",iv:buf.slice(0,12),
+    additionalData:new TextEncoder().encode("booking10:event:delivery")},key,buf.slice(12));
+  assertEquals(JSON.parse(new TextDecoder().decode(result)),{...notice,cancelled:true});
 });

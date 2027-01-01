@@ -592,6 +592,9 @@ Future<PushResult> pushOnce(SyncContext ctx, {Duration? requestTimeout, bool new
       }
       issues.remove(key);
       _storeReceipt(ctx, op.entity, res.id, res.serverSeq, local!);
+      if (op.entity == 'appointments' || op.entity == 'queue_patients') {
+        stamped.add(op.entity);
+      }
       if (res.ledgerUtc != null &&
           res.ledgerOffset != null &&
           const {

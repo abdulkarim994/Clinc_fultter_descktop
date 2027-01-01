@@ -3,6 +3,9 @@
 library;
 
 import 'dart:async';
+import 'dart:convert';
+import '../../data/db/local_db.dart' show LocalDb;
+import '../../data/sync/db_sync.dart' show getMetaJson, setMetaValue;
 import 'dart:io' show Platform;
 
 import 'package:flutter/services.dart' show MethodChannel;
@@ -38,15 +41,18 @@ class ClinicDeliveryAcker with WidgetsBindingObserver {
   final VoidCallback? onWake;
   final Future<bool> Function(BookingAlertEvent)? post;
   StreamSubscription<void>? _sub;
-  Timer? _timer;
+  Timer? _timer, _retry;
+  int _failures = 0;
   bool _running = false, _again = false, _disposed = false;
   int? _cursor;
+  bool _woken = false;
   final _confirmed = <String>{};
 
   void start() {
     WidgetsBinding.instance.addObserver(this);
     _sub = repository.clinicInboxChanges().listen((_) {
       if (_disposed) return;
+      _woken = true;
       onWake?.call();
       unawaited(sync());
     }, onError: (Object e, StackTrace _) => onError?.call(e));
@@ -69,16 +75,29 @@ class ClinicDeliveryAcker with WidgetsBindingObserver {
     try {
       do {
         _again = false;
-        final page = await repository.getClinicInbox(limit: 100);
+        final source = repository;
+        final page =
+            source is SupabaseBookingAlertsTransport &&
+                source.expectedUserId != null
+            ? await source.daySignals()
+            : await repository.getClinicInbox(limit: 100);
+        _retry?.cancel();
+        _failures = 0;
         if (_disposed) return;
         onEvents?.call(page.events);
-        if (post == null) continue;
         // Baseline on first attach. Opening the application is never an alert.
         final old = _cursor;
         _cursor = page.events.fold<int>(
           old ?? 0,
           (value, e) => (e.eventSeq ?? 0) > value ? e.eventSeq! : value,
         );
+        if (old != null && old < _cursor! && !_woken) {
+          // A dropped WebSocket may otherwise leave the schedule stale until
+          // the next long idle sync interval despite a successful inbox poll.
+          onWake?.call();
+        }
+        _woken = false;
+        if (post == null) continue;
         if (old != null) {
           for (final event in page.events.reversed) {
             if (_disposed) return;
@@ -107,6 +126,12 @@ class ClinicDeliveryAcker with WidgetsBindingObserver {
       } while (_again && !_disposed);
     } catch (e) {
       onError?.call(e);
+      if (!_disposed) {
+        _retry?.cancel();
+        final delay = [1, 2, 5, 10, 25][_failures.clamp(0, 4)];
+        _failures++;
+        _retry = Timer(Duration(seconds: delay), () => unawaited(sync()));
+      }
     } finally {
       _running = false;
     }
@@ -117,6 +142,7 @@ class ClinicDeliveryAcker with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     _sub?.cancel();
     _timer?.cancel();
+    _retry?.cancel();
   }
 }
 
@@ -224,16 +250,12 @@ final clinicDeliveryAckerProvider =
     StreamProvider.autoDispose<List<BookingAlertEvent>>((ref) {
       ref.watch(accountEpochProvider);
       final auth = ref.watch(authProvider);
-      final membership = ref.watch(membershipProvider);
-      if (auth is! SignedIn ||
-          membership.membership?.isClinicScoped != true ||
-          membership.membership?.active != true ||
-          membership.locked ||
-          membership.permissionLeaseExpired) {
-        return const Stream.empty();
-      }
+      // Recomputing the lease every 15 seconds must not tear down Realtime.
+      final access = ref.watch(_bookingAccess);
+      if (auth is! SignedIn || access == null) return const Stream.empty();
       final repository = ref.watch(bookingAlertsRepositoryProvider);
       if (repository == null) return const Stream.empty();
+      final reads = ref.watch(_readQueue);
       final stream = StreamController<List<BookingAlertEvent>>();
       final desktop = Platform.isWindows
           ? _WindowsBookingNotifications.instance
@@ -279,7 +301,11 @@ final clinicDeliveryAckerProvider =
       }
       final monitor = ClinicDeliveryAcker(
         repository,
-        onEvents: stream.add,
+        poll: const Duration(seconds: 15),
+        onEvents: (events) {
+          reads?.resume();
+          stream.add(events);
+        },
         onWake: () {
           if (!disposed && ref.exists(syncEngineProvider)) {
             ref.read(syncEngineProvider).wakeForBookings();
@@ -287,6 +313,14 @@ final clinicDeliveryAckerProvider =
         },
         post: desktop == null ? null : (event) => showWindows(event.eventId),
       )..start();
+      if (repository is SupabaseBookingAlertsTransport) {
+        ref.listen(onlineProvider, (before, online) {
+          if (online && before != true && !disposed) {
+            reads?.resume();
+            unawaited(monitor.sync());
+          }
+        });
+      }
       ref.onDispose(() {
         disposed = true;
         signals?.cancel();
@@ -297,11 +331,130 @@ final clinicDeliveryAckerProvider =
       return stream.stream;
     });
 
-// Scope in-flight reads and highlights to the account, never to a global id.
-final _claimedReads = Provider<Set<String>>((ref) {
+final _bookingAccess = Provider<({String tenant, int epoch, int permission})?>((
+  ref,
+) {
+  final access = ref.watch(membershipProvider);
+  final m = access.membership;
+  if (m == null ||
+      !m.isClinicScoped ||
+      !m.active ||
+      access.locked ||
+      access.permissionLeaseExpired ||
+      m.clinics.isEmpty) {
+    return null;
+  }
+  return (tenant: m.tenantId, epoch: m.epoch, permission: m.permissionEpoch);
+});
+
+/// Persist only opaque, already observed event revisions. Retrying a failed
+/// read cannot turn a later cancellation blue. A new scope gets a new queue.
+class BookingReadQueue {
+  BookingReadQueue(
+    this.repo, {
+    this.db,
+    required this.uid,
+    required this.storageKey,
+  }) {
+    if (db != null && db!.getOwnerUid() == uid) {
+      final saved = getMetaJson<Map>(db!, storageKey, const {});
+      for (final e in saved.entries) {
+        if (e.key is String && e.value is int) pending[e.key] = e.value;
+      }
+    }
+    claimed.addAll(pending.keys);
+    resume();
+  }
+  final BookingAlertsRepository repo;
+  final LocalDb? db;
+  final String uid, storageKey;
+  final pending = <String, int>{};
+  final claimed = <String>{};
+  bool _disposed = false, _busy = false;
+  int _failures = 0;
+  Timer? _retry;
+  void _save() {
+    if (!_disposed && db != null && db!.getOwnerUid() == uid) {
+      setMetaValue(db!, storageKey, jsonEncode(pending), uid);
+    }
+  }
+
+  void enqueue(List<BookingAlertEvent> events) {
+    if (_disposed) return;
+    for (final e in events) {
+      if (claimed.add(e.eventId)) pending[e.eventId] = e.revision;
+    }
+    _save();
+    resume();
+  }
+
+  void resume() {
+    if (_disposed || _busy || pending.isEmpty) return;
+    _retry?.cancel();
+    unawaited(_drain());
+  }
+
+  Future<void> _drain() async {
+    _busy = true;
+    try {
+      while (!_disposed && pending.isNotEmpty) {
+        final batch = pending.keys.take(100).toList();
+        final source = repo;
+        if (source is SupabaseBookingAlertsTransport) {
+          final confirmed = await source.readBatch(batch);
+          if (_disposed) return;
+          // A completed response omits events the caller can no longer access.
+          for (final id in batch) {
+            pending.remove(id);
+            if (!confirmed.contains(id)) claimed.remove(id);
+          }
+        } else {
+          for (final id in batch) {
+            if (_disposed) return;
+            await source.markRead(id, pending[id]!);
+            pending.remove(id);
+          }
+        }
+        _save();
+        _failures = 0;
+        if (claimed.length > 2048) {
+          claimed.removeWhere((id) => !pending.containsKey(id));
+        }
+      }
+    } catch (_) {
+      if (!_disposed) {
+        _save();
+        final seconds = [1, 2, 4, 8, 15, 30][_failures.clamp(0, 5)];
+        _failures++;
+        _retry = Timer(Duration(seconds: seconds), resume);
+      }
+    } finally {
+      _busy = false;
+    }
+  }
+
+  void dispose() {
+    _disposed = true;
+    _retry?.cancel();
+  }
+}
+
+final _readQueue = Provider<BookingReadQueue?>((ref) {
   ref.watch(accountEpochProvider);
-  ref.watch(bookingAlertsRepositoryProvider);
-  return <String>{};
+  final access = ref.watch(_bookingAccess);
+  final auth = ref.watch(authProvider);
+  final repo = ref.watch(bookingAlertsRepositoryProvider);
+  if (access == null || auth is! SignedIn || repo == null) return null;
+  final uid = auth.user.uid;
+  final queue = BookingReadQueue(
+    repo,
+    uid: uid,
+    db: ref.exists(localDbProvider) ? ref.read(localDbProvider) : null,
+    storageKey:
+        'booking.read.v10.$uid.${access.tenant}.${access.epoch}.${access.permission}',
+  );
+  ref.onDispose(queue.dispose);
+  return queue;
 });
 
 void observeVisibleBookings(
@@ -325,7 +478,9 @@ void observeVisibleBookings(
     for (final row in rows)
       if (row['date'] == today) '${row['id']}': row,
   };
-  final claimed = ref.watch(_claimedReads);
+  final queue = ref.watch(_readQueue);
+  if (queue == null) return;
+  final claimed = queue.claimed;
   final unseen = page.where((e) {
     final row = display[e.bookingId];
     if (row == null ||
@@ -347,32 +502,15 @@ void observeVisibleBookings(
         WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed ||
         !TickerMode.valuesOf(ref.context).enabled ||
         ModalRoute.of(ref.context)?.isCurrent == false ||
-        !identical(claimed, ref.read(_claimedReads))) {
+        !identical(queue, ref.read(_readQueue))) {
       return;
     }
-    final repo = ref.read(bookingAlertsRepositoryProvider);
-    if (repo == null) return;
-    final batch = unseen.where((e) => claimed.add(e.eventId)).toList();
+    final batch = unseen.where((e) => !claimed.contains(e.eventId)).toList();
     if (batch.isEmpty) return;
     ref.read(newBookingBadgeProvider.notifier).state = {
       ...ref.read(newBookingBadgeProvider),
       for (final e in batch) e.bookingId,
     };
-    final ids = [for (final e in batch) e.eventId];
-    final confirmed = <String>{};
-    try {
-      if (repo is SupabaseBookingAlertsTransport) {
-        confirmed.addAll(await repo.readBatch(ids));
-      } else {
-        for (final e in batch) {
-          await repo.markRead(e.eventId, e.revision);
-          confirmed.add(e.eventId);
-        }
-      }
-    } catch (_) {
-      // The next visible refresh can retry, without marking an unseen event.
-    } finally {
-      claimed.removeAll(ids.where((id) => !confirmed.contains(id)));
-    }
+    queue.enqueue(batch);
   });
 }

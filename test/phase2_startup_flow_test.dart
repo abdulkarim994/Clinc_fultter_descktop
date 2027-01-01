@@ -513,6 +513,25 @@ void main() {
     await container.read(syncEngineProvider).stopEngine();
   });
 
+  testWidgets('restored clinic opens cached calendar offline without renewing sensitive grants',
+      (tester) async {
+    delayedOwner = FakeMembershipTransport(delegated)..offline = true;
+    server.omitSettings = true;
+    setMetaValue(db, kMembershipCacheKey, jsonEncode({
+      ...delegated.toJson(), 'local_actor_uid':'startup-user',
+    }));
+    setMetaValue(db, kMembershipRenewedKey, '${DateTime.now().millisecondsSinceEpoch}');
+    setMetaValue(db, cursorKey, '150');
+    await mount(tester);
+    await tick(tester, 1200);
+    expect(find.byType(AppShellScreen), findsOneWidget);
+    expect(container.read(membershipProvider).permissionLeaseExpired, isTrue);
+    expect(container.read(activeTabProvider), 'calendar');
+    expect(server.probes, 0);
+    await tester.pumpWidget(const SizedBox());
+    await container.read(syncEngineProvider).stopEngine();
+  });
+
   testWidgets('failed clinic verification retries membership, never enters owner setup',
       (tester) async {
     final remote = FakeMembershipTransport(delegated)..offline = true;

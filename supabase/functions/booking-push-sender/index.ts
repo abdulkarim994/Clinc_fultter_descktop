@@ -1,11 +1,16 @@
 // Delivers the leased booking-alert outbox through Firebase Cloud Messaging.
-// The push itself contains no patient name, contact, appointment details, or
-// other clinical data; the authenticated app opens the inbox by opaque event ID.
+// Only opaque identifiers, routing metadata and a device-encrypted notice
+// travel via FCM. Never log the service-only claim response or device keys.
 
 type JsonMap = Record<string, unknown>;
 type Fetcher = typeof fetch;
 
-export type Installation = { installation_id: string; token: string };
+export type Installation = {
+  installation_id: string;
+  token: string;
+  notice_key?: string;
+  notice?: {name: string; service: string; time: string; expires: number};
+};
 export type PushJob = {
   outbox_id: string;
   event_id: string;
@@ -189,6 +194,7 @@ export function buildFcmMessage(
     bookingKind?: string;
     bookingStatus?: string;
     devicePosted?: boolean;
+    sealed?: string;
   } = {},
 ): JsonMap {
   const isQueue = details.entity === "queue_patients";
@@ -224,6 +230,7 @@ export function buildFcmMessage(
       data: {
         type: "booking_alert",
         ...(details.devicePosted && { schema: "9" }),
+        ...(details.sealed && { sealed: details.sealed }),
         event_id: eventId,
         delivery_id: deliveryId,
         entity: isQueue ? "queue_patients" : "appointments",
@@ -237,7 +244,7 @@ export function buildFcmMessage(
       },
       android: {
         priority: "HIGH",
-        ...(details.devicePosted ? { ttl: "900s" } : {notification: {
+        ...(details.devicePosted ? { ttl: details.sealed ? "240s" : "900s" } : {notification: {
           channel_id: "booking_alerts",
           tag: eventId,
         }}),
@@ -323,6 +330,23 @@ function validJob(value: unknown): value is PushJob {
     );
 }
 
+export async function sealBookingNotice(
+  device: Installation, eventId: string, deliveryId: string, cancelled: boolean,
+): Promise<string> {
+  if (!device.notice || !device.notice_key) throw new Error("missing_installation_key");
+  const raw = Uint8Array.from(atob(device.notice_key), c => c.charCodeAt(0));
+  const key = await crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["encrypt"]);
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const encoder = new TextEncoder();
+  const additionalData = encoder.encode(`booking10:${eventId}:${deliveryId}`);
+  const { name, service, time, expires } = device.notice;
+  const plain = encoder.encode(JSON.stringify({name,service,time,expires,cancelled}));
+  const cipher = await crypto.subtle.encrypt(
+    {name: "AES-GCM", iv, additionalData, tagLength: 128}, key, plain,
+  );
+  return base64Url(new Uint8Array([...iv, ...new Uint8Array(cipher)]));
+}
+
 async function deliverOne(
   projectId: string,
   accessToken: string,
@@ -342,7 +366,11 @@ async function deliverOne(
       },
       body: JSON.stringify(
         buildFcmMessage(installation.token, job.event_id, job.outbox_id, {
-          devicePosted: installation.installation_id.startsWith("v9_"),
+          devicePosted: /^v(9|10)_/.test(installation.installation_id),
+          sealed: installation.installation_id.startsWith("v10_")
+            ? await sealBookingNotice(installation, job.event_id, job.outbox_id,
+                job.booking_status === "cancelled")
+            : undefined,
           entity: job.entity,
           bookingKind: job.booking_kind,
           bookingStatus: job.booking_status,

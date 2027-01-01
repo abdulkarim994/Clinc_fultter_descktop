@@ -1,17 +1,23 @@
 # booking-push-sender
 
-Internal Supabase Edge Function that leases booking notification jobs from the
-private outbox and sends a generic Android notification through Firebase
-Cloud Messaging HTTP v1. The notification carries opaque `event_id` and
-`delivery_id` values, booking kind, and a safe booking status so the phone can
-show whether it is a new appointment or review and its current state. Patient
-names, phone numbers, clinic IDs, and appointment details are intentionally
-absent. The app uses the event ID to open its authenticated booking-alert inbox.
+This Supabase Edge Function leases jobs from the private booking outbox
+and sends them via FCM HTTP v1. Apply the booking migrations through
+`20270101172600_booking_sender_wake.sql` before deploying it.
 
-The sender uses the booking outbox from migration
-`0144_booking_alert_outbox.sql` and the delivery/preferences fields from
-`0145_booking_alert_delivery_preferences.sql`. Apply both migrations before
-enabling the schedule.
+* An Android client registered through `register_booking_device_v10` receives
+  a high-priority data message. The sender seals the patient's display name,
+  service, appointment time, cancellation flag and end-of-day expiry with
+  AES-256-GCM for that installation. The event and delivery IDs authenticate
+  the message. The installation key stays in OS secure storage and the
+  restricted database, and is available to the trusted sender only through
+  the service-role claim. Never log a job, device token, key or message body.
+* The claim checks the active session, clinic scope, current day and status.
+  The device verifies the account and ciphertext before posting a private
+  notification. A version 9 device fetches details with an authenticated RPC.
+  Earlier clients retain the generic notification until they upgrade.
+* Only a confirmed tray post or an authenticated read advances the owner's
+  double checks. Opening the current day's schedule queues reads for displayed
+  events. A later cancellation has a separate identity and receipt.
 
 ## Required configuration
 
@@ -59,30 +65,15 @@ select vault.create_secret('<ANON_OR_PUBLISHABLE_KEY>', 'booking_push_apikey');
 select vault.create_secret('<SAME_RANDOM_WORKER_SECRET>', 'booking_push_worker_secret');
 ```
 
-Schedule a request every 30 seconds. Vault is read inside the scheduled SQL,
-so credentials are not stored in the `cron.job` command text:
+Inserting an outbox row wakes the sender after commit. Migration
+`20270101172600` also changes the existing recovery job to check for work
+every 30 seconds. For a new project without that job, run
 
 ```sql
 select cron.schedule(
   'booking-push-sender',
   '30 seconds',
-  $job$
-    select net.http_post(
-      url := (select decrypted_secret from vault.decrypted_secrets
-              where name = 'booking_push_url') || '/functions/v1/booking-push-sender',
-      headers := jsonb_build_object(
-        'Content-Type', 'application/json',
-        'Authorization', 'Bearer ' || (select decrypted_secret from vault.decrypted_secrets
-                                       where name = 'booking_push_service_role'),
-        'apikey', (select decrypted_secret from vault.decrypted_secrets
-                   where name = 'booking_push_apikey'),
-        'x-booking-push-secret', (select decrypted_secret from vault.decrypted_secrets
-                                  where name = 'booking_push_worker_secret')
-      ),
-      body := '{}'::jsonb,
-      timeout_milliseconds := 55000
-    );
-  $job$
+  'select app_private.wake_booking_sender_v10();'
 );
 ```
 

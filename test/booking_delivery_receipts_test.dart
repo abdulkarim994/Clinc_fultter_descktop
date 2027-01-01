@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'package:dental_clinic_flutter/core/utils/js_compat.dart' show getCurrentDate;
 import 'package:dental_clinic_flutter/data/push/android_booking_push.dart';
 
@@ -35,6 +36,27 @@ class _Repo implements BookingAlertsRepository {
 }
 
 void main() {
+  // Synthetic output from sealBookingNotice in the deployed Deno sender.
+  test('Deno sender to Android, bound to delivery and expiry', () {
+    const cipher =
+        'cZkfBgnGe1K-Rby89OrbEtgeV8vH47r4TZ9VK5T89ybHvhHzz40Lj_QLvQZM7oQHrxgRkd1XJQ2KpXyYDGgGqEBVnpZTjvsJsmmh82FLBcDPkV2thXM_0rVgmH25A-3CK8WkdryflEugbTAx5eR_bt6eqM0u9aLXHYY';
+    final key = base64.encode(utf8.encode('0' * 32));
+    final notice = openBookingNotice(cipher, key, 'event', 'device');
+    expect(notice?.title, 'تجربة / فحص');
+    expect(notice?.body, contains('6:05'));
+    expect(openBookingNotice(cipher, key, 'event', 'other'), isNull);
+    expect(openBookingNotice(cipher, key, 'other', 'device'), isNull);
+    expect(
+      openBookingNotice(
+        cipher,
+        key,
+        'event',
+        'device',
+        now: DateTime.utc(2101),
+      ),
+      isNull,
+    );
+  });
   test('subject line: name / service, with graceful fallbacks', () {
     expect(bookingSubjectLine({'patient_name': 'حسن محمد', 'service': 'حشو عصب'}), 'حسن محمد / حشو عصب');
     expect(bookingSubjectLine({'name': 'حسن محمد', 'service': ' '}), 'حسن محمد');

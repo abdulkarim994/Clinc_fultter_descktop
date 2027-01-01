@@ -95,6 +95,7 @@ dependencies:
   package_info_plus: ^8.1.2
   path: ^1.9.1
   crypto: ^3.0.7
+  pointycastle: ^4.0.0
   image: ^4.9.1
   file_selector: ^1.1.0
   http: ^1.6.0

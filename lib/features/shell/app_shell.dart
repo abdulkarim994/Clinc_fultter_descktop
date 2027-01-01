@@ -353,6 +353,7 @@ class _AppShellScreenState extends ConsumerState<AppShellScreen> {
 
   int? _bootScheduledEpoch;
   String? _pushSessionKey;
+  Object? _pushTransport;
   bool _pushInboxOpen = false;
   ({String userId, String eventId})? _pendingPush;
 
@@ -379,13 +380,23 @@ class _AppShellScreenState extends ConsumerState<AppShellScreen> {
         }
       });
     }
+    // Do not tear down a registered device during a short permission
+    // refresh. Continue to block opening it until verification succeeds.
+    if (!eligible && membership.permissionLeaseExpired && !membership.locked &&
+        userId != null && transport != null &&
+        membership.membership?.isClinicScoped == true &&
+        (_pushSessionKey == null || _pushSessionKey!.startsWith('$userId:'))) {
+      return;
+    }
     final key = eligible
-        ? '$userId:${membership.lastRenewedAt}:${membership.membership?.epoch}:$authRevision'
+        ? '$userId:${membership.membership?.permissionEpoch}:${membership.membership?.epoch}:$authRevision'
         : 'inactive';
-    if (_pushSessionKey == key) return;
+    if (_pushSessionKey == key && identical(_pushTransport, transport)) return;
     _pushSessionKey = key;
+    _pushTransport = transport;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || _pushSessionKey != key) return;
+      if (!mounted || _pushSessionKey != key ||
+          !identical(_pushTransport, transport)) return;
       final manager = ref.read(androidBookingPushManagerProvider);
       if (!manager.isSupported) return;
       if (!eligible) {

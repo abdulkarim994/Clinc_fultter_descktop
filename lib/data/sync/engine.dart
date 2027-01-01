@@ -387,7 +387,7 @@ class SyncEngine {
           ok = false;
           return blocked;
         }
-        final page = await pushOnce(ctx, requestTimeout: const Duration(seconds: 8));
+        final page = await _send(requestTimeout: const Duration(seconds: 8));
         if (ctx.isStaleEpoch || genAtStart != _engineGeneration) return _stoppedCycle;
         pushed = page.pushed;
         ok = page.failed == 0 && page.rejectedReadonly == 0 && page.notApplied == 0;
@@ -399,18 +399,17 @@ class SyncEngine {
       if (reason == 'kick' &&
           (int.tryParse('${getMetaValue(ctx.db, cursorKey)}') ?? 0) > 0 &&
           '${getMetaValue(ctx.db, pullResumeKey) ?? ''}'.isEmpty) {
-        final urgent = await pushOnce(
-          ctx,
+        final urgent = await _send(
           newBookingsOnly: true,
           requestTimeout: const Duration(seconds: 8),
         );
-        if (ctx.isStaleEpoch || genAtStart != _engineGeneration)
+        if (ctx.isStaleEpoch || genAtStart != _engineGeneration) {
           return _stoppedCycle;
+        }
         pushed += urgent.pushed;
-        if (urgent.pushed > 0)
-          ctx.onLedgerReceipt?.call({'appointments', 'queue_patients'});
-        if (urgent.rejectedReadonly > 0)
+        if (urgent.rejectedReadonly > 0) {
           await onReadonlyRejected?.call(urgent.rejectedReadonly);
+        }
       }
       var fastDone = false;
       try {
@@ -482,7 +481,7 @@ class SyncEngine {
         retryQuarantined(ctx);
       }
       final pr =
-          await pushOnce(ctx, requestTimeout: const Duration(milliseconds: cycleTimeoutMs));
+          await _send(requestTimeout: const Duration(milliseconds: cycleTimeoutMs));
       if (ctx.isStaleEpoch) return _stoppedCycle;
       pushed += pr.pushed;
       // م472-بطء — «بقيت صفوف» من السحب أيضاً ⇒ دورةٌ فورية تُكمل (فيبقى
@@ -603,6 +602,70 @@ class SyncEngine {
     kickSync(0);
   }
 
+  Future<PushResult>? _sending;
+  Timer? _bookingTimer;
+
+  // Serialize writers, not readers. A slow history pull must not delay a new
+  // booking. Each send re-selects dirty versions AFTER any preceding receipt.
+  Future<PushResult> _send({required Duration requestTimeout,
+      bool newBookingsOnly = false, bool background = false}) async {
+    final generation = _engineGeneration;
+    while (_sending != null) {
+      try { await _sending; } catch (_) {}
+    }
+    if (generation != _engineGeneration || ctx.isStaleEpoch || _membershipRevoked ||
+        (background && !_canSendBookings())) {
+      return const PushResult(pushed: 0, failed: 0, attempted: 0, hasMore: false);
+    }
+    final sending = _sending = pushOnce(ctx, requestTimeout: requestTimeout,
+        newBookingsOnly: newBookingsOnly);
+    try {
+      return await sending;
+    } finally {
+      if (identical(_sending, sending)) _sending = null;
+    }
+  }
+
+  bool _canSendBookings() => _started && !_pausedByLifecycle &&
+      !ctx.isStaleEpoch && !_membershipRevoked && isSyncV2Enabled() &&
+      ctx.isOnline() && !subscriptionReadOnly(ctx.db) &&
+      (int.tryParse('${getMetaValue(ctx.db, cursorKey)}') ?? 0) > 0 &&
+      '${getMetaValue(ctx.db, pullResumeKey) ?? ''}'.isEmpty;
+
+  // Reuse the original op_id on a lost reply. Do not clear _dirty until the
+  // server confirms the exact version. Edits and deletes always merge first.
+  void _scheduleBookings([int attempt = 0]) {
+    if (!_started || _pausedByLifecycle) return;
+    const delays = [35, 800, 2000, 5000, 12000];
+    if (attempt >= delays.length) return;
+    final generation = _engineGeneration;
+    _bookingTimer?.cancel();
+    _bookingTimer = Timer(Duration(milliseconds: delays[attempt]), () async {
+      _bookingTimer = null;
+      if (generation != _engineGeneration || !_canSendBookings()) return;
+      try {
+        final result = await _send(newBookingsOnly: true, background: true,
+            requestTimeout: const Duration(seconds: 6));
+        if (generation != _engineGeneration || ctx.isStaleEpoch) return;
+        if (result.rejectedReadonly > 0) {
+          await onReadonlyRejected?.call(result.rejectedReadonly);
+        }
+        if (result.hasMore && result.pushed > 0 && _bookingTimer == null) {
+          _scheduleBookings();
+        }
+      } on MembershipRevokedException {
+        if (generation != _engineGeneration || ctx.isStaleEpoch) return;
+        _membershipRevoked = true;
+        unawaited(stopEngine());
+        try { await onMembershipRevoked?.call(); } catch (_) {}
+      } catch (_) {
+        if (generation == _engineGeneration && _bookingTimer == null && !ctx.isStaleEpoch) {
+          _scheduleBookings(attempt + 1);
+        }
+      }
+    });
+  }
+
   /// Debounced trigger (after local writes / `kickSync`).
   void kickSync([int delay = kickDebounceMs]) => _kick(delay);
 
@@ -667,6 +730,7 @@ class SyncEngine {
     _pausedByLifecycle = false;
     final gen = ++_engineGeneration;
     ctx.db.setSyncKicker(() {
+      if (ctx.db.bookingKick) _scheduleBookings();
       kickSync(ctx.db.bookingKick ? 35 : kickDebounceMs);
     });
     _pollDelay = _pollBase;
@@ -689,6 +753,8 @@ class SyncEngine {
     _startTimer = null;
     _kickT?.cancel();
     _kickT = null;
+    _bookingTimer?.cancel();
+    _bookingTimer = null;
   }
 
   /// Resume periodic polling when returning to foreground (and optionally run one
@@ -719,10 +785,16 @@ class SyncEngine {
     _startTimer = null;
     _kickT?.cancel();
     _kickT = null;
+    _bookingTimer?.cancel();
+    _bookingTimer = null;
     _backoffUntil = 0;
     _cycleRetries = 0;
     _pollDelay = _pollBase;
     ctx.db.setSyncKicker(null);
+    final writing = _sending;
+    if (writing != null && Zone.current[_inCycleZoneKey] != true) {
+      try { await writing; } catch (_) {}
+    }
     final inflight = _runningFuture;
     if (inflight != null && Zone.current[_inCycleZoneKey] != true) {
       try {

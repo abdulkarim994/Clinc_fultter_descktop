@@ -110,6 +110,11 @@ class SecureStorageKv implements AsyncKv {
 
   final FlutterSecureStorage _storage;
 
+  Future<Map<String,String>> entriesWithPrefix(String prefix) async => {
+    for(final entry in (await _storage.readAll()).entries)
+      if(entry.key.startsWith(prefix)) entry.key:entry.value,
+  };
+
   @override
   Future<String?> read(String key) => _storage.read(key: key);
 
