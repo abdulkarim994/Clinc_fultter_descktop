@@ -3,7 +3,7 @@ name: Private performance ARM64 Release
 on:
   push:
     branches: ['dot/build-performance-arm64-20270101-bf0e50e']
-    paths: ['.github/workflows/private-performance-arm64-release.yml']
+    paths: ['.github/workflows/private-performance-arm64-release.yml', 'tool/private_performance_release/recipient-cert.pem']
   workflow_dispatch:
 permissions:
   contents: read
